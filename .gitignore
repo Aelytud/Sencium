@@ -1,0 +1,14 @@
+# Backups, die Restore/Stow anlegen
+*.bak
+
+# Lokale Wallpaper-Kopien, falls jemand sie versehentlich ins Repo legt
+Pictures/
+
+# Schrift wird zur Installationszeit geholt, nicht versioniert (Nothing-Lizenz)
+widgets/*/contents/fonts/*.ttf
+widgets/*/contents/fonts/*.otf
+
+# Editor-/OS-Kram
+.DS_Store
+*.swp
+*~

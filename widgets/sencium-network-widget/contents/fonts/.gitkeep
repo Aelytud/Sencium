@@ -1,0 +1,7 @@
+Bewusst leer.
+
+ndot.ttf wird nicht mitgeliefert: die Schrift gehoert Nothing Technology
+Limited und ist laut Lizenz nur fuer private, nicht-kommerzielle Nutzung
+freigegeben. modules/setup/35-own-widgets.sh legt sie zur Installationszeit
+hier ab - entweder aus einem bereits installierten Nothing-Widget oder aus
+github.com/jaxparrow07/nothing-kde-widgets.

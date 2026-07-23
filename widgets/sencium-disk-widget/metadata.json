@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "sencium"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Festplattenbelegung als Punktmatrix — im Stil der Nothing-KDE-Widgets.",
+        "EnabledByDefault": true,
+        "Icon": "drive-harddisk",
+        "Id": "com.sencium.nothingwidgets.disk",
+        "License": "GPL-3.0",
+        "Name": "Nothing Disk",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

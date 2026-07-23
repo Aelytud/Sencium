@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "sencium"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Netzwerkdurchsatz (Down/Up) als Punktmatrix — im Stil der Nothing-KDE-Widgets.",
+        "EnabledByDefault": true,
+        "Icon": "network-wired",
+        "Id": "com.sencium.nothingwidgets.network",
+        "License": "GPL-3.0",
+        "Name": "Nothing Network",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
