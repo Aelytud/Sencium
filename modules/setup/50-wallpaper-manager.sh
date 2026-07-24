@@ -39,6 +39,12 @@ fi
 
 _first_wp=$(find "$WALLPAPER_DIR" -maxdepth 1 -iname '*.png' 2>/dev/null | sort | head -1)
 
+# For login/lock screen prefer a dark wallpaper (a bright gradient looks off
+# behind a login form) — pick one whose name hints "dark", else fall back.
+_login_wp=$(find "$WALLPAPER_DIR" -maxdepth 1 -iname '*.png' 2>/dev/null \
+    | grep -iE 'dark|nord|black|onedark|dracula|gruvbox|night' | sort | head -1)
+_login_wp="${_login_wp:-$_first_wp}"
+
 # --- Set up desktop slideshow automatically --------------------------------
 # Only if the default wallpaper (org.kde.image) is still active — otherwise
 # an already configured wallpaper setup (e.g. a video wallpaper plugin) would
@@ -77,11 +83,11 @@ fi
 _lock_img=$(kreadconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper \
     --group org.kde.image --group General --key Image 2>/dev/null)
 if [[ -z "$_lock_img" ]]; then
-    if [[ -n "$_first_wp" ]]; then
+    if [[ -n "$_login_wp" ]]; then
         kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.image
         kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper \
-            --group org.kde.image --group General --key Image "$_first_wp" \
-            && c_ok "Lock screen background set ($(basename "$_first_wp"))" \
+            --group org.kde.image --group General --key Image "$_login_wp" \
+            && c_ok "Lock screen background set ($(basename "$_login_wp"))" \
             || c_manual "Set the lock screen background manually: System Settings → Screen Locking"
     fi
 else
@@ -90,32 +96,25 @@ fi
 
 # --- SDDM login screen ------------------------------------------------
 # Separate from the lock screen above: SDDM is the system login greeter shown
-# before you even sign in, themed via a root-owned file, not kscreenlockerrc.
+# before you even sign in, themed via root-owned files, not kscreenlockerrc.
+#
+# The login stayed default before because just dropping a theme.conf.user
+# isn't reliable — the active theme can differ, and /usr/lib defaults get
+# ignored. So: FORCE a known theme (breeze) via /etc/sddm.conf.d/ (which takes
+# precedence over /usr/lib), and set that theme's background.
 # IMPORTANT: $HOME is typically mode 700, so the sddm system user can't read
-# a file under it at all (directory permission blocks traversal, regardless
-# of the file's own mode) — the wallpaper gets copied to a world-readable
-# system location first instead of pointing SDDM straight at $HOME.
-if [[ -n "$_first_wp" ]]; then
-    # /etc overrides take priority over the package defaults in /usr/lib
-    _sddm_theme=$(grep -h -m1 -oP '(?<=^Current=).*' /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null | tail -1)
-    [[ -z "$_sddm_theme" ]] && _sddm_theme=$(grep -h -m1 -oP '(?<=^Current=).*' /usr/lib/sddm/sddm.conf.d/*.conf 2>/dev/null | tail -1)
-    _sddm_theme="${_sddm_theme:-breeze}"
-    _sddm_theme_dir="/usr/share/sddm/themes/$_sddm_theme"
-
-    if [[ -d "$_sddm_theme_dir" ]]; then
-        if [[ -f "$_sddm_theme_dir/theme.conf.user" ]] && grep -q '^background=' "$_sddm_theme_dir/theme.conf.user" 2>/dev/null; then
-            c_step "SDDM login screen already has its own background — not overwritten"
-        else
-            _sddm_bg="/usr/share/backgrounds/sencium-login.png"
-            if sudo mkdir -p /usr/share/backgrounds \
-                && sudo cp -f "$_first_wp" "$_sddm_bg" \
-                && printf '[General]\nbackground=%s\n' "$_sddm_bg" | sudo tee "$_sddm_theme_dir/theme.conf.user" >/dev/null; then
-                c_ok "SDDM login screen background set ($_sddm_theme, takes effect after reboot)"
-            else
-                c_manual "Set the login screen background manually: edit $_sddm_theme_dir/theme.conf.user (background=...)"
-            fi
-        fi
+# anything under it (directory traversal is blocked regardless of file mode) —
+# the wallpaper is copied to a world-readable system location first.
+if [[ -n "$_login_wp" ]] && [[ -d /usr/share/sddm/themes/breeze ]]; then
+    _sddm_bg="/usr/share/backgrounds/sencium-login.png"
+    if sudo mkdir -p /usr/share/backgrounds /etc/sddm.conf.d \
+        && sudo cp -f "$_login_wp" "$_sddm_bg" \
+        && printf '[Theme]\nCurrent=breeze\n' | sudo tee /etc/sddm.conf.d/10-sencium.conf >/dev/null \
+        && printf '[General]\ntype=image\nbackground=%s\n' "$_sddm_bg" | sudo tee /usr/share/sddm/themes/breeze/theme.conf.user >/dev/null; then
+        c_ok "SDDM login screen themed (breeze + $(basename "$_login_wp"), applies after reboot)"
     else
-        c_step "SDDM theme '$_sddm_theme' not found — skipping login screen background"
+        c_manual "Theme the login screen manually: System Settings → Login Screen (SDDM)"
     fi
+else
+    c_step "SDDM breeze theme not found — skipping login screen"
 fi

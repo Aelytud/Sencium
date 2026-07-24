@@ -50,7 +50,7 @@ else
 fi
 
 # --- Install ----------------------------------------------------------
-_n=0 _placed=0
+_n=0
 for _w in "${_own[@]}"; do
     _name=$(basename "${_w%/}")
     [[ -f "$_w/metadata.json" ]] || { c_warn "$_name: metadata.json missing"; continue; }
@@ -63,17 +63,12 @@ for _w in "${_own[@]}"; do
         cp -f "$_fontsrc" "$_stage/contents/fonts/ndot.ttf"
     fi
 
+    # Installed only, not auto-placed — desktop arrangement is done by hand
+    # (an automatic layout always looks messy).
     if kpackagetool6 --type=Plasma/Applet -i "$_stage" &>/dev/null \
     || kpackagetool6 --type=Plasma/Applet -u "$_stage" &>/dev/null; then
         c_ok "$_name"
         _n=$((_n+1))
-
-        # Place it on the desktop (idempotent, see lib/ui.sh) instead of just
-        # installing it — otherwise the widget sits unused in plasmoids/.
-        if command -v jq &>/dev/null; then
-            _plugin_id=$(jq -r '.KPlugin.Id // empty' "$_stage/metadata.json" 2>/dev/null)
-            [[ -n "$_plugin_id" ]] && add_desktop_widget "$_plugin_id" && _placed=$((_placed+1))
-        fi
     else
         c_warn "$_name: installation failed"
     fi
@@ -82,7 +77,4 @@ done
 
 [[ -n "${_ftmp:-}" ]] && rm -rf "$_ftmp"
 
-if [[ $_n -gt 0 ]]; then
-    [[ $_placed -gt 0 ]] && c_ok "$_placed widget(s) placed on the desktop"
-    [[ $_placed -eq 0 ]] && c_manual "Add widgets: right-click Desktop → Add Widgets → 'Nothing Disk' / 'Nothing Network'"
-fi
+[[ $_n -gt 0 ]] && c_info "Custom widgets installed — add via right-click Desktop → Add Widgets → 'Nothing Disk' / 'Nothing Network'"

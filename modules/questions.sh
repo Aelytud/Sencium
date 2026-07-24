@@ -186,33 +186,10 @@ elif [[ ${#_selected_browsers[@]} -gt 1 ]]; then
     [[ -n "$_db" ]] && SENCIUM_DEFAULT_BROWSER_DESKTOP="${BROWSER_DESKTOP[$_db]:-}"
 fi
 
-# --- 4. Extra optional widgets ---------------------------------------------
-# KDE plasmoids beyond the always-installed core + Nothing set. Installed
-# only, placement left to the user.
-declare -A CAT_WIDGETS=(
-    ["Arch Update Notifier"]="plasma6-applets-arch-update-notifier"
-    ["Blurred Wallpaper"]="plasma6-wallpapers-blurredwallpaper"
-    ["Fokus (Pomodoro)"]="plasma6-applets-fokus"
-    ["KDE Control Centre"]="plasma6-kde_controlcentre"
-    ["Material You Colors"]="kde-material-you-colors"
-    ["Panon (Audio Visualizer)"]="plasma6-applets-panon"
-    ["Wallpaper Effects"]="plasma6-applets-wallpaper-effects"
-    ["Weather Widget"]="plasma6-applets-weather-widget-3-git"
-)
+# (Extra KDE widgets are no longer asked about — they're just installed
+#  silently by 30-widgets-effects.sh. See that module for the list.)
 
-_wnames=()
-while IFS= read -r _n; do _wnames+=("$_n"); done < <(printf '%s\n' "${!CAT_WIDGETS[@]}" | sort)
-
-_picked_w=$(choose_many "Extra KDE widgets — installed only, placement up to you (empty = none)" "${_wnames[@]}")
-SENCIUM_EXTRA_WIDGET_PKGS=()
-while IFS= read -r _n; do
-    [[ -z "$_n" ]] && continue
-    _pkg="${CAT_WIDGETS[$_n]:-}"
-    [[ -z "$_pkg" ]] && { c_warn "Unknown selection skipped: $_n"; continue; }
-    SENCIUM_EXTRA_WIDGET_PKGS+=("$_pkg")
-done <<< "$_picked_w"
-
-# --- 5. Reboot at the end --------------------------------------------------
+# --- 4. Reboot at the end --------------------------------------------------
 # Asked now so the run can finish completely unattended.
 if confirm "Reboot automatically at the end (needed for the login-screen theme to apply)?"; then
     SENCIUM_DO_REBOOT=1

@@ -29,6 +29,15 @@ if ! command -v qdbus6 &>/dev/null || ! pgrep -x plasmashell &>/dev/null; then
     return 0
 fi
 
+# The top bar places two non-default widgets (PlasMusic Toolbar, Window Title)
+# and the styling uses Panel Colorizer — all must exist BEFORE
+# loadSerializedLayout runs, otherwise those applets are silently dropped.
+# (They're also installed by module 30; installing here too is idempotent.)
+try_install_many \
+    plasma6-applets-plasmusic-toolbar \
+    plasma6-applets-window-title \
+    plasma6-applets-panel-colorizer
+
 # --- Step 1: base structure (top bar + floating dock) ----------------------
 # NOTE on "height": these are NOT pixels. loadSerializedLayout() interprets a
 # panel's height in gridUnit-ish multiples (~28px each here), which is why the
@@ -45,12 +54,12 @@ var layout = {
             "height": 1.625,
             "hiding": "normal",
             "applets": [
-                { "plugin": "org.kde.plasma.kickoff", "config": {} },
-                { "plugin": "org.kde.plasma.appmenu", "config": {} },
+                { "plugin": "org.kde.plasma.kickoff", "config": { "General": { "icon": "cachyos" } } },
+                { "plugin": "org.kde.windowtitle", "config": {} },
                 { "plugin": "org.kde.plasma.panelspacer", "config": {} },
-                { "plugin": "org.kde.plasma.digitalclock", "config": {} },
+                { "plugin": "plasmusic-toolbar", "config": {} },
                 { "plugin": "org.kde.plasma.panelspacer", "config": {} },
-                { "plugin": "org.kde.plasma.marginsseparator", "config": {} },
+                { "plugin": "org.kde.plasma.pager", "config": {} },
                 { "plugin": "org.kde.plasma.systemtray", "config": {} }
             ]
         },
@@ -74,7 +83,7 @@ JS
 
 _out=$(qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$_script" 2>/dev/null)
 if [[ "$_out" != *"ok"* ]]; then
-    c_manual "Build the panel layout manually: top panel with Kickoff, App Menu, centered clock, system tray + a floating bottom dock with just the task manager"
+    c_manual "Build the panel layout manually: top bar with launcher, window title, PlasMusic (center), pager, system tray + a floating bottom dock with just the task manager"
     return 0
 fi
 c_ok "Panel layout applied (top bar + floating dock)"

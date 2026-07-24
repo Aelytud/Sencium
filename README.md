@@ -3,12 +3,12 @@
 Dotfiles + install script for **CachyOS + KDE Plasma**.
 
 ```
-   ███████╗███████╗███████╗███████╗███╗   ██╗ ██████╗██╗██╗   ██╗███╗   ███╗
-   ██╔════╝██╔════╝██╔════╝██╔════╝████╗  ██║██╔════╝██║██║   ██║████╗ ████║
-   █████╗  ███████╗███████╗█████╗  ██╔██╗ ██║██║     ██║██║   ██║██╔████╔██║
-   ██╔══╝  ╚════██║╚════██║██╔══╝  ██║╚██╗██║██║     ██║██║   ██║██║╚██╔╝██║
-   ███████╗███████║███████║███████╗██║ ╚████║╚██████╗██║╚██████╔╝██║ ╚═╝ ██║
-   ╚══════╝╚══════╝╚══════╝╚══════╝╚═╝  ╚═══╝ ╚═════╝╚═╝ ╚═════╝ ╚═╝     ╚═╝
+   ███████╗███████╗███╗   ██╗ ██████╗██╗██╗   ██╗███╗   ███╗
+   ██╔════╝██╔════╝████╗  ██║██╔════╝██║██║   ██║████╗ ████║
+   ███████╗█████╗  ██╔██╗ ██║██║     ██║██║   ██║██╔████╔██║
+   ╚════██║██╔══╝  ██║╚██╗██║██║     ██║██║   ██║██║╚██╔╝██║
+   ███████║███████╗██║ ╚████║╚██████╗██║╚██████╔╝██║ ╚═╝ ██║
+   ╚══════╝╚══════╝╚═╝  ╚═══╝ ╚═════╝╚═╝ ╚═════╝ ╚═╝     ╚═╝
 ```
 
 ## Usage
@@ -69,17 +69,23 @@ widgets/<name>/              custom plasmoids (Nothing style)
 
 ## Design references
 
-**Primary** (screenshots / fastfetch snippet in them):
+Inspired by the r/unixporn [NothingOS KDE post](https://www.reddit.com/r/unixporn/comments/1uqr3ju/kde_plasma_nothingos_inspired_desktop/). Monochrome (black/white/grey) with color only where it carries meaning — the window control buttons, fastfetch section headers, semantic status colors.
 
-| | Reference | Implementation |
+| Piece | Implementation | Applied |
 |---|---|---|
-| Global Theme | Letterbox | Breeze as a base + `NothingApprox` color scheme |
-| Icons | Glyphfy | Yet Another Monochrome Icon Set |
-| Cursor | We10XOS 24px | `xcursor-we10xos`, applied automatically |
-| Font | Hack 18pt | `ttf-hack` |
-| Terminal | Konsole | — |
+| Color scheme | `NothingApprox` — monochrome, grey accents, semantic colors kept | automatic |
+| Icons | Yet Another Monochrome Icon Set | automatic |
+| Cursor | Quintom (Snow) by Burning_Cube — `quintom-cursor-theme-git` | automatic |
+| Window decoration | "Nothing" Aurorae by jomada (colored buttons) — KDE Store via OCS | automatic |
+| Splash screen | "Quarks Splash Darker" by ranjith — KDE Store via OCS | automatic |
+| Font | Hack Nerd Font — `ttf-hack-nerd` | automatic |
+| Terminal | Konsole (Hack Nerd Font profile) | automatic |
+| Top panel | rebuilt via Plasma Scripting (launcher w/ CachyOS logo, window title, PlasMusic, pager, tray) + Panel Colorizer pills | automatic |
+| Login (SDDM) | Breeze + dark wallpaper, forced via `/etc/sddm.conf.d/` | automatic |
 
-**Additional** (NothingOS-inspired setup, r/unixporn): [nothing-kde-widgets](https://github.com/jaxparrow07/nothing-kde-widgets) (8 widgets: clocks, date, media, photo, weather, battery), [poor-nothing-kde-widgets](https://github.com/Letaryat/poor-nothing-kde-widgets) (5 widgets: calendar, notes, CPU, RAM, audio), Geometry Change, Rounded Corners, Fastfetch based on [LierB](https://github.com/LierB/fastfetch/tree/master/presets).
+**Widgets & effects**: [nothing-kde-widgets](https://github.com/jaxparrow07/nothing-kde-widgets) (jaxparrow07), [poor-nothing-kde-widgets](https://github.com/Letaryat/poor-nothing-kde-widgets) (Letaryat), Geometry Change, Rounded Corners, Kinetic. Fastfetch based on [LierB](https://github.com/LierB/fastfetch/tree/master/presets)'s "Groups" preset with a custom dot-matrix logo.
+
+Several of these (Aurorae, splash) live only on the KDE Store, whose in-app "Get New Stuff" (GHNS) can't be scripted — but their files are plain downloads, so sencium fetches them at install time via the OCS API (see `fetch_kde_store_tarball` in `lib/ui.sh`). No GHNS needed.
 
 ## Widget inventory
 
@@ -109,23 +115,22 @@ Both in the same style as CPU/RAM from poor-nothing-kde-widgets: `ndot` font, `#
 The `ndot` font belongs to Nothing Technology Limited (private use only) and is
 therefore **not** shipped — it's fetched from the upstream repo at install time.
 
-Of these 13 third-party widgets, only a curated starter set gets auto-placed
-on the desktop (weather, date, battery, media, RAM, CPU) — the rest are still
-installed and available via right-click → Add Widgets, just not placed
-automatically, to avoid dumping over a dozen unconfigured widgets on a fresh
-desktop at once.
+These widgets are **installed but not auto-placed** on the desktop — an
+automatic arrangement always looks messy, so they're added and arranged by
+hand (right-click Desktop → Add Widgets). Everything else in the setup is
+automatic; the desktop widget layout is the one deliberately-manual part.
 
 ## Known limitations
 
-Everything here requires GHNS ("Get New Stuff", KDE's store integration) —
-that speaks its own `kns://` protocol to store.kde.org/kde-look.org and can't
-be automated via pacman/AUR. Apart from these points, setup runs completely
-without manual steps.
+KDE Store items (Aurorae, splash) would normally need GHNS ("Get New Stuff"),
+which can't be scripted — but sencium works around that by downloading them via
+the OCS API at install time, so they're automated too. What genuinely can't be
+fully guaranteed from the installer:
 
-1. **The `NothingApprox` color scheme is an approximation.** No official Nothing OS hex value is publicly documented; the red tone (`#D1402A`) is visually derived. Adjust further: System Settings → Colors → Edit Scheme.
-2. **Merging Breeze + Iridescent Round** is a pure GUI step in the Global Theme editor.
-3. **The top panel bar is rebuilt from scratch, not fetched.** The reference look (Kickoff + App Menu + centered clock + system tray on top, floating dock at the bottom) comes from the KDE Store theme *"Nothing"* by jomada, which is GHNS-only (with its own color scheme/cursor `WhiteSur-cursors`/Aurorae decoration/wallpapers as KNS dependencies). Rather than depend on that, `25-panel-layout.sh` reconstructs just its panel layout via Plasma Scripting — no GHNS needed. This runs automatically (it replaces existing panels, which on a fresh install is only the default bottom bar). If you ever want the *full* theme (window decoration etc.), it's still: System Settings → Global Theme → Get New Stuff → search "Nothing".
-4. **Nothing packages use relative symlinks** to `1-common/` (fonts, `NothingColors.qml`) that point outside the package folder. The installer dereferences them before `kpackagetool6` — otherwise fonts and colors would be dead after installation.
+1. **The top panel layout and Panel Colorizer styling are applied via Plasma Scripting and can't be verified headless.** The base structure (top bar + floating dock) is reliable; the floating-pill styling is best-effort. Verify on screen after a run — if the pills don't show, it's a one-click fix (Panel Colorizer → Presets). The panel layout replaces existing panels (on a fresh install, only the default bottom bar).
+2. **The `NothingApprox` color scheme is an approximation.** No official Nothing OS hex value is publicly documented — it's a monochrome scheme with grey accents, tuned by eye. Adjust: System Settings → Colors → Edit Scheme.
+3. **Store fetches depend on the network** and on the KDE Store staying up. If a fetch fails, the setup falls back to a manual "Get New Stuff" note for that one piece and carries on.
+4. **Nothing widget packages use relative symlinks** to `1-common/` (fonts, `NothingColors.qml`) that point outside the package folder. The installer dereferences them before `kpackagetool6` — otherwise fonts and colors would be dead after installation.
 
 ## Technical decisions
 
@@ -155,7 +160,9 @@ if in doubt, run it against a test VM first rather than the main machine.
 
 ## Verified packages
 
-`xcursor-we10xos` · `ttf-hack` · `plasma6-applets-plasmusic-toolbar` · `plasma6-applets-panel-colorizer` · `plasma6-applets-window-title` · `plasma6-applets-arch-update-notifier` · `plasma6-applets-fokus` · `plasma6-applets-wallpaper-effects` · `plasma6-applets-panon` · `plasma6-wallpapers-blurredwallpaper` · `plasma6-kde_controlcentre` · `kde-material-you-colors` · `kwin-effect-rounded-corners` · `kwin-effects-geometry-change` · `kwin-effects-kinetic`
+`quintom-cursor-theme-git` · `ttf-hack-nerd` · `plasma6-applets-plasmusic-toolbar` · `plasma6-applets-panel-colorizer` · `plasma6-applets-window-title` · `plasma6-applets-arch-update-notifier` · `plasma6-applets-fokus` · `plasma6-applets-wallpaper-effects` · `plasma6-applets-panon` · `plasma6-wallpapers-blurredwallpaper` · `plasma6-kde_controlcentre` · `kde-material-you-colors` · `kwin-effect-rounded-corners` · `kwin-effects-geometry-change` · `kwin-effects-kinetic`
+
+KDE Store items fetched via OCS (no GHNS): "Nothing" Aurorae (id 2116663, jomada) · "Quarks Splash Darker" (id 2351671, ranjith).
 
 Additionally checked live against the actual repos/AUR (package name exists,
 preferred source chosen where several were available — official repo before

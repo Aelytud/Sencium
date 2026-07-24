@@ -12,13 +12,18 @@ try_install_many \
     plasma6-applets-window-title
 c_step "Global Menu is part of Plasma — no package needed"
 
-# --- Optional extra widgets ---------------------------------------------
-# Selected up front in questions.sh (SENCIUM_EXTRA_WIDGET_PKGS). Installed
-# only, not placed — unlike the curated Nothing set below, there's no single
-# "right" spot for these (panel? desktop? which corner?), that's taste.
-if [[ ${#SENCIUM_EXTRA_WIDGET_PKGS[@]} -gt 0 ]]; then
-    try_install_many "${SENCIUM_EXTRA_WIDGET_PKGS[@]}"
-fi
+# --- Extra widgets ------------------------------------------------------
+# Just installed, no prompt (they're only *installed*, never auto-placed —
+# where they go is taste). Available afterwards via right-click → Add Widgets.
+try_install_many \
+    plasma6-applets-arch-update-notifier \
+    plasma6-wallpapers-blurredwallpaper \
+    plasma6-applets-fokus \
+    plasma6-kde_controlcentre \
+    kde-material-you-colors \
+    plasma6-applets-panon \
+    plasma6-applets-wallpaper-effects \
+    plasma6-applets-weather-widget-3-git
 
 # --- KWin effects ---------------------------------------------------------
 try_install_many \
@@ -57,33 +62,14 @@ fi
 # metadata.json instead of assuming a path. Always installed (no prompt) —
 # this is the whole point of running these dotfiles in the first place.
 #
-# Only a curated subset gets auto-placed on the desktop (everything else
-# still gets installed and is available via right-click → Add Widgets) —
-# placing all 13 available plasmoids at once made for an overwhelming wall
-# of unconfigured widgets. The right-click hint below only shows up if
-# placing even the curated set didn't work (e.g. no running Plasma session).
+# NOT auto-placed on the desktop: an automatic arrangement always looks messy,
+# so the widgets are only installed and then arranged by hand (right-click
+# Desktop → Add Widgets). Passing no allow-list means "install, don't place".
 if ! command -v kpackagetool6 &>/dev/null; then
     c_warn "kpackagetool6 missing — Plasma 6 not found, widget sets skipped"
 else
     require_cmd jq
-    _total_installed=0 _total_placed=0
-
-    _default_widgets="com.jaxparrow07.nothingkdewidgets.weather \
-com.jaxparrow07.nothingkdewidgets.date \
-com.jaxparrow07.nothingkdewidgets.battery \
-com.jaxparrow07.nothingkdewidgets.media \
-nothing-ram-widget \
-nothing-cpu-widget"
-
-    install_plasmoids_from_repo "https://github.com/jaxparrow07/nothing-kde-widgets.git" "$_default_widgets"
-    _total_installed=$((_total_installed + LAST_PLASMOIDS_INSTALLED))
-    _total_placed=$((_total_placed + LAST_PLASMOIDS_PLACED))
-
-    install_plasmoids_from_repo "https://github.com/Letaryat/poor-nothing-kde-widgets.git" "$_default_widgets"
-    _total_installed=$((_total_installed + LAST_PLASMOIDS_INSTALLED))
-    _total_placed=$((_total_placed + LAST_PLASMOIDS_PLACED))
-
-    if [[ $_total_installed -gt 0 && $_total_placed -eq 0 ]]; then
-        c_manual "Add widgets: right-click Desktop/Panel → Add Widgets"
-    fi
+    install_plasmoids_from_repo "https://github.com/jaxparrow07/nothing-kde-widgets.git"
+    install_plasmoids_from_repo "https://github.com/Letaryat/poor-nothing-kde-widgets.git"
+    c_info "Nothing widgets installed — add & arrange them via right-click Desktop → Add Widgets"
 fi

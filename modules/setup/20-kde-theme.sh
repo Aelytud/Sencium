@@ -3,7 +3,7 @@
 
 c_title "Theme"
 
-try_install_many xcursor-we10xos ttf-hack
+try_install_many quintom-cursor-theme-git ttf-hack
 
 # --- Icons: Yet Another Monochrome Icon Set --------------------------------
 # Monochrome set (named in the NothingOS reference). Not in the AUR → git.
@@ -96,11 +96,11 @@ IntensityEffect=0
 [Colors:Button]
 BackgroundAlternate=20,20,20
 BackgroundNormal=10,10,10
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -110,11 +110,11 @@ ForegroundVisited=150,110,180
 [Colors:Complementary]
 BackgroundAlternate=20,20,20
 BackgroundNormal=10,10,10
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -124,11 +124,11 @@ ForegroundVisited=150,110,180
 [Colors:Header]
 BackgroundAlternate=20,20,20
 BackgroundNormal=10,10,10
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -136,10 +136,10 @@ ForegroundPositive=68,170,68
 ForegroundVisited=150,110,180
 
 [Colors:Selection]
-BackgroundAlternate=209,64,42
-BackgroundNormal=209,64,42
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+BackgroundAlternate=64,64,64
+BackgroundNormal=64,64,64
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=255,255,255
 ForegroundLink=255,255,255
@@ -152,11 +152,11 @@ ForegroundVisited=255,255,255
 [Colors:Tooltip]
 BackgroundAlternate=20,20,20
 BackgroundNormal=5,5,5
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -166,11 +166,11 @@ ForegroundVisited=150,110,180
 [Colors:View]
 BackgroundAlternate=15,15,15
 BackgroundNormal=0,0,0
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -180,11 +180,11 @@ ForegroundVisited=150,110,180
 [Colors:Window]
 BackgroundAlternate=20,20,20
 BackgroundNormal=10,10,10
-DecorationFocus=209,64,42
-DecorationHover=209,64,42
+DecorationFocus=140,140,140
+DecorationHover=140,140,140
 ForegroundActive=255,255,255
 ForegroundInactive=150,150,150
-ForegroundLink=209,64,42
+ForegroundLink=180,180,180
 ForegroundNegative=218,68,68
 ForegroundNeutral=201,150,58
 ForegroundNormal=255,255,255
@@ -218,17 +218,54 @@ if command -v plasma-apply-colorscheme &>/dev/null; then
 fi
 
 # --- Apply cursor -------------------------------------------------------
-# IMPORTANT: the package installs the cursor under the folder name
-# "We10XOS-cursors", NOT "We10XOS" (verified in the PKGBUILD) — with the
-# wrong name plasma-apply-cursortheme always fails. So derive the name from
-# the actually installed files instead of guessing.
-if command -v plasma-apply-cursortheme &>/dev/null && pacman -Qi xcursor-we10xos &>/dev/null; then
-    _cursor_name=$(pacman -Ql xcursor-we10xos 2>/dev/null \
-        | grep -oP '/usr/share/icons/\K[^/]+(?=/cursors/)' | head -1)
-    _cursor_name="${_cursor_name:-We10XOS-cursors}"
+# Quintom (by Burning_Cube) ships two themes: Quintom_Ink (dark) and
+# Quintom_Snow (light). On the dark desktop the white Snow variant is the
+# more visible one.
+if command -v plasma-apply-cursortheme &>/dev/null && pacman -Qi quintom-cursor-theme-git &>/dev/null; then
+    _cursor_name="Quintom_Snow"
+    pacman -Ql quintom-cursor-theme-git 2>/dev/null | grep -q "/icons/${_cursor_name}/" \
+        || _cursor_name=$(pacman -Ql quintom-cursor-theme-git 2>/dev/null \
+             | grep -oP '/usr/share/icons/\K[^/]+(?=/cursors/)' | head -1)
     plasma-apply-cursortheme "$_cursor_name" --size 24 &>/dev/null \
         && c_ok "Cursor $_cursor_name (24px) set" \
         || c_manual "Set cursor manually: System Settings → Cursors → $_cursor_name"
 fi
 
-c_manual "Global Theme: merging Breeze + Iridescent Round is a GUI-only step (System Settings → Global Theme)"
+# --- Window decoration (Aurorae) ---------------------------------------
+# jomada's "Nothing" Aurorae theme (KDE Store) gives the monochrome titlebars
+# with colored control buttons (red close, teal minimize, ...) seen in the
+# reference. Not in the AUR — fetched at install time from the KDE Store via
+# its OCS API (content id 2116663, the aurorae dependency of jomada's
+# "Nothing" global theme), so no GHNS needed. Best-effort (network); Breeze
+# stays as the fallback.
+_aurorae_dir="$HOME/.local/share/aurorae/themes"
+if [[ -d "$_aurorae_dir/Nothing" ]]; then
+    c_step "Aurorae theme 'Nothing' already present"
+    _have_aurorae=1
+elif fetch_kde_store_tarball 2116663 "$_aurorae_dir" "Nothing"; then
+    c_ok "Aurorae theme 'Nothing' fetched from the KDE Store"
+    _have_aurorae=1
+else
+    c_manual "Window buttons: install jomada's 'Nothing' Aurorae via System Settings → Window Decorations → Get New"
+    _have_aurorae=0
+fi
+
+if [[ "${_have_aurorae:-0}" == "1" ]]; then
+    kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.kwin.aurorae
+    kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "__aurorae__svg__Nothing"
+    command -v qdbus6 &>/dev/null && qdbus6 org.kde.KWin /KWin reconfigure &>/dev/null
+    c_ok "Window decoration set to Nothing (Aurorae)"
+fi
+
+# --- Splash screen ------------------------------------------------------
+# "Quarks Splash Darker" (by ranjith, KDE Store) — a dark splash shown while
+# Plasma loads. Same GHNS-free fetch as the Aurorae above.
+_splash_dir="$HOME/.local/share/plasma/look-and-feel"
+_splash_id="quarkssplashdarkerp6"
+if [[ -d "$_splash_dir/$_splash_id" ]] || fetch_kde_store_tarball 2351671 "$_splash_dir" "$_splash_id"; then
+    kwriteconfig6 --file ksplashrc --group KSplash --key Theme "$_splash_id"
+    kwriteconfig6 --file ksplashrc --group KSplash --key Engine "KSplashQML"
+    c_ok "Splash screen set to Quarks Splash Darker"
+else
+    c_manual "Splash screen: install 'Quarks Splash Darker' via System Settings → Splash Screen → Get New"
+fi

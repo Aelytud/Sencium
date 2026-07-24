@@ -136,6 +136,55 @@ require_cmd() {
     }
 }
 
+# --- Fetch a KDE Store item by OCS content id (no GHNS) --------------------
+# Several themed bits (Aurorae window decoration, splash screen) are only on
+# the KDE Store, whose in-app "Get New Stuff" (GHNS) can't be scripted. But
+# the underlying files are plain downloads: query the OCS API for a fresh
+# (signed, time-limited) link, download the tarball, and install the package
+# it contains as dest_parent/final_name.
+#
+# The forced rename matters because store tarballs come in different shapes —
+# a clean "<Theme>/" folder, or a GitHub archive with a "-main" suffix — so we
+# locate the folder that actually holds metadata.* and move THAT to the exact
+# name KDE expects (the theme/plugin id). Returns non-zero on any failure so
+# the caller can fall back to a manual note.
+fetch_kde_store_tarball() {
+    local content_id="$1" dest_parent="$2" final_name="$3"
+    require_cmd curl || return 1
+    require_cmd tar || return 1
+
+    local link
+    link=$(curl -fsSL --connect-timeout 15 \
+        "https://api.kde-look.org/ocs/v1/content/data/${content_id}" 2>/dev/null \
+        | grep -oP '<downloadlink1>\K[^<]+' | head -1)
+    link="${link//&amp;/&}"   # OCS XML-escapes ampersands in some links
+    [[ -z "$link" ]] && return 1
+
+    local tmp; tmp=$(mktemp -d)
+    if ! curl -fsSL --connect-timeout 20 -o "$tmp/dl" "$link" 2>/dev/null; then
+        rm -rf "$tmp"; return 1
+    fi
+    # tar auto-detects gz/xz/zst
+    mkdir -p "$tmp/ex"
+    if ! tar -xf "$tmp/dl" -C "$tmp/ex" 2>/dev/null; then
+        rm -rf "$tmp"; return 1
+    fi
+
+    # Find the actual package dir (the one holding metadata.*), else the single
+    # top-level folder.
+    local pkgdir
+    pkgdir=$(find "$tmp/ex" -maxdepth 2 -name 'metadata.*' -printf '%h\n' 2>/dev/null | head -1)
+    [[ -z "$pkgdir" ]] && pkgdir=$(find "$tmp/ex" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+    [[ -z "$pkgdir" ]] && { rm -rf "$tmp"; return 1; }
+
+    mkdir -p "$dest_parent"
+    rm -rf "${dest_parent:?}/$final_name"
+    if mv "$pkgdir" "$dest_parent/$final_name" 2>/dev/null; then
+        rm -rf "$tmp"; return 0
+    fi
+    rm -rf "$tmp"; return 1
+}
+
 # --- Place a widget on the desktop (Plasma Scripting API) -----------------
 # An installed plasmoid otherwise just sits unused in
 # ~/.local/share/plasma/plasmoids — this actually places it on the desktop,
@@ -176,9 +225,9 @@ JS
 #
 # $2 (optional): space-separated allow-list of plugin IDs to actually place
 # on the desktop. Everything found still gets INSTALLED either way — the
-# allow-list only limits which ones are auto-placed, so a curated starter
-# set doesn't turn into a wall of a dozen unconfigured widgets. Omit it to
-# place everything that gets installed (previous behaviour).
+# allow-list only limits which ones are auto-placed. Omit it (empty) to place
+# NOTHING (install only) — the default, since an automatic desktop
+# arrangement always looks messy and is better done by hand.
 install_plasmoids_from_repo() {
     local repo="$1" allow="${2:-}"
     local name; name=$(basename "$repo" .git)
@@ -211,9 +260,11 @@ install_plasmoids_from_repo() {
             c_step "  $(basename "$widget_dir")"
             installed=$((installed+1))
 
-            if command -v jq &>/dev/null; then
+            # Place only if a non-empty allow-list names this plugin; empty
+            # allow-list = install only, no placement.
+            if command -v jq &>/dev/null && [[ -n "$allow" ]]; then
                 plugin_id=$(jq -r '.KPlugin.Id // empty' "$deref/metadata.json" 2>/dev/null)
-                if [[ -n "$plugin_id" ]] && { [[ -z "$allow" ]] || [[ " $allow " == *" $plugin_id "* ]]; }; then
+                if [[ -n "$plugin_id" ]] && [[ " $allow " == *" $plugin_id "* ]]; then
                     add_desktop_widget "$plugin_id" && placed=$((placed+1))
                 fi
             fi
