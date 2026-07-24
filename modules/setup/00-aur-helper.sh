@@ -26,5 +26,13 @@ fi
 # Vollständiges Update statt `pacman -Sy`: ein reines -Sy führt auf Arch zu
 # Partial Upgrades und damit zu kaputten Abhängigkeiten.
 if confirm "System jetzt aktualisieren (empfohlen vor der Installation)?"; then
-    paru -Syu --noconfirm || c_warn "Systemupdate nicht vollständig durchgelaufen"
+    if ! paru -Syu --noconfirm; then
+        # Häufigste Ursache: ein CachyOS-Mirror hat einen 404 auf ein Paket,
+        # dessen lokaler Sync-Index schon veraltet ist (nichts, was das Skript
+        # kaputt gemacht hätte). Ein erzwungener Voll-Resync (-Syyu statt -Syu)
+        # behebt das meistens — einmal automatisch nachversuchen, statt gleich
+        # aufzugeben.
+        c_step "Update fehlgeschlagen — erzwinge vollen Datenbank-Resync und versuche erneut..."
+        paru -Syyu --noconfirm || c_warn "Systemupdate nicht vollständig durchgelaufen — evtl. vorübergehendes Mirror-Problem, später erneut versuchen"
+    fi
 fi

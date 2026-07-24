@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # sencium — install.sh
-# Setup / Backup / Restore für CachyOS + KDE Plasma Dotfiles
+# Ein Kommando für Install *und* Update: einfach ausführen. Jedes Modul prüft
+# selbst, was schon da ist (Paket installiert? Config vorhanden? Cursor schon
+# gesetzt?) und überspringt oder aktualisiert entsprechend — deshalb kein
+# Modus-Menü mehr für den Normalfall.
+#
+#   ./install.sh            Setup (Install oder Update, je nach Zustand)
+#   ./install.sh backup     Aktuelle Konfiguration ins Repo sichern
+#   ./install.sh restore    Konfiguration aus dem Repo zurückspielen
 
 # Kein `set -e`: Module werden gesourct, und ein fehlgeschlagenes optionales
 # Paket soll den Lauf nicht abbrechen. Fehler werden pro Schritt behandelt.
@@ -38,15 +45,6 @@ while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>
 SUDO_KEEPALIVE_PID=$!
 trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null' EXIT
 
-# --- Moduslauswahl --------------------------------------------------------
-MODE=$(choose_one "Was möchtest du tun?" \
-    "Frisches Setup (alles)" \
-    "Nur Apps installieren" \
-    "Nur Theme & Widgets" \
-    "Nur Wallpaper holen" \
-    "Konfiguration sichern (Backup)" \
-    "Konfiguration wiederherstellen (Restore)")
-
 run_module() {
     local mod="$SENCIUM_DIR/modules/$1"
     if [[ ! -f "$mod" ]]; then
@@ -56,8 +54,14 @@ run_module() {
     source "$mod"
 }
 
-case "$MODE" in
-    "Frisches Setup (alles)")
+case "${1:-}" in
+    backup)
+        run_module "backup.sh"
+        ;;
+    restore)
+        run_module "restore.sh"
+        ;;
+    "")
         # nullglob: ohne das würde bei leerem Ordner der Glob-String selbst
         # als Dateiname durchgereicht
         shopt -s nullglob
@@ -72,28 +76,9 @@ case "$MODE" in
         done
         c_ok "Setup abgeschlossen — für Theme/Cursor einmal ab- und wieder anmelden."
         ;;
-    "Nur Apps installieren")
-        run_module "setup/00-aur-helper.sh"
-        run_module "setup/10-apps.sh"
-        ;;
-    "Nur Theme & Widgets")
-        run_module "setup/00-aur-helper.sh"
-        run_module "setup/20-kde-theme.sh"
-        run_module "setup/30-widgets-effects.sh"
-        ;;
-    "Nur Wallpaper holen")
-        run_module "setup/00-aur-helper.sh"
-        run_module "setup/50-wallpaper-manager.sh"
-        ;;
-    "Konfiguration sichern (Backup)")
-        run_module "backup.sh"
-        ;;
-    "Konfiguration wiederherstellen (Restore)")
-        run_module "restore.sh"
-        ;;
     *)
-        c_info "Abgebrochen."
-        exit 0
+        c_err "Unbekanntes Argument: '${1}' (gültig: 'backup', 'restore', oder keins für Setup)"
+        exit 1
         ;;
 esac
 

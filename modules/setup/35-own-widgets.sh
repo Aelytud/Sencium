@@ -16,6 +16,9 @@ if ! command -v kpackagetool6 &>/dev/null; then
     return 0
 fi
 
+# Für die automatische Desktop-Platzierung unten (Plugin-Id aus metadata.json)
+require_cmd jq
+
 shopt -s nullglob
 _own=("$SENCIUM_DIR"/widgets/*/)
 shopt -u nullglob
@@ -48,7 +51,7 @@ else
 fi
 
 # --- Installieren -----------------------------------------------------------
-_n=0
+_n=0 _placed=0
 for _w in "${_own[@]}"; do
     _name=$(basename "${_w%/}")
     [[ -f "$_w/metadata.json" ]] || { c_warn "$_name: metadata.json fehlt"; continue; }
@@ -65,6 +68,13 @@ for _w in "${_own[@]}"; do
     || kpackagetool6 --type=Plasma/Applet -u "$_stage" &>/dev/null; then
         c_ok "$_name"
         _n=$((_n+1))
+
+        # Aufs Desktop legen (idempotent, siehe lib/ui.sh) statt nur zu
+        # installieren — sonst liegt das Widget ungenutzt in plasmoids/ herum.
+        if command -v jq &>/dev/null; then
+            _plugin_id=$(jq -r '.KPlugin.Id // empty' "$_stage/metadata.json" 2>/dev/null)
+            [[ -n "$_plugin_id" ]] && add_desktop_widget "$_plugin_id" && _placed=$((_placed+1))
+        fi
     else
         c_warn "$_name: Installation fehlgeschlagen"
     fi
@@ -73,4 +83,7 @@ done
 
 [[ -n "${_ftmp:-}" ]] && rm -rf "$_ftmp"
 
-[[ $_n -gt 0 ]] && c_manual "Widgets hinzufügen: Rechtsklick Desktop → Widgets → 'Nothing Disk' / 'Nothing Network'"
+if [[ $_n -gt 0 ]]; then
+    [[ $_placed -gt 0 ]] && c_ok "$_placed Widget(s) auf dem Desktop platziert"
+    [[ $_placed -eq 0 ]] && c_manual "Widgets hinzufügen: Rechtsklick Desktop → Widgets → 'Nothing Disk' / 'Nothing Network'"
+fi

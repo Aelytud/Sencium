@@ -18,32 +18,36 @@ git clone <repo-url> && cd sencium
 ./install.sh
 ```
 
-Modi (interaktiv per [gum](https://github.com/charmbracelet/gum)):
+Ein Kommando für Install *und* Update: `./install.sh` läuft immer alle Setup-Module
+durch, jedes prüft selbst, was schon da ist (Paket installiert? Cursor schon
+gesetzt? Widget schon auf dem Desktop?) und überspringt oder aktualisiert
+entsprechend — kein Modus-Menü mehr nötig.
 
-| Modus | Was passiert |
-|---|---|
-| Frisches Setup (alles) | Alle Module der Reihe nach |
-| Nur Apps installieren | Kategorien-Auswahl + Standardbrowser |
-| Nur Theme & Widgets | Cursor/Font/Icons/Farben + Plasmoids/Effekte |
-| Nur Wallpaper holen | Nextcloud-Share → `~/Pictures/wallpapers` |
-| Konfiguration sichern | Aktuelle Configs → `config/` |
-| Konfiguration wiederherstellen | `config/` → `$HOME` |
+```bash
+./install.sh backup     # aktuelle Konfiguration ins Repo sichern
+./install.sh restore    # Konfiguration aus dem Repo zurückspielen
+```
 
-Am Ende jedes Laufs kommt eine Zusammenfassung der Punkte, die noch Handarbeit brauchen.
+Am Ende jedes Laufs kommt eine Zusammenfassung: echte Fehler/Warnungen zuerst,
+danach die (wenigen) Schritte, die aus KDE-technischen Gründen wirklich nur
+von Hand gehen (siehe *Bekannte Einschränkungen*). Alles andere — Farbschema,
+Cursor, Icon-Theme, Desktop-Effekte, Widgets aufs Desktop legen, Wallpaper —
+passiert automatisch, ganz ohne Klicken in System Settings.
 
 ## Struktur
 
 ```
-install.sh                  Einstiegspunkt, Modusauswahl
+install.sh                  Einstiegspunkt: Setup (Default) · backup · restore
 lib/banner.sh               Startbanner (Punktmatrix, Nothing-Glyph-Stil)
-lib/ui.sh                   Logging, gum-Wrapper, Paket-/Plasmoid-Installation
+lib/ui.sh                   Logging, gum-Wrapper, Paket-/Plasmoid-Installation,
+                             Plasma-Scripting-Helper (add_desktop_widget)
 modules/setup/00-aur-helper.sh      paru bootstrappen, optionales Systemupdate
-modules/setup/10-apps.sh            App-Auswahl nach Kategorie
-modules/setup/20-kde-theme.sh       Cursor, Font, Icons, Farbschema
-modules/setup/30-widgets-effects.sh Plasmoids + KWin-Effekte
-modules/setup/35-own-widgets.sh     Eigene Widgets aus widgets/
+modules/setup/10-apps.sh            eine grosse App-Auswahl mit Kategorien-Trennern
+modules/setup/20-kde-theme.sh       Cursor, Font, Icons, Farbschema (automatisch aktiviert)
+modules/setup/30-widgets-effects.sh Plasmoids + KWin-Effekte (automatisch aktiviert)
+modules/setup/35-own-widgets.sh     Eigene Widgets aus widgets/ (automatisch aufs Desktop gelegt)
 modules/setup/40-fastfetch.sh
-modules/setup/50-wallpaper-manager.sh
+modules/setup/50-wallpaper-manager.sh   Wallpaper + Diashow + Sperrbildschirm, automatisch
 modules/setup/60-dotfiles-link.sh   Stow-Verlinkung
 modules/backup.sh · modules/restore.sh
 config/<paket>/.config/…    Dotfiles in Stow-Struktur
@@ -94,11 +98,16 @@ deshalb **nicht** mitgeliefert, sondern zur Installationszeit aus dem Upstream-R
 
 ## Bekannte Einschränkungen
 
+Alles hier braucht zwingend GHNS ("Get New Stuff", KDEs Store-Anbindung) — das
+spricht ein eigenes `kns://`-Protokoll mit store.kde.org/kde-look.org und lässt
+sich nicht über pacman/AUR automatisieren. Ausser diesen Punkten läuft das
+Setup komplett ohne manuelle Schritte durch.
+
 1. **`NothingApprox`-Farbschema ist eine Annäherung.** Ein offizieller Nothing-OS-Hexwert ist nicht öffentlich dokumentiert; der Rotton (`#D1402A`) ist visuell abgeleitet. Nachjustieren: System Settings → Colors → Edit Scheme.
 2. **Bouncing Windows** gibt es nur über den KDE Store (GHNS, Store-ID [2350409](https://store.kde.org/p/2350409)), nicht im AUR. `kwin-effects-kinetic` wird als automatisierbare Alternative installiert.
 3. **Breeze + Iridescent Round mergen** ist ein reiner GUI-Schritt im Global-Theme-Editor.
-4. **Nothing-Pakete nutzen relative Symlinks** auf `1-common/` (Fonts, `NothingColors.qml`), die aus dem Paketordner herauszeigen. Der Installer dereferenziert sie vor `kpackagetool6` — sonst wären Fonts und Farben nach der Installation tot.
-5. **Panel-/Widget-Layout** einmal von Hand bauen, dann `./install.sh` → *Backup*. Danach kommt es bei jedem Restore mit.
+4. **Die "richtige" Top-Panel-Leiste** (Kickoff + App-Menu + zentrierte Uhr + Systemtray, wie in den r/unixporn-Referenzbildern) stammt vermutlich aus dem KDE-Store-Theme *"Nothing"* von jomada — ebenfalls nur über GHNS beziehbar, inkl. eigenem Farbschema/Cursor(`WhiteSur-cursors`)/Aurorae-Fensterdeko/Wallpapern als KNS-Abhängigkeiten. System Settings → Global Theme → Get New Stuff → "Nothing" suchen. Das exakte Panel-Layout dieses Themes (oben zentriert, Kickoff/App-Menu/Spacer/Uhr/Spacer/Systemtray, 120 Einheiten breit) lässt sich alternativ auch ohne das Theme per Plasma-Scripting nachbauen — bisher nicht automatisiert, da das bestehende Panel-Layout dabei komplett ersetzt würde.
+5. **Nothing-Pakete nutzen relative Symlinks** auf `1-common/` (Fonts, `NothingColors.qml`), die aus dem Paketordner herauszeigen. Der Installer dereferenziert sie vor `kpackagetool6` — sonst wären Fonts und Farben nach der Installation tot.
 
 ## Technische Entscheidungen
 
@@ -114,12 +123,26 @@ deshalb **nicht** mitgeliefert, sondern zur Installationszeit aus dem Upstream-R
 
 ## Getestet
 
-Alle sechs Modi laufen gegen gemockte Systembefehle (`gum`, `paru`, `pacman`, `kpackagetool6`, …)
-als Nicht-Root-User durch, inklusive: frisches Home, zweiter Lauf (Idempotenz), echter
-stow-Konflikt, fehlgeschlagener Wallpaper-Download, leere Auswahl. ShellCheck ohne Befunde.
+Kein automatisierter Testlauf (kein CI, keine gemockten Systembefehle) — alle
+Skripte sind aber `bash -n`-geprüft, und die zugrundeliegenden Systemaufrufe
+(`kwriteconfig6`/`kreadconfig6`, `qdbus6 ... reconfigure`, Plasma-Scripting via
+`org.kde.PlasmaShell.evaluateScript`, verschachtelte `--group`-Pfade) wurden
+einzeln live gegen eine laufende CachyOS/Plasma-6-Session verifiziert, bevor
+sie ins Skript kamen. Ein echter End-to-End-Lauf von `./install.sh` steht
+noch aus — bei Bedarf zuerst gegen eine Test-VM statt gegen den Hauptrechner.
 
 ## Verifizierte Pakete
 
 `xcursor-we10xos` · `ttf-hack` · `plasma6-applets-plasmusic-toolbar` · `plasma6-applets-panel-colorizer` · `plasma6-applets-window-title` · `plasma6-applets-arch-update-notifier` · `plasma6-applets-fokus` · `plasma6-applets-wallpaper-effects` · `plasma6-applets-panon` · `plasma6-wallpapers-blurredwallpaper` · `plasma6-kde_controlcentre` · `kde-material-you-colors` · `kwin-effect-rounded-corners` · `kwin-effects-geometry-change` · `kwin-effects-kinetic`
+
+Zusätzlich live gegen die echten Repos/AUR geprüft (Paketname existiert,
+bevorzugte Quelle gewählt wo mehrere zur Auswahl standen — offizielles Repo
+vor AUR, AUR vor `-bin`, `-bin` nur wo es die einzige oder deutlich aktuellere
+Option war): `antigravity` · `claude-code` · `zapzap` · `lmstudio-bin` ·
+`modrinth-app` (offizielles CachyOS-Repo, nicht AUR) · `curseforge` ·
+`onlyoffice-bin` · `openrgb` · `bitwarden` · `cura-bin` · `obsidian`
+(offizielles `extra`-Repo) · `filezilla` · `audacity` · `proton-vpn-gtk-app`
+(offizielles `extra`-Repo, nicht `protonvpn-*`) · `mullvad-vpn-bin` ·
+`nordvpn-bin` · `thunderbird` · `betterbird-bin` · `mailspring` · `geary`.
 
 Widget-Liste kuratiert aus [awesome-kde](https://github.com/shvedes/awesome-kde).

@@ -77,9 +77,12 @@ choose_one() {
 }
 
 # Gibt zeilenweise Auswahl zurück. Abbruch (Esc) => leere Ausgabe, kein Fehler.
+# --height sorgt dafür, dass auch die grosse App-Liste (10-apps.sh) ohne
+# winziges Scroll-Fenster bedienbar ist; bei kürzeren Listen bleibt einfach
+# Platz frei.
 choose_many() {
     local prompt="$1"; shift
-    gum choose --no-limit --header "$prompt" "$@" || true
+    gum choose --no-limit --height 20 --header "$prompt" "$@" || true
 }
 
 # --- Paketinstallation ----------------------------------------------------
@@ -134,6 +137,39 @@ require_cmd() {
     }
 }
 
+# --- Widget aufs Desktop legen (Plasma Scripting API) ---------------------
+# Installierte Plasmoids liegen sonst nur ungenutzt in
+# ~/.local/share/plasma/plasmoids — dieser Aufruf platziert sie tatsächlich
+# auf dem Desktop, idempotent (fügt nicht doppelt hinzu, falls das Skript
+# erneut läuft). Gibt 1 zurück, wenn keine Plasma-Session erreichbar ist oder
+# das Hinzufügen fehlschlägt — Aufrufer soll dann auf den manuellen Weg
+# (Rechtsklick → Widgets hinzufügen) verweisen.
+add_desktop_widget() {
+    local plugin_id="$1"
+    command -v qdbus6 &>/dev/null || return 1
+    pgrep -x plasmashell &>/dev/null || return 1
+
+    local script out
+    script=$(cat <<JS
+var ds = desktops();
+if (ds.length > 0) {
+    var d = ds[0];
+    var already = false;
+    var ws = d.widgets();
+    for (var i = 0; i < ws.length; i++) {
+        if (ws[i].type == "$plugin_id") { already = true; break; }
+    }
+    if (!already) { d.addWidget("$plugin_id"); }
+    print("ok");
+} else {
+    print("no-desktop");
+}
+JS
+)
+    out=$(qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$script" 2>/dev/null)
+    [[ "$out" == *"ok"* ]]
+}
+
 # --- Plasmoid-Installation aus einem Git-Repo -----------------------------
 # Die Nothing-Widget-Repos haben unterschiedliche Layouts:
 #   jaxparrow07/nothing-kde-widgets  → packages/<widget>/metadata.json
@@ -143,7 +179,7 @@ install_plasmoids_from_repo() {
     local repo="$1"
     local name; name=$(basename "$repo" .git)
     local tmp; tmp=$(mktemp -d)
-    local installed=0 failed=0
+    local installed=0 failed=0 placed=0
 
     if ! git clone --quiet --depth 1 "$repo" "$tmp" 2>/dev/null; then
         c_warn "$name: Repo nicht erreichbar ($repo)"
@@ -151,7 +187,7 @@ install_plasmoids_from_repo() {
         return 1
     fi
 
-    local meta widget_dir deref
+    local meta widget_dir deref plugin_id
     while IFS= read -r meta; do
         widget_dir="$(dirname "$meta")"
         # Repo-Root selbst überspringen (kein Plasmoid)
@@ -170,6 +206,11 @@ install_plasmoids_from_repo() {
         || kpackagetool6 --type=Plasma/Applet -u "$deref" &>/dev/null; then
             c_step "  $(basename "$widget_dir")"
             installed=$((installed+1))
+
+            if command -v jq &>/dev/null; then
+                plugin_id=$(jq -r '.KPlugin.Id // empty' "$deref/metadata.json" 2>/dev/null)
+                [[ -n "$plugin_id" ]] && add_desktop_widget "$plugin_id" && placed=$((placed+1))
+            fi
         else
             failed=$((failed+1))
         fi
@@ -178,8 +219,14 @@ install_plasmoids_from_repo() {
 
     rm -rf "$tmp"
 
+    # Für Aufrufer, die entscheiden müssen, ob noch ein manueller Hinweis
+    # nötig ist (z.B. weil keine Plasma-Session lief) — siehe add_desktop_widget().
+    LAST_PLASMOIDS_INSTALLED=$installed
+    LAST_PLASMOIDS_PLACED=$placed
+
     if [[ $installed -gt 0 ]]; then
         c_ok "$name: $installed Widget(s) installiert$([[ $failed -gt 0 ]] && echo ", $failed fehlgeschlagen")"
+        [[ $placed -gt 0 ]] && c_ok "$name: $placed Widget(s) auf dem Desktop platziert"
     else
         c_warn "$name: kein Widget installiert (kpackagetool6 vorhanden? Plasma 6?)"
         return 1

@@ -7,28 +7,41 @@ try_install_many xcursor-we10xos ttf-hack
 
 # --- Icons: Yet Another Monochrome Icon Set -------------------------------
 # Monochromes Set (in der NothingOS-Referenz genannt). Nicht im AUR → Git.
+#
+# WICHTIG: Das Repo legt sein index.theme direkt ins Repo-ROOT (nicht in
+# einen Unterordner) — ein naiver `cp -rf "$(dirname index.theme)" ...` würde
+# also den kompletten Clone (samt .git) unter einem zufälligen mktemp-Namen
+# nach ~/.local/share/icons kopieren, statt eines sauber benannten Themes.
+# Deshalb: Zielname aus index.theme's Name= ableiten und .git ausschliessen.
 mkdir -p "$HOME/.local/share/icons"
+_icon_theme_name=""
 if find "$HOME/.local/share/icons" -maxdepth 2 -iname 'index.theme' -path '*onochrome*' \
         -print -quit 2>/dev/null | grep -q .; then
     c_step "Monochromes Icon-Theme bereits vorhanden"
+    _icon_theme_name=$(find "$HOME/.local/share/icons" -maxdepth 2 -iname 'index.theme' -path '*onochrome*' -print -quit 2>/dev/null)
+    _icon_theme_name=$(basename "$(dirname "$_icon_theme_name")")
 else
     c_info "Hole Yet Another Monochrome Icon Set..."
     _tmp=$(mktemp -d)
     if git clone --quiet --depth 1 \
         https://bitbucket.org/dirn-typo/yet-another-monochrome-icon-set.git "$_tmp" 2>/dev/null; then
-        # Nur Verzeichnisse mit index.theme kopieren — nicht das halbe Repo
-        # inklusive .git, README und Screenshots.
         _n=0
         while IFS= read -r _idx; do
             _themedir="$(dirname "$_idx")"
-            cp -rf "$_themedir" "$HOME/.local/share/icons/" && _n=$((_n+1))
+            _name=$(grep -m1 '^Name=' "$_idx" | cut -d= -f2-)
+            _name="${_name:-yet-another-monochrome-icon-set}"
+            _dest="$HOME/.local/share/icons/$_name"
+            mkdir -p "$_dest"
+            # .git nicht mitkopieren, falls index.theme im Repo-Root liegt
+            find "$_themedir" -maxdepth 1 -mindepth 1 -not -name '.git' -exec cp -rf {} "$_dest/" \;
+            _icon_theme_name="$_name"
+            _n=$((_n+1))
         done < <(find "$_tmp" -maxdepth 3 -name index.theme -not -path '*/.git/*')
 
         if [[ $_n -gt 0 ]]; then
             command -v gtk-update-icon-cache &>/dev/null \
                 && gtk-update-icon-cache -f -q "$HOME/.local/share/icons" 2>/dev/null
             c_ok "$_n Icon-Theme(s) nach ~/.local/share/icons installiert"
-            c_manual "Icon-Theme aktivieren: System Settings → Icons"
         else
             c_warn "Icon-Repo enthielt keine index.theme — Struktur geändert? Quelle: https://www.opendesktop.org/p/2303161/"
         fi
@@ -36,6 +49,14 @@ else
         c_warn "Icon-Repo nicht erreichbar — manuell: https://www.opendesktop.org/p/2303161/"
     fi
     rm -rf "$_tmp"
+fi
+
+if [[ -n "$_icon_theme_name" ]]; then
+    if kwriteconfig6 --file kdeglobals --group Icons --key Theme --notify "$_icon_theme_name" 2>/dev/null; then
+        c_ok "Icon-Theme '$_icon_theme_name' gesetzt (wirkt nach Neuanmeldung voll)"
+    else
+        c_manual "Icon-Theme aktivieren: System Settings → Icons → $_icon_theme_name"
+    fi
 fi
 
 # --- Farbschema -----------------------------------------------------------
@@ -207,10 +228,17 @@ if command -v plasma-apply-colorscheme &>/dev/null; then
 fi
 
 # --- Cursor anwenden ------------------------------------------------------
+# WICHTIG: Das Paket installiert den Cursor unter dem Ordnernamen
+# "We10XOS-cursors", NICHT "We10XOS" (verifiziert im PKGBUILD) — mit dem
+# falschen Namen schlägt plasma-apply-cursortheme immer fehl. Namen deshalb
+# aus den tatsächlich installierten Dateien ableiten statt zu raten.
 if command -v plasma-apply-cursortheme &>/dev/null && pacman -Qi xcursor-we10xos &>/dev/null; then
-    plasma-apply-cursortheme We10XOS --size 24 &>/dev/null \
-        && c_ok "Cursor We10XOS (24px) gesetzt" \
-        || c_manual "Cursor manuell setzen: System Settings → Cursors → We10XOS"
+    _cursor_name=$(pacman -Ql xcursor-we10xos 2>/dev/null \
+        | grep -oP '/usr/share/icons/\K[^/]+(?=/cursors/)' | head -1)
+    _cursor_name="${_cursor_name:-We10XOS-cursors}"
+    plasma-apply-cursortheme "$_cursor_name" --size 24 &>/dev/null \
+        && c_ok "Cursor $_cursor_name (24px) gesetzt" \
+        || c_manual "Cursor manuell setzen: System Settings → Cursors → $_cursor_name"
 fi
 
 c_manual "Global Theme: Breeze + Iridescent Round mergen ist ein GUI-Schritt (System Settings → Global Theme)"
