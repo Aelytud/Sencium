@@ -29,6 +29,5 @@ fi
 # --- Stow-Pakete ----------------------------------------------------------
 source "$SENCIUM_DIR/modules/setup/60-dotfiles-link.sh"
 
-c_info "Plasma neu starten, damit die Änderungen greifen:"
-c_info "  systemctl --user restart plasma-plasmashell"
-c_info "  (KWin-Einstellungen brauchen ggf. eine Neuanmeldung)"
+c_manual "Plasma neu starten, damit die Änderungen greifen: systemctl --user restart plasma-plasmashell"
+c_manual "KWin-Einstellungen brauchen ggf. eine Neuanmeldung"

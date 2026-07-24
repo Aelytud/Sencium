@@ -73,4 +73,4 @@ done
 
 [[ -n "${_ftmp:-}" ]] && rm -rf "$_ftmp"
 
-[[ $_n -gt 0 ]] && c_info "Hinzufügen: Rechtsklick Desktop → Widgets → 'Nothing Disk' / 'Nothing Network'"
+[[ $_n -gt 0 ]] && c_manual "Widgets hinzufügen: Rechtsklick Desktop → Widgets → 'Nothing Disk' / 'Nothing Network'"

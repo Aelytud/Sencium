@@ -53,4 +53,4 @@ for _rel in "${_targets[@]}"; do
 done
 
 c_info "$_saved gesichert, $_skipped nicht vorhanden"
-[[ $_saved -gt 0 ]] && c_info "Nicht vergessen: git add/commit/push im sencium-Repo"
+[[ $_saved -gt 0 ]] && c_manual "Nicht vergessen: git add/commit/push im sencium-Repo"

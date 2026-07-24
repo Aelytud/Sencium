@@ -59,11 +59,11 @@ case "$_wp_mode" in
             # Varietys Config ist umfangreich und wird von der App selbst
             # geschrieben. Sie hier zu überschreiben würde die App-Einstellungen
             # zerlegen — deshalb nur den Ordner nennen, nicht reinschreiben.
-            c_info "In Variety: Preferences → Images → Folder hinzufügen → $WALLPAPER_DIR"
+            c_manual "In Variety: Preferences → Images → Folder hinzufügen → $WALLPAPER_DIR"
         fi
         ;;
     "Plasma-Diashow"*)
-        c_info "Rechtsklick Desktop → Desktop konfigurieren → Wallpaper-Typ 'Diashow' → $WALLPAPER_DIR"
+        c_manual "Rechtsklick Desktop → Desktop konfigurieren → Wallpaper-Typ 'Diashow' → $WALLPAPER_DIR"
         ;;
     *)
         c_step "übersprungen"

@@ -19,8 +19,10 @@ else
 fi
 
 # --- Logging --------------------------------------------------------------
-# Zählt Warnungen mit, damit am Ende eine Zusammenfassung möglich ist.
+# Zählt Warnungen und offene Handarbeits-Schritte mit, damit am Ende eine
+# Zusammenfassung möglich ist.
 SENCIUM_WARNINGS=()
+SENCIUM_MANUAL=()
 
 c_ok()   { printf '  %s✓%s %s\n' "$C_GRN" "$C_OFF" "$*"; }
 c_info() { printf '  %s→%s %s\n' "$C_GRY" "$C_OFF" "$*"; }
@@ -35,6 +37,15 @@ c_warn() {
 # Wie c_warn, aber ohne Eintrag in die Zusammenfassung — für Hinweise direkt
 # vor einer Rückfrage, die am Ende nicht mehr als offener Punkt gelten.
 c_note() { printf '  %s!%s %s\n' "$C_YLW" "$C_OFF" "$*" >&2; }
+
+# Wie c_info, aber für Schritte, die zwingend noch von Hand nachgeholt werden
+# müssen (kein Fehler, reiner GUI-Schritt — z.B. "System Settings → Colors").
+# Landet zusätzlich in der Abschluss-Zusammenfassung, damit so ein Hinweis
+# nicht einfach im Scrollback eines langen Setup-Laufs untergeht.
+c_manual() {
+    printf '  %s→%s %s\n' "$C_GRY" "$C_OFF" "$*"
+    SENCIUM_MANUAL+=("$*")
+}
 
 c_title() {
     printf '\n  %s%s%s\n' "$C_WHT" "$*" "$C_OFF"
@@ -176,24 +187,44 @@ install_plasmoids_from_repo() {
 }
 
 # --- Zusammenfassung ------------------------------------------------------
+# Zwei getrennte Listen: echte Warnungen (etwas ist schiefgelaufen) und reine
+# GUI-Handarbeitsschritte (nichts kaputt, aber ohne Klicks nicht aktiv). Beide
+# würden sonst irgendwo im Scrollback eines langen Setup-Laufs untergehen.
 print_summary() {
     printf '\n'
-    if [[ ${#SENCIUM_WARNINGS[@]} -eq 0 ]]; then
-        printf '  %s✓ Alles durchgelaufen, keine Warnungen.%s\n\n' "$C_GRN" "$C_OFF"
-        return 0
-    fi
-    # Dieselbe Warnung kann aus mehreren Modulen kommen — einmal reicht
-    local -a uniq=()
-    local w seen
+
+    # Dieselbe Meldung kann aus mehreren Modulen kommen — einmal reicht
+    local -a uniq_warn=() uniq_manual=()
+    local w seen u
     for w in "${SENCIUM_WARNINGS[@]}"; do
         seen=0
-        local u
-        for u in "${uniq[@]:-}"; do [[ "$u" == "$w" ]] && { seen=1; break; }; done
-        [[ $seen -eq 0 ]] && uniq+=("$w")
+        for u in "${uniq_warn[@]:-}"; do [[ "$u" == "$w" ]] && { seen=1; break; }; done
+        [[ $seen -eq 0 ]] && uniq_warn+=("$w")
     done
-    printf '  %s%d Punkt(e) brauchen noch Handarbeit:%s\n' "$C_YLW" "${#uniq[@]}" "$C_OFF"
-    for w in "${uniq[@]}"; do
-        printf '  %s·%s %s\n' "$C_DIM" "$C_OFF" "$w"
+    for w in "${SENCIUM_MANUAL[@]}"; do
+        seen=0
+        for u in "${uniq_manual[@]:-}"; do [[ "$u" == "$w" ]] && { seen=1; break; }; done
+        [[ $seen -eq 0 ]] && uniq_manual+=("$w")
     done
-    printf '\n'
+
+    if [[ ${#uniq_warn[@]} -eq 0 && ${#uniq_manual[@]} -eq 0 ]]; then
+        printf '  %s✓ Alles durchgelaufen, keine offenen Punkte.%s\n\n' "$C_GRN" "$C_OFF"
+        return 0
+    fi
+
+    if [[ ${#uniq_warn[@]} -gt 0 ]]; then
+        printf '  %s%d Punkt(e) brauchen noch Handarbeit (Fehler/Warnungen):%s\n' "$C_YLW" "${#uniq_warn[@]}" "$C_OFF"
+        for w in "${uniq_warn[@]}"; do
+            printf '  %s·%s %s\n' "$C_DIM" "$C_OFF" "$w"
+        done
+        printf '\n'
+    fi
+
+    if [[ ${#uniq_manual[@]} -gt 0 ]]; then
+        printf '  %s%d Schritt(e) noch von Hand erledigen (GUI, kein Fehler):%s\n' "$C_GRY" "${#uniq_manual[@]}" "$C_OFF"
+        for w in "${uniq_manual[@]}"; do
+            printf '  %s·%s %s\n' "$C_DIM" "$C_OFF" "$w"
+        done
+        printf '\n'
+    fi
 }

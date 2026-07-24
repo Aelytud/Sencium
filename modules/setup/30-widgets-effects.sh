@@ -45,7 +45,7 @@ try_install_many \
     kwin-effects-geometry-change \
     kwin-effects-kinetic
 
-c_info "Effekte aktivieren: System Settings → Workspace Behavior → Desktop Effects"
+c_manual "Effekte aktivieren: System Settings → Workspace Behavior → Desktop Effects"
 c_warn "Bouncing Windows gibt es nur über den KDE Store (GHNS), nicht im AUR: Desktop Effects → 'Get New Effects…' → Store-ID 2350409. 'Kinetic' ist die installierte Alternative."
 
 # --- Nothing-Widget-Sets --------------------------------------------------
@@ -59,6 +59,6 @@ if confirm "Nothing-Widget-Sets installieren (Uhr, Kalender, Notizen, CPU/RAM, A
         require_cmd jq
         install_plasmoids_from_repo "https://github.com/jaxparrow07/nothing-kde-widgets.git"
         install_plasmoids_from_repo "https://github.com/Letaryat/poor-nothing-kde-widgets.git"
-        c_info "Hinzufügen: Rechtsklick Desktop/Panel → Widgets hinzufügen"
+        c_manual "Widgets hinzufügen: Rechtsklick Desktop/Panel → Widgets hinzufügen"
     fi
 fi

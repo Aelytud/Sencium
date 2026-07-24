@@ -1,6 +1,6 @@
 # sencium
 
-Dotfiles + Install-Skript für **CachyOS + KDE Plasma**. Nachfolger von *Essential Pack*.
+Dotfiles + Install-Skript für **CachyOS + KDE Plasma**.
 
 ```
    ███████╗███████╗███████╗███████╗███╗   ██╗ ██████╗██╗██╗   ██╗███╗   ███╗
@@ -88,7 +88,7 @@ widgets/<name>/             Eigene Plasmoids (Nothing-Stil)
 | `Nothing Disk` | Belegung eines Mountpoints als Punktmatrix, Mountpoint konfigurierbar |
 | `Nothing Network` | Down/Up-Durchsatz, zwei gestapelte Matrizen, Autoskalierung |
 
-Beide im selben Stil wie CPU/RAM aus Pack 2: `ndot`-Font, `#1a1a1a`-Pill, Punktmatrix-Canvas.
+Beide im selben Stil wie CPU/RAM aus poor-nothing-kde-widgets: `ndot`-Font, `#1a1a1a`-Pill, Punktmatrix-Canvas.
 Die `ndot`-Schrift gehört Nothing Technology Limited (nur private Nutzung) und wird
 deshalb **nicht** mitgeliefert, sondern zur Installationszeit aus dem Upstream-Repo geholt.
 

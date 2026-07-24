@@ -16,7 +16,6 @@ else
     _tmp=$(mktemp -d)
     if git clone --quiet --depth 1 \
         https://bitbucket.org/dirn-typo/yet-another-monochrome-icon-set.git "$_tmp" 2>/dev/null; then
-        mkdir -p "$HOME/.local/share/icons"
         # Nur Verzeichnisse mit index.theme kopieren — nicht das halbe Repo
         # inklusive .git, README und Screenshots.
         _n=0
@@ -29,7 +28,7 @@ else
             command -v gtk-update-icon-cache &>/dev/null \
                 && gtk-update-icon-cache -f -q "$HOME/.local/share/icons" 2>/dev/null
             c_ok "$_n Icon-Theme(s) nach ~/.local/share/icons installiert"
-            c_info "Aktivieren: System Settings → Icons"
+            c_manual "Icon-Theme aktivieren: System Settings → Icons"
         else
             c_warn "Icon-Repo enthielt keine index.theme — Struktur geändert? Quelle: https://www.opendesktop.org/p/2303161/"
         fi
@@ -203,7 +202,7 @@ if command -v plasma-apply-colorscheme &>/dev/null; then
     if plasma-apply-colorscheme NothingApprox &>/dev/null; then
         c_ok "Farbschema angewendet"
     else
-        c_info "Anwenden: System Settings → Colors → Nothing Approx"
+        c_manual "Farbschema anwenden: System Settings → Colors → Nothing Approx"
     fi
 fi
 
@@ -211,7 +210,7 @@ fi
 if command -v plasma-apply-cursortheme &>/dev/null && pacman -Qi xcursor-we10xos &>/dev/null; then
     plasma-apply-cursortheme We10XOS --size 24 &>/dev/null \
         && c_ok "Cursor We10XOS (24px) gesetzt" \
-        || c_info "Cursor manuell setzen: System Settings → Cursors → We10XOS"
+        || c_manual "Cursor manuell setzen: System Settings → Cursors → We10XOS"
 fi
 
-c_info "Global Theme: Breeze + Iridescent Round mergen ist ein GUI-Schritt (System Settings → Global Theme)"
+c_manual "Global Theme: Breeze + Iridescent Round mergen ist ein GUI-Schritt (System Settings → Global Theme)"
