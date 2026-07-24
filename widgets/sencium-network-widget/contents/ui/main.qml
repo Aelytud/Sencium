@@ -1,11 +1,11 @@
 // sencium — Nothing Network Widget
 //
-// Stil identisch zu den nothing-ram/cpu-Widgets: ndot-Font, #1a1a1a-Pill,
-// Punktmatrix-Canvas.
+// Style identical to the nothing-ram/cpu widgets: ndot font, #1a1a1a pill,
+// dot-matrix canvas.
 //
-// Zwei gestapelte Matrizen: oben Download, unten Upload. Die Skala passt
-// sich automatisch dem beobachteten Maximum an — feste Mbit/s-Grenzen wären
-// je nach Anschluss entweder ständig voll oder immer leer.
+// Two stacked matrices: download on top, upload below. The scale
+// automatically adapts to the observed maximum — fixed Mbit/s limits would
+// be either constantly full or always empty depending on the connection.
 
 import QtQuick
 import QtQuick.Layouts
@@ -27,11 +27,11 @@ PlasmoidItem {
     property var rxHistory: []
     property var txHistory: []
 
-    // Rollendes Maximum für die Skalierung, mit sinnvoller Untergrenze,
-    // damit Rauschen bei Leerlauf die Matrix nicht vollständig füllt.
+    // Rolling maximum for scaling, with a sensible floor so idle noise
+    // doesn't fill the matrix completely.
     property real scaleMax: 131072   // 128 KiB/s ~ 1 Mbit/s
 
-    // Letzte Zählerstände zur Delta-Bildung
+    // Last counter values, for computing the delta
     property real _lastRx: -1
     property real _lastTx: -1
 
@@ -69,7 +69,7 @@ PlasmoidItem {
         var lines = raw.split("\n");
         var rxSum = 0, txSum = 0;
 
-        // Erste zwei Zeilen sind Kopfzeilen
+        // First two lines are headers
         for (var i = 2; i < lines.length; i++) {
             var line = lines[i].trim();
             if (line === "")
@@ -80,8 +80,8 @@ PlasmoidItem {
                 continue;
 
             var iface = parts[0].trim();
-            // Loopback und virtuelle Interfaces ausklammern, sonst zählt
-            // lokaler Traffic doppelt und Docker-Bridges verfälschen alles.
+            // Exclude loopback and virtual interfaces, otherwise local
+            // traffic counts twice and Docker bridges skew everything.
             if (iface === "lo"
                 || iface.indexOf("docker") === 0
                 || iface.indexOf("veth") === 0
@@ -93,13 +93,13 @@ PlasmoidItem {
             if (fields.length < 9)
                 continue;
 
-            rxSum += parseFloat(fields[0]);   // empfangene Bytes
-            txSum += parseFloat(fields[8]);   // gesendete Bytes
+            rxSum += parseFloat(fields[0]);   // bytes received
+            txSum += parseFloat(fields[8]);   // bytes sent
         }
 
         if (root._lastRx >= 0) {
             var dt = root.intervalMs / 1000;
-            // Bei Interface-Reset kann das Delta negativ werden
+            // The delta can go negative on an interface reset
             var dRx = Math.max(0, rxSum - root._lastRx) / dt;
             var dTx = Math.max(0, txSum - root._lastTx) / dt;
 
@@ -115,7 +115,7 @@ PlasmoidItem {
             root.rxHistory = rh;
             root.txHistory = th;
 
-            // Skala am Maximum der sichtbaren Historie ausrichten
+            // Align the scale to the maximum of the visible history
             var peak = 131072;
             for (var j = 0; j < rh.length; j++) peak = Math.max(peak, rh[j]);
             for (var k = 0; k < th.length; k++) peak = Math.max(peak, th[k]);
@@ -193,9 +193,9 @@ PlasmoidItem {
 
                     Component.onCompleted: requestPaint()
 
-                    // Zeichnet eine Punktmatrix-Hälfte.
-                    // flip=false: wächst nach oben (Download, obere Hälfte)
-                    // flip=true:  wächst nach unten (Upload, untere Hälfte)
+                    // Draws one half of the dot matrix.
+                    // flip=false: grows upward (download, top half)
+                    // flip=true:  grows downward (upload, bottom half)
                     function drawMatrix(ctx, hist, yTop, hHalf, color, flip) {
                         var cols = root.maxHistory;
                         var rows = 5;
@@ -231,7 +231,7 @@ PlasmoidItem {
                         ctx.clearRect(0, 0, width, height);
 
                         var half = (height - 4) / 2;
-                        // Download in Weiss, Upload im Nothing-Rot
+                        // Download in white, upload in Nothing red
                         drawMatrix(ctx, root.rxHistory, 0, half, "#ffffff", false);
                         drawMatrix(ctx, root.txHistory, half + 4, half, "#FF3B30", true);
                     }

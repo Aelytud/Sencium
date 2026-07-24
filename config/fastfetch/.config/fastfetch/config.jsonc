@@ -1,35 +1,37 @@
-// sencium — Fastfetch-Config, angelehnt an das "Groups"-Preset von LierB
+// sencium — fastfetch config, Nothing-style dot-matrix logo + nerd-font glyphs
+// Module layout based on LierB's "Groups" preset:
 // https://github.com/LierB/fastfetch/tree/master/presets
-// Feineinstellung nach eigenem Geschmack — Ausgangspunkt, kein 1:1-Ersatz.
+// Needs a Nerd Font for the glyphs (ttf-hack-nerd, installed by 40-fastfetch.sh).
 {
     "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
     "logo": {
-        "type": "auto",
-        "padding": { "top": 1 }
+        "type": "file",
+        "source": "~/.config/fastfetch/logo.txt",
+        "padding": { "top": 1, "right": 3 }
     },
     "display": {
         "separator": "  "
     },
     "modules": [
         "break",
-        { "type": "os", "key": " " },
-        { "type": "kernel", "key": " " },
-        { "type": "packages", "key": " " },
-        { "type": "shell", "key": " " },
+        { "type": "os", "key": "  " },
+        { "type": "kernel", "key": "  " },
+        { "type": "packages", "key": "  " },
+        { "type": "shell", "key": "  " },
         "break",
-        { "type": "wm", "key": " " },
-        { "type": "theme", "key": " " },
-        { "type": "icons", "key": " " },
-        { "type": "cursor", "key": " " },
-        { "type": "terminal", "key": " " },
-        { "type": "font", "key": " " },
+        { "type": "wm", "key": "  " },
+        { "type": "theme", "key": "  " },
+        { "type": "icons", "key": "  " },
+        { "type": "cursor", "key": "  " },
+        { "type": "terminal", "key": "  " },
+        { "type": "font", "key": "  " },
         "break",
-        { "type": "host", "key": " " },
-        { "type": "cpu", "key": " " },
-        { "type": "gpu", "key": " " },
-        { "type": "memory", "key": " " },
-        { "type": "swap", "key": " " },
-        { "type": "disk", "key": " " },
-        { "type": "display", "key": " " }
+        { "type": "host", "key": "  " },
+        { "type": "cpu", "key": "  " },
+        { "type": "gpu", "key": "  " },
+        { "type": "memory", "key": "  " },
+        { "type": "swap", "key": "  " },
+        { "type": "disk", "key": "  " },
+        { "type": "display", "key": "  " }
     ]
 }

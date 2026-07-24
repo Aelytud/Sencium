@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
-# 20-kde-theme.sh — Cursor, Font, Icons, Farbschema
+# 20-kde-theme.sh — cursor, font, icons, color scheme
 
 c_title "Theme"
 
 try_install_many xcursor-we10xos ttf-hack
 
-# --- Icons: Yet Another Monochrome Icon Set -------------------------------
-# Monochromes Set (in der NothingOS-Referenz genannt). Nicht im AUR → Git.
+# --- Icons: Yet Another Monochrome Icon Set --------------------------------
+# Monochrome set (named in the NothingOS reference). Not in the AUR → git.
 #
-# WICHTIG: Das Repo legt sein index.theme direkt ins Repo-ROOT (nicht in
-# einen Unterordner) — ein naiver `cp -rf "$(dirname index.theme)" ...` würde
-# also den kompletten Clone (samt .git) unter einem zufälligen mktemp-Namen
-# nach ~/.local/share/icons kopieren, statt eines sauber benannten Themes.
-# Deshalb: Zielname aus index.theme's Name= ableiten und .git ausschliessen.
+# IMPORTANT: the repo puts its index.theme directly at the repo ROOT (not in
+# a subfolder) — a naive `cp -rf "$(dirname index.theme)" ...` would copy the
+# entire clone (including .git) under a random mktemp name into
+# ~/.local/share/icons, instead of a cleanly named theme. So: derive the
+# target name from index.theme's Name= and exclude .git.
 mkdir -p "$HOME/.local/share/icons"
 _icon_theme_name=""
 if find "$HOME/.local/share/icons" -maxdepth 2 -iname 'index.theme' -path '*onochrome*' \
         -print -quit 2>/dev/null | grep -q .; then
-    c_step "Monochromes Icon-Theme bereits vorhanden"
+    c_step "Monochrome icon theme already present"
     _icon_theme_name=$(find "$HOME/.local/share/icons" -maxdepth 2 -iname 'index.theme' -path '*onochrome*' -print -quit 2>/dev/null)
     _icon_theme_name=$(basename "$(dirname "$_icon_theme_name")")
 else
-    c_info "Hole Yet Another Monochrome Icon Set..."
+    c_info "Fetching Yet Another Monochrome Icon Set..."
     _tmp=$(mktemp -d)
     if git clone --quiet --depth 1 \
         https://bitbucket.org/dirn-typo/yet-another-monochrome-icon-set.git "$_tmp" 2>/dev/null; then
@@ -32,7 +32,7 @@ else
             _name="${_name:-yet-another-monochrome-icon-set}"
             _dest="$HOME/.local/share/icons/$_name"
             mkdir -p "$_dest"
-            # .git nicht mitkopieren, falls index.theme im Repo-Root liegt
+            # Don't copy .git along if index.theme sits at the repo root
             find "$_themedir" -maxdepth 1 -mindepth 1 -not -name '.git' -exec cp -rf {} "$_dest/" \;
             _icon_theme_name="$_name"
             _n=$((_n+1))
@@ -41,46 +41,37 @@ else
         if [[ $_n -gt 0 ]]; then
             command -v gtk-update-icon-cache &>/dev/null \
                 && gtk-update-icon-cache -f -q "$HOME/.local/share/icons" 2>/dev/null
-            c_ok "$_n Icon-Theme(s) nach ~/.local/share/icons installiert"
+            c_ok "$_n icon theme(s) installed to ~/.local/share/icons"
         else
-            c_warn "Icon-Repo enthielt keine index.theme — Struktur geändert? Quelle: https://www.opendesktop.org/p/2303161/"
+            c_warn "Icon repo contained no index.theme — structure changed? Source: https://www.opendesktop.org/p/2303161/"
         fi
     else
-        c_warn "Icon-Repo nicht erreichbar — manuell: https://www.opendesktop.org/p/2303161/"
+        c_warn "Icon repo not reachable — manual: https://www.opendesktop.org/p/2303161/"
     fi
     rm -rf "$_tmp"
 fi
 
 if [[ -n "$_icon_theme_name" ]]; then
     if kwriteconfig6 --file kdeglobals --group Icons --key Theme --notify "$_icon_theme_name" 2>/dev/null; then
-        c_ok "Icon-Theme '$_icon_theme_name' gesetzt (wirkt nach Neuanmeldung voll)"
+        c_ok "Icon theme '$_icon_theme_name' set (fully applies after re-login)"
     else
-        c_manual "Icon-Theme aktivieren: System Settings → Icons → $_icon_theme_name"
+        c_manual "Activate icon theme: System Settings → Icons → $_icon_theme_name"
     fi
 fi
 
-# --- Farbschema -----------------------------------------------------------
-# "NothingApprox": schwarz/weiss/grau mit rotem Akzent. Bewusst eine
-# Annäherung — ein offizieller Nothing-OS-Hexwert ist nicht öffentlich
-# dokumentiert, der Rotton (#D1402A) ist visuell abgeleitet.
+# --- Color scheme -----------------------------------------------------
+# "NothingApprox": black/white/grey with a red accent. Deliberately an
+# approximation — no official Nothing OS hex value is publicly documented,
+# the red tone (#D1402A) is visually derived.
 _scheme_dir="$HOME/.local/share/color-schemes"
 _scheme_file="$_scheme_dir/NothingApprox.colors"
 mkdir -p "$_scheme_dir"
 
-# Nicht blind überschreiben: wer die Farben in System Settings nachjustiert
-# hat, würde die Änderungen sonst bei jedem Lauf verlieren.
-_write_scheme=1
-if [[ -f "$_scheme_file" ]]; then
-    if confirm "Farbschema 'NothingApprox' existiert bereits — mit der Repo-Version überschreiben?"; then
-        cp -f "$_scheme_file" "${_scheme_file}.bak"
-        c_step "vorheriges Schema als NothingApprox.colors.bak gesichert"
-    else
-        _write_scheme=0
-        c_step "vorhandenes Farbschema behalten"
-    fi
-fi
-
-if [[ $_write_scheme -eq 1 ]]; then
+# Always (re)write the sencium scheme — no prompt, so the run stays unattended.
+# It's the whole point of this module and it's version-controlled, so applying
+# it is the expected behaviour. Any earlier version is kept as a .bak in case
+# manual tweaks need recovering.
+[[ -f "$_scheme_file" ]] && cp -f "$_scheme_file" "${_scheme_file}.bak"
 cat > "$_scheme_file" <<'EOF'
 [ColorEffects:Disabled]
 Color=56,56,56
@@ -216,29 +207,28 @@ inactiveBackground=5,5,5
 inactiveBlend=10,10,10
 inactiveForeground=120,120,120
 EOF
-c_ok "Farbschema 'NothingApprox' abgelegt"
-fi
+c_ok "Color scheme 'NothingApprox' written"
 
 if command -v plasma-apply-colorscheme &>/dev/null; then
     if plasma-apply-colorscheme NothingApprox &>/dev/null; then
-        c_ok "Farbschema angewendet"
+        c_ok "Color scheme applied"
     else
-        c_manual "Farbschema anwenden: System Settings → Colors → Nothing Approx"
+        c_manual "Apply color scheme: System Settings → Colors → Nothing Approx"
     fi
 fi
 
-# --- Cursor anwenden ------------------------------------------------------
-# WICHTIG: Das Paket installiert den Cursor unter dem Ordnernamen
-# "We10XOS-cursors", NICHT "We10XOS" (verifiziert im PKGBUILD) — mit dem
-# falschen Namen schlägt plasma-apply-cursortheme immer fehl. Namen deshalb
-# aus den tatsächlich installierten Dateien ableiten statt zu raten.
+# --- Apply cursor -------------------------------------------------------
+# IMPORTANT: the package installs the cursor under the folder name
+# "We10XOS-cursors", NOT "We10XOS" (verified in the PKGBUILD) — with the
+# wrong name plasma-apply-cursortheme always fails. So derive the name from
+# the actually installed files instead of guessing.
 if command -v plasma-apply-cursortheme &>/dev/null && pacman -Qi xcursor-we10xos &>/dev/null; then
     _cursor_name=$(pacman -Ql xcursor-we10xos 2>/dev/null \
         | grep -oP '/usr/share/icons/\K[^/]+(?=/cursors/)' | head -1)
     _cursor_name="${_cursor_name:-We10XOS-cursors}"
     plasma-apply-cursortheme "$_cursor_name" --size 24 &>/dev/null \
-        && c_ok "Cursor $_cursor_name (24px) gesetzt" \
-        || c_manual "Cursor manuell setzen: System Settings → Cursors → $_cursor_name"
+        && c_ok "Cursor $_cursor_name (24px) set" \
+        || c_manual "Set cursor manually: System Settings → Cursors → $_cursor_name"
 fi
 
-c_manual "Global Theme: Breeze + Iridescent Round mergen ist ein GUI-Schritt (System Settings → Global Theme)"
+c_manual "Global Theme: merging Breeze + Iridescent Round is a GUI-only step (System Settings → Global Theme)"

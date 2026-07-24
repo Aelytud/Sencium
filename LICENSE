@@ -1,14 +1,14 @@
 GPL-3.0
 
-Die Skripte und die eigenen Widgets unter widgets/ stehen unter GPL-3.0,
-passend zu den referenzierten Upstream-Projekten.
+The scripts and the custom widgets under widgets/ are licensed under
+GPL-3.0, matching the referenced upstream projects.
 
-Nicht von dieser Lizenz erfasst:
+Not covered by this license:
 
-- Die Schriften NDot und NType82 sind Marken von Nothing Technology Limited
-  und laut deren Lizenz nur fuer private, nicht-kommerzielle Nutzung
-  freigegeben. Sie werden hier nicht mitgeliefert.
-- nothing-kde-widgets (jaxparrow07) und poor-nothing-kde-widgets (Letaryat)
-  behalten ihre eigenen Lizenzen; dieses Repo installiert sie lediglich.
+- The NDot and NType82 fonts are trademarks of Nothing Technology Limited
+  and, per their license, cleared for private, non-commercial use only.
+  They are not shipped here.
+- nothing-kde-widgets (jaxparrow07) and poor-nothing-kde-widgets (Letaryat)
+  keep their own licenses; this repo merely installs them.
 
-Dieses Projekt steht in keiner Verbindung zu Nothing Technology Limited.
+This project is not affiliated with Nothing Technology Limited.

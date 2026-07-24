@@ -7,12 +7,12 @@ Kirigami.FormLayout {
 
     QQC2.TextField {
         id: mountPointField
-        Kirigami.FormData.label: i18n("Mountpoint:")
+        Kirigami.FormData.label: i18n("Mount point:")
         placeholderText: "/"
     }
 
     QQC2.Label {
-        text: i18n("Beispiele: /  ·  /home  ·  /mnt/data")
+        text: i18n("Examples: /  ·  /home  ·  /mnt/data")
         opacity: 0.6
         font.pointSize: Kirigami.Theme.smallFont.pointSize
     }

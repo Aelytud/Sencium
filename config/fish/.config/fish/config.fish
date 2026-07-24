@@ -1,13 +1,13 @@
 # sencium — fish config
-# Basis-Setup, nach Geschmack erweitern
+# Base setup, extend to taste
 
 if status is-interactive
     fastfetch
 end
 
-# --- Aliase ---
+# --- Aliases ---
 alias ll "ls -lah"
 alias update "paru -Syu"
 
-# --- Umgebungsvariablen ---
+# --- Environment variables ---
 set -gx EDITOR nvim

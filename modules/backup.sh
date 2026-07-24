@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# backup.sh — aktuelle Konfiguration ins Repo sichern
+# backup.sh — save the current configuration into the repo
 
 c_title "Backup"
 
-# Pfade relativ zu $HOME
+# Paths relative to $HOME
 _targets=(
     ".config/fish/config.fish"
     ".config/fastfetch/config.jsonc"
@@ -24,22 +24,22 @@ for _rel in "${_targets[@]}"; do
         continue
     fi
 
-    # Stow-Pakete behalten ihre Struktur, alles andere landet unter kde/
+    # Stow packages keep their structure, everything else lands under kde/
     case "$_rel" in
         .config/fish/*)      _dest="$SENCIUM_DIR/config/fish/$_rel" ;;
         .config/fastfetch/*) _dest="$SENCIUM_DIR/config/fastfetch/$_rel" ;;
         *)                   _dest="$SENCIUM_DIR/config/kde/$_rel" ;;
     esac
 
-    # Nicht auf sich selbst kopieren.
+    # Don't copy onto itself.
     #
-    # Der naheliegende Test `[[ -L "$_src" ]]` reicht NICHT: stow nutzt
-    # Directory-Folding und verlinkt bei leerem Ziel gleich das ganze
-    # Verzeichnis (~/.config/fish -> Repo). Die Datei darin ist dann keine
-    # Symlink, liegt aber trotzdem schon im Repo — cp würde mit
-    # "are the same file" abbrechen. Deshalb die aufgelösten Pfade vergleichen.
+    # The obvious test `[[ -L "$_src" ]]` is NOT enough: stow uses directory
+    # folding and, if the target is empty, links the whole directory
+    # (~/.config/fish -> repo). The file inside it is then not a symlink
+    # itself, yet already lives in the repo — cp would fail with "are the
+    # same file". So compare the resolved paths instead.
     if [[ "$(readlink -f "$_src")" == "$(readlink -f "$_dest" 2>/dev/null)" ]]; then
-        c_step "$_rel liegt bereits im Repo (verlinkt)"
+        c_step "$_rel is already in the repo (linked)"
         continue
     fi
 
@@ -48,9 +48,9 @@ for _rel in "${_targets[@]}"; do
         c_ok "$_rel"
         _saved=$((_saved+1))
     else
-        c_warn "$_rel konnte nicht gesichert werden"
+        c_warn "Could not back up $_rel"
     fi
 done
 
-c_info "$_saved gesichert, $_skipped nicht vorhanden"
-[[ $_saved -gt 0 ]] && c_manual "Nicht vergessen: git add/commit/push im sencium-Repo"
+c_info "$_saved saved, $_skipped not present"
+[[ $_saved -gt 0 ]] && c_manual "Don't forget: git add/commit/push in the sencium repo"

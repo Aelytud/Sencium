@@ -1,11 +1,11 @@
 // sencium — Nothing Disk Widget
 //
-// Stil bewusst identisch zu den nothing-ram/cpu-Widgets von Letaryat:
-// ndot-Font, #1a1a1a-Pill, Punktmatrix-Canvas.
+// Style deliberately identical to Letaryat's nothing-ram/cpu widgets:
+// ndot font, #1a1a1a pill, dot-matrix canvas.
 //
-// Unterschied zu CPU/RAM: Belegung ändert sich kaum über die Zeit, ein
-// Verlauf wäre also eine flache Linie. Stattdessen füllt die Matrix
-// spaltenweise von links — jede Spalte ist ein Anteil der Kapazität.
+// Difference from CPU/RAM: usage barely changes over time, so a history
+// would just be a flat line. Instead the matrix fills column by column
+// from the left — each column is a share of the total capacity.
 
 import QtQuick
 import QtQuick.Layouts
@@ -19,13 +19,12 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     preferredRepresentation: fullRepresentation
 
-    // Überwachter Mountpoint — anpassbar, Default ist Root
+    // Watched mount point — configurable, defaults to root
     property string mountPoint: plasmoid.configuration.mountPoint || "/"
 
-    // Ohne das würde nach dem Umstellen in den Einstellungen bis zu 30 s
-    // der alte Wert stehen bleiben. Das Ready-Flag verhindert, dass der
-    // Handler schon während der Initialisierung feuert, bevor die
-    // DataSource existiert.
+    // Without this, the old value would stick around for up to 30s after
+    // changing it in settings. The ready flag prevents the handler from
+    // firing during initialization, before the data source exists yet.
     property bool _ready: false
     Component.onCompleted: root._ready = true
 
@@ -59,8 +58,8 @@ PlasmoidItem {
         }
 
         function refresh() {
-            // -P: POSIX-Format, verhindert Zeilenumbrüche bei langen Gerätenamen
-            // -k: Blöcke à 1 KiB, damit die Einheit fix ist
+            // -P: POSIX format, avoids line wraps for long device names
+            // -k: 1 KiB blocks, so the unit is fixed
             connectSource("df -Pk " + root.mountPoint);
         }
     }
@@ -70,12 +69,12 @@ PlasmoidItem {
         if (lines.length < 2)
             return;
 
-        // Zeile 1 ist die Kopfzeile, Zeile 2 die Daten
+        // Line 1 is the header, line 2 is the data
         var cols = lines[1].trim().split(/\s+/);
         if (cols.length < 4)
             return;
 
-        // Spalten bei `df -Pk`:
+        // Columns from `df -Pk`:
         // 0=Filesystem 1=1024-blocks 2=Used 3=Available 4=Capacity 5=Mounted
         var totalK = parseFloat(cols[1]);
         var usedK  = parseFloat(cols[2]);
@@ -83,9 +82,10 @@ PlasmoidItem {
         if (!(totalK > 0))
             return;
 
-        // Prozentwert wie df: gegen used+available, nicht gegen die Rohgrösse.
-        // Für root reservierte Blöcke gelten nicht als verfügbar, sonst weicht
-        // die Anzeige spürbar von `df` ab (z.B. 3% statt 47%).
+        // Percentage the same way df computes it: against used+available,
+        // not against the raw size. Blocks reserved for root don't count as
+        // available, otherwise the display would noticeably differ from
+        // `df` (e.g. 3% instead of 47%).
         var denom = usedK + availK;
         root.usage = denom > 0 ? (usedK / denom) : 0;
         root.usedGiB = usedK / 1024 / 1024;
@@ -94,7 +94,7 @@ PlasmoidItem {
     }
 
     Timer {
-        // Belegung ändert sich langsam — 30 s reichen und schonen die IO
+        // Usage changes slowly — 30s is enough and goes easy on IO
         interval: 30000
         running: true
         repeat: true
@@ -175,7 +175,7 @@ PlasmoidItem {
                         var gapX = width  / cols;
                         var gapY = height / rows;
 
-                        // Wie viele Punkte insgesamt leuchten
+                        // How many dots are lit in total
                         var total = cols * rows;
                         var lit = Math.round(root.usage * total);
 
@@ -185,7 +185,7 @@ PlasmoidItem {
 
                         for (var col = 0; col < cols; col++) {
                             for (var row = 0; row < rows; row++) {
-                                // Spaltenweise von links unten nach rechts oben füllen
+                                // Fill column by column, bottom-left to top-right
                                 var idx = col * rows + row;
                                 var cx = gapX * col + gapX / 2;
                                 var cy = height - (gapY * row + gapY / 2);

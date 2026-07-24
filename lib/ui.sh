@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# sencium/lib/ui.sh — gemeinsame Helper: UI, Logging, Paketinstallation
+# sencium/lib/ui.sh — shared helpers: UI, logging, package installation
 #
-# WICHTIG: Alle Module werden von install.sh *gesourct*. Deshalb darf in
-# Modulen niemals `exit` stehen (das würde den gesamten Installer beenden) —
-# stattdessen `return`. Siehe module_abort() unten.
+# IMPORTANT: every module is *sourced* by install.sh. That means a module
+# must never call `exit` (it would kill the whole installer) — use `return`
+# instead. See module_abort() below.
 
-# --- Farben ---------------------------------------------------------------
+# --- Colors -----------------------------------------------------------
 if [[ -t 1 ]]; then
     readonly C_RED=$'\033[38;5;167m'
     readonly C_GRN=$'\033[38;5;108m'
@@ -18,9 +18,9 @@ else
     readonly C_RED='' C_GRN='' C_YLW='' C_WHT='' C_GRY='' C_DIM='' C_OFF=''
 fi
 
-# --- Logging --------------------------------------------------------------
-# Zählt Warnungen und offene Handarbeits-Schritte mit, damit am Ende eine
-# Zusammenfassung möglich ist.
+# --- Logging ------------------------------------------------------------
+# Tracks warnings and open manual-followup steps so a summary can be
+# printed at the end of the run.
 SENCIUM_WARNINGS=()
 SENCIUM_MANUAL=()
 
@@ -34,14 +34,14 @@ c_warn() {
     SENCIUM_WARNINGS+=("$*")
 }
 
-# Wie c_warn, aber ohne Eintrag in die Zusammenfassung — für Hinweise direkt
-# vor einer Rückfrage, die am Ende nicht mehr als offener Punkt gelten.
+# Like c_warn, but not added to the summary — for notes shown right before a
+# confirmation prompt that shouldn't count as an open item afterwards.
 c_note() { printf '  %s!%s %s\n' "$C_YLW" "$C_OFF" "$*" >&2; }
 
-# Wie c_info, aber für Schritte, die zwingend noch von Hand nachgeholt werden
-# müssen (kein Fehler, reiner GUI-Schritt — z.B. "System Settings → Colors").
-# Landet zusätzlich in der Abschluss-Zusammenfassung, damit so ein Hinweis
-# nicht einfach im Scrollback eines langen Setup-Laufs untergeht.
+# Like c_info, but for steps that genuinely still need to be done by hand
+# (not an error, a pure GUI-only step — e.g. "System Settings → Colors").
+# Also collected into the end-of-run summary so it doesn't get lost in the
+# scrollback of a long setup run.
 c_manual() {
     printf '  %s→%s %s\n' "$C_GRY" "$C_OFF" "$*"
     SENCIUM_MANUAL+=("$*")
@@ -52,20 +52,20 @@ c_title() {
     printf '  %s%s%s\n' "$C_DIM" "$(printf '─%.0s' $(seq 1 ${#1}))" "$C_OFF"
 }
 
-# Bricht ein Modul ab, ohne den gesamten Installer zu killen.
+# Aborts a single module without killing the whole installer.
 module_abort() {
-    c_warn "Modul abgebrochen: $*"
+    c_warn "Module aborted: $*"
     return 1
 }
 
 # --- gum ------------------------------------------------------------------
 ensure_gum() {
     command -v gum &>/dev/null && return 0
-    c_info "gum wird für die Auswahldialoge benötigt, installiere..."
+    c_info "gum is needed for the selection dialogs, installing..."
     if command -v pacman &>/dev/null; then
         sudo pacman -S --needed --noconfirm gum && return 0
     fi
-    c_err "gum konnte nicht installiert werden — https://github.com/charmbracelet/gum"
+    c_err "Could not install gum — https://github.com/charmbracelet/gum"
     return 1
 }
 
@@ -76,74 +76,72 @@ choose_one() {
     gum choose --header "$prompt" "$@"
 }
 
-# Gibt zeilenweise Auswahl zurück. Abbruch (Esc) => leere Ausgabe, kein Fehler.
-# --height sorgt dafür, dass auch die grosse App-Liste (10-apps.sh) ohne
-# winziges Scroll-Fenster bedienbar ist; bei kürzeren Listen bleibt einfach
-# Platz frei.
+# Returns the selection, one per line. Cancel (Esc) => empty output, no error.
+# --height keeps even the big app list (10-apps.sh) usable without a tiny
+# scroll window; shorter lists just leave some space unused.
 choose_many() {
     local prompt="$1"; shift
     gum choose --no-limit --height 20 --header "$prompt" "$@" || true
 }
 
-# --- Paketinstallation ----------------------------------------------------
-# Prüft erst, ob das Paket überhaupt existiert — verhindert, dass ein Tippfehler
-# oder ein umbenanntes AUR-Paket den ganzen Lauf abbricht.
+# --- Package installation --------------------------------------------------
+# Checks the package actually exists before installing — a typo or a renamed
+# AUR package then only produces a warning instead of aborting the whole run.
 try_install() {
     local pkg="$1"
     if pacman -Qi "$pkg" &>/dev/null; then
-        c_step "$pkg bereits installiert"
+        c_step "$pkg already installed"
         return 0
     fi
     if ! paru -Si "$pkg" &>/dev/null; then
-        c_warn "Paket '$pkg' nicht in den Repos/AUR gefunden — übersprungen"
+        c_warn "Package '$pkg' not found in repos/AUR — skipped"
         return 1
     fi
     if paru -S --needed --noconfirm "$pkg"; then
-        c_ok "$pkg installiert"
+        c_ok "$pkg installed"
         return 0
     fi
-    c_warn "$pkg: Installation fehlgeschlagen"
+    c_warn "$pkg: installation failed"
     return 1
 }
 
-# Mehrere Pakete in einem Rutsch, nicht-existente vorher aussortieren.
+# Several packages in one go, filtering out non-existent ones first.
 try_install_many() {
     local -a valid=()
     local pkg
     for pkg in "$@"; do
         if pacman -Qi "$pkg" &>/dev/null; then
-            c_step "$pkg bereits installiert"
+            c_step "$pkg already installed"
         elif paru -Si "$pkg" &>/dev/null; then
             valid+=("$pkg")
         else
-            c_warn "Paket '$pkg' nicht gefunden — übersprungen"
+            c_warn "Package '$pkg' not found — skipped"
         fi
     done
     [[ ${#valid[@]} -eq 0 ]] && return 0
     if paru -S --needed --noconfirm "${valid[@]}"; then
-        c_ok "installiert: ${valid[*]}"
+        c_ok "installed: ${valid[*]}"
     else
-        c_warn "Sammelinstallation teilweise fehlgeschlagen — einzeln prüfen: ${valid[*]}"
+        c_warn "Batch install partially failed — check individually: ${valid[*]}"
     fi
 }
 
 require_cmd() {
     local cmd="$1" pkg="${2:-$1}"
     command -v "$cmd" &>/dev/null && return 0
-    c_info "$cmd fehlt, installiere $pkg..."
+    c_info "$cmd missing, installing $pkg..."
     sudo pacman -S --needed --noconfirm "$pkg" &>/dev/null || {
-        c_warn "$pkg konnte nicht installiert werden"
+        c_warn "Could not install $pkg"
         return 1
     }
 }
 
-# --- Widget aufs Desktop legen (Plasma Scripting API) ---------------------
-# Installierte Plasmoids liegen sonst nur ungenutzt in
-# ~/.local/share/plasma/plasmoids — dieser Aufruf platziert sie tatsächlich
-# auf dem Desktop, idempotent (fügt nicht doppelt hinzu, falls das Skript
-# erneut läuft). Gibt 1 zurück, wenn keine Plasma-Session erreichbar ist oder
-# das Hinzufügen fehlschlägt — Aufrufer soll dann auf den manuellen Weg
-# (Rechtsklick → Widgets hinzufügen) verweisen.
+# --- Place a widget on the desktop (Plasma Scripting API) -----------------
+# An installed plasmoid otherwise just sits unused in
+# ~/.local/share/plasma/plasmoids — this actually places it on the desktop,
+# idempotently (won't add it twice if the script runs again). Returns 1 if no
+# Plasma session is reachable or adding it fails — the caller should then
+# fall back to the manual route (right-click → Add Widgets).
 add_desktop_widget() {
     local plugin_id="$1"
     command -v qdbus6 &>/dev/null || return 1
@@ -170,19 +168,25 @@ JS
     [[ "$out" == *"ok"* ]]
 }
 
-# --- Plasmoid-Installation aus einem Git-Repo -----------------------------
-# Die Nothing-Widget-Repos haben unterschiedliche Layouts:
-#   jaxparrow07/nothing-kde-widgets  → packages/<widget>/metadata.json
+# --- Plasmoid installation from a git repo ---------------------------------
+# The Nothing widget repos have different layouts:
+#   jaxparrow07/nothing-kde-widgets   → packages/<widget>/metadata.json
 #   Letaryat/poor-nothing-kde-widgets → widgets/<widget>/metadata.json
-# Deshalb: generisch nach metadata.json suchen statt einen Pfad anzunehmen.
+# So: search generically for metadata.json instead of assuming a path.
+#
+# $2 (optional): space-separated allow-list of plugin IDs to actually place
+# on the desktop. Everything found still gets INSTALLED either way — the
+# allow-list only limits which ones are auto-placed, so a curated starter
+# set doesn't turn into a wall of a dozen unconfigured widgets. Omit it to
+# place everything that gets installed (previous behaviour).
 install_plasmoids_from_repo() {
-    local repo="$1"
+    local repo="$1" allow="${2:-}"
     local name; name=$(basename "$repo" .git)
     local tmp; tmp=$(mktemp -d)
     local installed=0 failed=0 placed=0
 
     if ! git clone --quiet --depth 1 "$repo" "$tmp" 2>/dev/null; then
-        c_warn "$name: Repo nicht erreichbar ($repo)"
+        c_warn "$name: repo not reachable ($repo)"
         rm -rf "$tmp"
         return 1
     fi
@@ -190,15 +194,15 @@ install_plasmoids_from_repo() {
     local meta widget_dir deref plugin_id
     while IFS= read -r meta; do
         widget_dir="$(dirname "$meta")"
-        # Repo-Root selbst überspringen (kein Plasmoid)
+        # Skip the repo root itself (not a plasmoid)
         [[ "$widget_dir" == "$tmp" ]] && continue
 
-        # WICHTIG: nothing-kde-widgets verlinkt Fonts und NothingColors.qml
-        # per *relativem Symlink* nach ../../../1-common/. Diese Ziele liegen
-        # ausserhalb des Paketordners — würde kpackagetool6 die Links 1:1
-        # kopieren, wären Fonts und Farben nach der Installation tot.
-        # Deshalb vorher in ein Temp-Verzeichnis dereferenzieren (macht das
-        # package.sh des Repos mit `tar -h` genauso).
+        # IMPORTANT: nothing-kde-widgets links fonts and NothingColors.qml
+        # via *relative symlinks* to ../../../1-common/. Those targets live
+        # outside the package folder — if kpackagetool6 copied the links
+        # as-is, fonts and colors would be dead after installation. So:
+        # dereference into a temp dir first (the repo's own package.sh does
+        # the same thing with `tar -h`).
         deref=$(mktemp -d)
         cp -rL "$widget_dir/." "$deref/" 2>/dev/null
 
@@ -209,7 +213,9 @@ install_plasmoids_from_repo() {
 
             if command -v jq &>/dev/null; then
                 plugin_id=$(jq -r '.KPlugin.Id // empty' "$deref/metadata.json" 2>/dev/null)
-                [[ -n "$plugin_id" ]] && add_desktop_widget "$plugin_id" && placed=$((placed+1))
+                if [[ -n "$plugin_id" ]] && { [[ -z "$allow" ]] || [[ " $allow " == *" $plugin_id "* ]]; }; then
+                    add_desktop_widget "$plugin_id" && placed=$((placed+1))
+                fi
             fi
         else
             failed=$((failed+1))
@@ -219,28 +225,28 @@ install_plasmoids_from_repo() {
 
     rm -rf "$tmp"
 
-    # Für Aufrufer, die entscheiden müssen, ob noch ein manueller Hinweis
-    # nötig ist (z.B. weil keine Plasma-Session lief) — siehe add_desktop_widget().
+    # For callers that need to decide whether a manual fallback note is still
+    # needed (e.g. because no Plasma session was running) — see add_desktop_widget().
     LAST_PLASMOIDS_INSTALLED=$installed
     LAST_PLASMOIDS_PLACED=$placed
 
     if [[ $installed -gt 0 ]]; then
-        c_ok "$name: $installed Widget(s) installiert$([[ $failed -gt 0 ]] && echo ", $failed fehlgeschlagen")"
-        [[ $placed -gt 0 ]] && c_ok "$name: $placed Widget(s) auf dem Desktop platziert"
+        c_ok "$name: $installed widget(s) installed$([[ $failed -gt 0 ]] && echo ", $failed failed")"
+        [[ $placed -gt 0 ]] && c_ok "$name: $placed widget(s) placed on the desktop"
     else
-        c_warn "$name: kein Widget installiert (kpackagetool6 vorhanden? Plasma 6?)"
+        c_warn "$name: no widget installed (kpackagetool6 present? Plasma 6?)"
         return 1
     fi
 }
 
-# --- Zusammenfassung ------------------------------------------------------
-# Zwei getrennte Listen: echte Warnungen (etwas ist schiefgelaufen) und reine
-# GUI-Handarbeitsschritte (nichts kaputt, aber ohne Klicks nicht aktiv). Beide
-# würden sonst irgendwo im Scrollback eines langen Setup-Laufs untergehen.
+# --- Summary ----------------------------------------------------------
+# Two separate lists: real warnings (something went wrong) and pure
+# GUI-only manual steps (nothing broken, just not active without clicking).
+# Both would otherwise get lost somewhere in the scrollback of a long run.
 print_summary() {
     printf '\n'
 
-    # Dieselbe Meldung kann aus mehreren Modulen kommen — einmal reicht
+    # The same message can come from several modules — once is enough
     local -a uniq_warn=() uniq_manual=()
     local w seen u
     for w in "${SENCIUM_WARNINGS[@]}"; do
@@ -255,12 +261,12 @@ print_summary() {
     done
 
     if [[ ${#uniq_warn[@]} -eq 0 && ${#uniq_manual[@]} -eq 0 ]]; then
-        printf '  %s✓ Alles durchgelaufen, keine offenen Punkte.%s\n\n' "$C_GRN" "$C_OFF"
+        printf '  %s✓ Everything ran through, nothing outstanding.%s\n\n' "$C_GRN" "$C_OFF"
         return 0
     fi
 
     if [[ ${#uniq_warn[@]} -gt 0 ]]; then
-        printf '  %s%d Punkt(e) brauchen noch Handarbeit (Fehler/Warnungen):%s\n' "$C_YLW" "${#uniq_warn[@]}" "$C_OFF"
+        printf '  %s%d item(s) need attention (errors/warnings):%s\n' "$C_YLW" "${#uniq_warn[@]}" "$C_OFF"
         for w in "${uniq_warn[@]}"; do
             printf '  %s·%s %s\n' "$C_DIM" "$C_OFF" "$w"
         done
@@ -268,7 +274,7 @@ print_summary() {
     fi
 
     if [[ ${#uniq_manual[@]} -gt 0 ]]; then
-        printf '  %s%d Schritt(e) noch von Hand erledigen (GUI, kein Fehler):%s\n' "$C_GRY" "${#uniq_manual[@]}" "$C_OFF"
+        printf '  %s%d step(s) still need to be done by hand (GUI, not an error):%s\n' "$C_GRY" "${#uniq_manual[@]}" "$C_OFF"
         for w in "${uniq_manual[@]}"; do
             printf '  %s·%s %s\n' "$C_DIM" "$C_OFF" "$w"
         done

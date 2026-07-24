@@ -7,7 +7,7 @@
             }
         ],
         "Category": "System Information",
-        "Description": "Festplattenbelegung als Punktmatrix — im Stil der Nothing-KDE-Widgets.",
+        "Description": "Disk usage as a dot matrix — in the style of the Nothing KDE widgets.",
         "EnabledByDefault": true,
         "Icon": "drive-harddisk",
         "Id": "com.sencium.nothingwidgets.disk",

@@ -6,7 +6,7 @@
   <kcfgfile name=""/>
   <group name="General">
     <entry name="mountPoint" type="String">
-      <label>Überwachter Mountpoint</label>
+      <label>Watched mount point</label>
       <default>/</default>
     </entry>
   </group>

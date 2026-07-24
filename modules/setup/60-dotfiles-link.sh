@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# 60-dotfiles-link.sh — config/<paket>/ nach $HOME verlinken (GNU Stow)
+# 60-dotfiles-link.sh — link config/<package>/ into $HOME (GNU Stow)
 #
-# Nur Configs, die *nur* von uns geschrieben werden (fish, fastfetch).
-# KDE-Configs werden bewusst NICHT gestowt: Plasma schreibt kwinrc &
-# kdeglobals zur Laufzeit selbst und ersetzt sie dabei — ein Symlink ins
-# Repo würde dabei überschrieben oder das Repo unbemerkt verändert.
-# Die werden in backup.sh/restore.sh kopiert statt verlinkt.
+# Only configs that are written *exclusively* by us (fish, fastfetch). KDE
+# configs are deliberately NOT stowed: Plasma writes kwinrc & kdeglobals
+# itself at runtime and replaces them while doing so — a symlink into the
+# repo would either get overwritten or silently change the repo. Those are
+# copied in backup.sh/restore.sh instead of linked.
 
-c_title "Dotfiles verlinken"
+c_title "Link dotfiles"
 
 try_install stow || return 1
 
@@ -15,37 +15,44 @@ shopt -s nullglob
 _pkgs=()
 for _d in "$SENCIUM_DIR"/config/*/; do
     _name=$(basename "$_d")
-    [[ "$_name" == "kde" ]] && continue   # siehe Kommentar oben
+    [[ "$_name" == "kde" ]] && continue   # see comment above
     _pkgs+=("$_name")
 done
 shopt -u nullglob
 
 if [[ ${#_pkgs[@]} -eq 0 ]]; then
-    c_info "Nichts zu verlinken (config/ ist leer)"
+    c_info "Nothing to link (config/ is empty)"
     return 0
 fi
 
 for _pkg in "${_pkgs[@]}"; do
     _err=$(stow -t "$HOME" -d "$SENCIUM_DIR/config" "$_pkg" 2>&1) && {
-        c_ok "verlinkt: $_pkg"
+        c_ok "linked: $_pkg"
         continue
     }
-    # Häufigster Fall: die Datei existiert bereits als echte Datei.
-    # stow kennt dafür zwei Meldungen, je nachdem ob das Ziel ein Symlink
-    # eines anderen Pakets ist oder eine gewöhnliche Datei.
+    # Most common case: the file already exists as a real file. On a fresh
+    # install $HOME is empty so this never happens; on a re-run it means the
+    # user has a real, presumably customized file there.
     if grep -q 'existing target' <<<"$_err"; then
-        if confirm "$_pkg: vorhandene Datei(en) in \$HOME im Weg. Sichern als *.bak und ersetzen?"; then
+        if [[ "${SENCIUM_FORCE_STOW:-0}" == "1" ]]; then
+            # Called from restore.sh, which already asked the user up front
+            # whether to overwrite $HOME with the repo version — so here we
+            # actually do it, backing up the original first.
             while IFS= read -r _conf; do
                 [[ -z "$_conf" ]] && continue
                 [[ -e "$HOME/$_conf" ]] && mv "$HOME/$_conf" "$HOME/${_conf}.bak"
             done < <(grep -oP '(?<=existing target is neither a link nor a directory: ).*|(?<=existing target is not owned by stow: ).*' <<<"$_err")
             stow -t "$HOME" -d "$SENCIUM_DIR/config" "$_pkg" 2>/dev/null \
-                && c_ok "verlinkt: $_pkg (Original als *.bak gesichert)" \
-                || c_warn "$_pkg: Verlinken auch nach Sicherung fehlgeschlagen"
+                && c_ok "linked: $_pkg (original saved as *.bak)" \
+                || c_warn "$_pkg: linking still failed after backup"
         else
-            c_warn "$_pkg: übersprungen (Konflikt in \$HOME)"
+            # Normal setup run: keep whatever's already in $HOME as-is,
+            # don't ask, don't overwrite — no conflict happens on a genuinely
+            # fresh install anyway, and on an update you want your existing
+            # data kept, not silently replaced.
+            c_step "$_pkg: skipped, existing file(s) in \$HOME kept as-is"
         fi
     else
-        c_warn "$_pkg: stow-Fehler — $_err"
+        c_warn "$_pkg: stow error — $_err"
     fi
 done

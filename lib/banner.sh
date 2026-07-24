@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# sencium/lib/banner.sh — Startbanner
+# sencium/lib/banner.sh — startup banner
 #
-# Punktmatrix im Nothing-Glyph-Stil: Kernpixel jedes Buchstabens (viele
-# gesetzte Nachbarn) leuchten hell, Randpixel dunkler abgestuft — daher
-# das "Leuchtkern"-Aussehen statt gleichmaessig gefuellter Blockbuchstaben.
+# Dot matrix in Nothing-glyph style: each letter's core pixels (many lit
+# neighbours) glow bright, edge pixels are dimmed off — hence the "glowing
+# core" look instead of evenly filled block letters.
 #
-# Bei Nicht-Terminal-Ausgabe (Logfile, Pipe) faellt banner() auf eine
-# klartextliche Zeile zurueck statt rohe ANSI-Escapes ins Log zu schreiben.
+# On non-terminal output (log file, pipe) banner() falls back to a plain
+# text line instead of writing raw ANSI escapes into the log.
 
 banner() {
     if [[ -t 1 ]]; then
