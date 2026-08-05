@@ -277,6 +277,15 @@ install_packages() {
         pacman -Qq "$p" &>/dev/null || missing+=("$p")
     done
 
+    # Zuerst updaten, dann installieren. Andersherum zieht pacman gegen eine
+    # veraltete lokale DB Dateiversionen an, die auf den Mirrors längst weg
+    # sind — das endet in 404 statt in einer Installation.
+    if (( ${#missing[@]} )) && ! (( DRY_RUN )); then
+        if ask "Vorher System aktualisieren (paru -Syu)? Ohne das schlagen neue Pakete oft fehl." y; then
+            paru -Syu --noconfirm && note "System aktualisiert"
+        fi
+    fi
+
     if (( ${#missing[@]} == 0 )); then
         skip "alle ${#wanted[@]} Pakete bereits installiert"
     elif (( DRY_RUN )); then
@@ -296,15 +305,11 @@ install_packages() {
             done
             if (( ${#failed[@]} )); then
                 warn "nicht installiert: ${failed[*]}"
+                warn "bei 404 beim Herunterladen: 'paru -Syu' und dann dieses Script erneut"
             else
                 ok "paketweise durchgelaufen"; note "${#missing[@]} Pakete installiert"
             fi
         fi
-    fi
-
-    # System-Update gehört zum Update-Lauf dazu, ist aber optional.
-    if ! (( DRY_RUN )) && ask "Vollständiges System-Update (paru -Syu) mitlaufen lassen?" n; then
-        paru -Syu --noconfirm && note "System aktualisiert"
     fi
 
     # Fish als Login-Shell — die Config im Repo setzt darauf auf.
