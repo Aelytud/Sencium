@@ -1,0 +1,5 @@
+[Libinput][2][7][SynPS/2 Synaptics TouchPad]
+NaturalScroll=true
+
+[Mouse]
+cursorTheme=volantes_light_cursors

@@ -1,99 +1,859 @@
 #!/usr/bin/env bash
-# sencium — install.sh
-# One command for install *and* update: just run it. Every module checks for
-# itself what's already there (package installed? config present? cursor
-# already set?) and skips or updates accordingly — so there's no mode menu
-# for the normal case anymore.
+# sencium — install / update script
 #
-#   ./install.sh            Setup (install or update, depending on state)
-#   ./install.sh backup     Save the current configuration into the repo
-#   ./install.sh restore    Restore the configuration from the repo
-
-# No `set -e`: modules get sourced, and one failed optional package
-# shouldn't abort the whole run. Errors are handled per step instead.
+# Ein Befehl für beides: Erstinstallation und Update. Jeder Schritt prüft
+# selbst, was schon da ist (Paket installiert? Symlink korrekt? Config
+# identisch?) und überspringt oder aktualisiert entsprechend.
+#
+#   ./install.sh              Setup — installiert bzw. aktualisiert alles
+#   ./install.sh save         Aktuellen System-Stand zurück ins Repo holen
+#   ./install.sh status       Zeigt, was auseinanderläuft (ändert nichts)
+#   ./install.sh help         Optionen
+#
+# Kein `set -e`: ein fehlgeschlagenes optionales Paket soll nicht den ganzen
+# Lauf abbrechen. Fehler werden pro Schritt behandelt und am Ende gesammelt.
 set -uo pipefail
 
 SENCIUM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export SENCIUM_DIR
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sencium"
+BACKUP_DIR="$STATE_DIR/backup/$(date +%Y%m%d-%H%M%S)"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sencium"
 
-source "$SENCIUM_DIR/lib/banner.sh"
-source "$SENCIUM_DIR/lib/ui.sh"
+# --- Optionen ---------------------------------------------------------
+ASSUME_YES=0          # keine Rückfragen, Defaults nehmen
+UPDATE_WIDGETS=-1     # -1 = fragen, 0 = nein, 1 = ja
+SKIP_APPS=0
+SKIP_CONFIGS=0
+SKIP_WIDGETS=0
+DRY_RUN=0
 
-banner
-
-# --- Preconditions ----------------------------------------------------
-if [[ $EUID -eq 0 ]]; then
-    c_err "Don't run as root — the script calls sudo itself where needed."
-    exit 1
+# ======================================================================
+# Ausgabe
+# ======================================================================
+if [[ -t 1 ]]; then
+    B=$'\e[1m'; DIM=$'\e[2m'; R=$'\e[0m'
+    RED=$'\e[31m'; GRN=$'\e[32m'; YLW=$'\e[33m'; BLU=$'\e[34m'
+else
+    B=""; DIM=""; R=""; RED=""; GRN=""; YLW=""; BLU=""
 fi
 
-if ! command -v pacman &>/dev/null; then
-    c_err "No pacman found — this script assumes Arch/CachyOS."
-    exit 1
-fi
+WARNINGS=()
+CHANGED=()          # was in diesem Lauf tatsächlich verändert wurde
+NEEDS_PLASMA_RESTART=0
+NEEDS_RELOGIN=0
 
-if ! grep -qi cachyos /etc/os-release 2>/dev/null; then
-    c_warn "CachyOS not detected — other Arch derivatives are untested."
-fi
+say()   { printf '%s\n' "$*"; }
+step()  { printf '\n%s==>%s %s%s%s\n' "$BLU" "$R" "$B" "$*" "$R"; }
+ok()    { printf '  %s✓%s %s\n' "$GRN" "$R" "$*"; }
+skip()  { printf '  %s·%s %s\n' "$DIM" "$R" "$*"; }
+info()  { printf '  %s→%s %s\n' "$BLU" "$R" "$*"; }
+warn()  { printf '  %s!%s %s\n' "$YLW" "$R" "$*"; WARNINGS+=("$*"); }
+err()   { printf '  %s✗%s %s\n' "$RED" "$R" "$*" >&2; WARNINGS+=("$*"); }
+note()  { CHANGED+=("$*"); }
 
-ensure_gum || exit 1
-
-# Grab a sudo ticket once at the start so it's not requested mid-run
-sudo -v || { c_err "sudo is required."; exit 1; }
-# Keep the sudo ticket alive in the background for as long as the script runs
-while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
-SUDO_KEEPALIVE_PID=$!
-trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null' EXIT
-
-run_module() {
-    local mod="$SENCIUM_DIR/modules/$1"
-    if [[ ! -f "$mod" ]]; then
-        c_err "Module missing: $1"
-        return 1
+ask() {
+    # ask "Frage?" default(y|n) -> 0 = ja, 1 = nein
+    local prompt="$1" default="${2:-n}" reply hint
+    [[ "$default" == "y" ]] && hint="[Y/n]" || hint="[y/N]"
+    if (( ASSUME_YES )) || [[ ! -t 0 ]]; then
+        [[ "$default" == "y" ]] && return 0 || return 1
     fi
-    source "$mod"
+    read -r -p "$(printf '%s?%s %s %s ' "$YLW" "$R" "$prompt" "$hint")" reply
+    reply="${reply:-$default}"
+    [[ "${reply,,}" == y* ]]
 }
 
-case "${1:-}" in
-    backup)
-        run_module "backup.sh"
-        ;;
-    restore)
-        run_module "restore.sh"
-        ;;
-    "")
-        # Collect ALL interactive input first (apps, options, reboot choice),
-        # so everything after this point runs unattended.
-        run_module "questions.sh"
+banner() {
+    printf '%s\n' "$B"
+    cat <<'EOF'
+   ● ● ● ● ● ●
+ ● ●         ● ●      s e n c i u m
+● ●                   dotfiles · CachyOS + KDE Plasma 6
+● ●
+ ● ●         ● ●
+   ● ● ● ● ● ●
+EOF
+    printf '%s' "$R"
+}
 
-        # nullglob: without it, an empty directory would pass the glob
-        # string itself through as a filename
-        shopt -s nullglob
-        _mods=("$SENCIUM_DIR"/modules/setup/*.sh)
-        shopt -u nullglob
-        if [[ ${#_mods[@]} -eq 0 ]]; then
-            c_err "No setup modules found — is the repo complete?"
-            exit 1
-        fi
-        for m in "${_mods[@]}"; do
-            run_module "setup/$(basename "$m")"
-        done
-        c_ok "Setup complete — log out and back in once for theme/cursor changes to fully apply."
-        ;;
-    *)
-        c_err "Unknown argument: '${1}' (valid: 'backup', 'restore', or none for setup)"
+# ======================================================================
+# Paketlisten
+# ======================================================================
+
+# Werkzeuge, die dieses Setup selbst braucht (Terminal, Editor, Shell, Fonts,
+# und alles, was die mitgelieferten Configs voraussetzen).
+PKGS_CORE=(
+    alacritty micro fastfetch fish konsole
+    git jq rsync ripgrep wget unzip openssh
+    kde-gtk-config xsettingsd kdeplasma-addons
+    ttf-meslo-nerd noto-fonts noto-fonts-emoji ttf-liberation
+    plasma-browser-integration kdeconnect spectacle
+)
+
+# Theming: Icons und Cursor kommen aus dem AUR statt als 100-MB-Blob ins Repo.
+PKGS_THEME=(
+    tela-icon-theme
+    volantes-cursors
+    miku-cursor-theme
+)
+
+# Apps, die auf diesem Setup manuell dazuinstalliert wurden.
+PKGS_APPS=(
+    firefox brave-bin
+    vim zed visual-studio-code-electron-bin claude-code
+    antigravity-ide antigravity-cli lm-studio
+    obsidian onlyoffice-bin bitwarden
+    discord element zapzap
+    spotify feishin audacity obs-studio krita
+    steam modrinth-app
+    nordvpn-gui
+)
+
+# ======================================================================
+# Config-Manifest — eine Quelle der Wahrheit für install *und* save
+# ======================================================================
+
+# App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
+# im Repo und tauchen in `git status` auf.
+# Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
+LINKS=(
+    "config/alacritty|.config/alacritty"
+    "config/micro|.config/micro"
+    "config/fastfetch|.config/fastfetch"
+    "config/fish/config.fish|.config/fish/config.fish"
+)
+
+# KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
+# schreiben diese Dateien über temp+rename neu — ein Symlink wäre danach weg.
+# Rückweg: `./install.sh save`.
+COPIES=(
+    "config/kde/kdeglobals|.config/kdeglobals"
+    "config/kde/kdedefaults/kdeglobals|.config/kdedefaults/kdeglobals"
+    "config/kde/kwinrc|.config/kwinrc"
+    "config/kde/plasmarc|.config/plasmarc"
+    "config/kde/plasmashellrc|.config/plasmashellrc"
+    "config/kde/ksplashrc|.config/ksplashrc"
+    "config/kde/kcminputrc|.config/kcminputrc"
+    "config/kde/plasma-org.kde.plasma.desktop-appletsrc|.config/plasma-org.kde.plasma.desktop-appletsrc"
+    "config/kde/dolphinrc|.config/dolphinrc"
+    "config/kde/konsolerc|.config/konsolerc"
+    "config/kde/kglobalshortcutsrc|.config/kglobalshortcutsrc"
+    "config/gtk/gtk-3.0/settings.ini|.config/gtk-3.0/settings.ini"
+    "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
+    "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
+    "config/environment.d/10-bitwarden-ssh-agent.conf|.config/environment.d/10-bitwarden-ssh-agent.conf"
+)
+
+# Bitwarden Desktop bringt einen eigenen SSH-Agent mit. Der Socket-Pfad ist
+# fest, der Agent muss aber in der App eingeschaltet werden (GUI, siehe unten).
+BW_SSH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
+
+# Dateien, in denen der Repo-Pfad steckt (Wallpaper). Im Repo liegt dafür der
+# Platzhalter __SENCIUM_DIR__, beim Deployen wird er ersetzt — so funktioniert
+# das Repo auch unter einem anderen Pfad oder Benutzernamen.
+TEMPLATED=(
+    ".config/plasmarc"
+    ".config/plasma-org.kde.plasma.desktop-appletsrc"
+)
+
+# Themes: Repo-Verzeichnis -> Ziel unter ~/.local/share
+THEME_ASSETS=(
+    "themes/aurorae/MoeDark|.local/share/aurorae/themes/MoeDark"
+    "themes/look-and-feel/quarkssplashdarkerp6|.local/share/plasma/look-and-feel/quarkssplashdarkerp6"
+)
+
+# Widget-Quellen: "<repo-verzeichnis>|<glob der plasmoid-ordner>"
+WIDGET_SOURCES=(
+    "widgets/nothing-kde-widgets|packages/*"
+    "widgets/plasmusic-toolbar|src"
+    "widgets/poor-nothing-kde-widgets|widgets/*"
+)
+
+# ======================================================================
+# Helfer
+# ======================================================================
+
+is_templated() {
+    local target="$1" t
+    for t in "${TEMPLATED[@]}"; do [[ "$t" == "$target" ]] && return 0; done
+    return 1
+}
+
+# Repo-Fassung einer Datei so ausgeben, wie sie im System landen soll.
+rendered() {
+    local repo_file="$1" target="$2"
+    if is_templated "$target"; then
+        sed "s|__SENCIUM_DIR__|$SENCIUM_DIR|g" "$repo_file"
+    else
+        cat "$repo_file"
+    fi
+}
+
+backup_file() {
+    local path="$1" rel="${1#"$HOME"/}"
+    [[ -e "$path" || -L "$path" ]] || return 0
+    (( DRY_RUN )) && return 0
+    mkdir -p "$BACKUP_DIR/$(dirname "$rel")"
+    cp -a "$path" "$BACKUP_DIR/$rel"
+}
+
+# ======================================================================
+# Schritt 0 — Vorbedingungen
+# ======================================================================
+preflight() {
+    step "Vorbedingungen"
+
+    if [[ $EUID -eq 0 ]]; then
+        err "Nicht als root starten — das Script ruft sudo selbst auf, wo nötig."
         exit 1
-        ;;
+    fi
+    if ! command -v pacman &>/dev/null; then
+        err "Kein pacman gefunden — das Script setzt Arch/CachyOS voraus."
+        exit 1
+    fi
+    grep -qi cachyos /etc/os-release 2>/dev/null \
+        || warn "CachyOS nicht erkannt — andere Arch-Derivate sind ungetestet."
+    ok "Arch-basiertes System, Repo unter $SENCIUM_DIR"
+
+    if ! command -v paru &>/dev/null; then
+        info "paru fehlt — wird aus dem AUR gebaut"
+        if (( DRY_RUN )); then skip "dry-run: paru-Build übersprungen"; return; fi
+        sudo pacman -S --needed --noconfirm base-devel git || { err "base-devel/git fehlgeschlagen"; exit 1; }
+        local tmp; tmp="$(mktemp -d)"
+        if git clone --depth 1 https://aur.archlinux.org/paru-bin.git "$tmp/paru-bin" \
+           && (cd "$tmp/paru-bin" && makepkg -si --noconfirm); then
+            ok "paru installiert"; note "paru installiert"
+        else
+            err "paru-Installation fehlgeschlagen"; exit 1
+        fi
+        rm -rf "$tmp"
+    else
+        ok "paru $(paru --version | head -1 | awk '{print $2}')"
+    fi
+}
+
+# ======================================================================
+# Schritt 1 — Pakete
+# ======================================================================
+install_packages() {
+    step "Pakete"
+
+    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}")
+    (( SKIP_APPS )) || wanted+=("${PKGS_APPS[@]}")
+
+    local -a missing=()
+    local p
+    for p in "${wanted[@]}"; do
+        pacman -Qq "$p" &>/dev/null || missing+=("$p")
+    done
+
+    if (( ${#missing[@]} == 0 )); then
+        skip "alle ${#wanted[@]} Pakete bereits installiert"
+    elif (( DRY_RUN )); then
+        info "${#missing[@]} fehlend: ${missing[*]}"
+        skip "dry-run: keine Installation"
+    else
+        info "${#missing[@]} fehlend: ${missing[*]}"
+        if paru -S --needed --noconfirm "${missing[@]}"; then
+            ok "${#missing[@]} Pakete installiert"
+            note "${#missing[@]} Pakete installiert"
+        else
+            # Einzeln nachziehen, damit ein kaputtes AUR-Paket nicht den Rest blockiert.
+            warn "Sammel-Installation fehlgeschlagen — versuche es paketweise"
+            local failed=()
+            for p in "${missing[@]}"; do
+                paru -S --needed --noconfirm "$p" &>/dev/null || failed+=("$p")
+            done
+            if (( ${#failed[@]} )); then
+                warn "nicht installiert: ${failed[*]}"
+            else
+                ok "paketweise durchgelaufen"; note "${#missing[@]} Pakete installiert"
+            fi
+        fi
+    fi
+
+    # System-Update gehört zum Update-Lauf dazu, ist aber optional.
+    if ! (( DRY_RUN )) && ask "Vollständiges System-Update (paru -Syu) mitlaufen lassen?" n; then
+        paru -Syu --noconfirm && note "System aktualisiert"
+    fi
+
+    # Fish als Login-Shell — die Config im Repo setzt darauf auf.
+    if command -v fish &>/dev/null && [[ "$(getent passwd "$USER" | cut -d: -f7)" != *fish ]]; then
+        if ! (( DRY_RUN )) && ask "Fish als Login-Shell setzen?" y; then
+            if chsh -s "$(command -v fish)"; then
+                ok "Login-Shell = fish"; note "Login-Shell auf fish gesetzt"; NEEDS_RELOGIN=1
+            else
+                warn "chsh fehlgeschlagen"
+            fi
+        fi
+    else
+        skip "Login-Shell bereits fish"
+    fi
+}
+
+# ======================================================================
+# Schritt 2 — Widgets von Upstream aktualisieren (optional)
+# ======================================================================
+refresh_widgets_from_upstream() {
+    local manifest="$SENCIUM_DIR/widgets/upstream.tsv"
+    [[ -f "$manifest" ]] || { warn "widgets/upstream.tsv fehlt — überspringe Upstream-Update"; return; }
+
+    step "Widgets von Upstream aktualisieren"
+    mkdir -p "$CACHE_DIR"
+
+    local name url dest
+    while IFS=$'\t' read -r name url; do
+        [[ -z "${name:-}" || "$name" == \#* ]] && continue
+        dest="$SENCIUM_DIR/widgets/$name"
+        info "$name ← $url"
+        if (( DRY_RUN )); then skip "dry-run"; continue; fi
+
+        rm -rf "${CACHE_DIR:?}/$name"
+        if ! git clone --depth 1 --quiet "$url" "$CACHE_DIR/$name"; then
+            err "Clone fehlgeschlagen: $url (behalte die Version im Repo)"
+            continue
+        fi
+        rm -rf "$CACHE_DIR/$name/.git"
+        # --delete, damit im Upstream entfernte Dateien auch hier verschwinden.
+        if rsync -a --delete "$CACHE_DIR/$name/" "$dest/"; then
+            ok "$name auf Upstream-Stand"
+            note "Widget-Quellen aktualisiert: $name"
+        else
+            err "rsync fehlgeschlagen: $name"
+        fi
+        rm -rf "${CACHE_DIR:?}/$name"
+    done < "$manifest"
+
+    say ""
+    info "Änderungen an den Widget-Quellen liegen jetzt im Working Tree —"
+    info "mit ${B}git status${R} prüfen und committen, wenn sie passen."
+}
+
+# ======================================================================
+# Schritt 3 — Plasmoids installieren
+# ======================================================================
+install_widgets() {
+    step "Plasma-Widgets"
+
+    if ! command -v kpackagetool6 &>/dev/null; then
+        warn "kpackagetool6 nicht gefunden — Widgets übersprungen"
+        return
+    fi
+
+    local entry dir glob pkg id action count=0
+    for entry in "${WIDGET_SOURCES[@]}"; do
+        dir="${entry%%|*}"; glob="${entry##*|}"
+        [[ -d "$SENCIUM_DIR/$dir" ]] || { warn "$dir fehlt im Repo"; continue; }
+
+        # shellcheck disable=SC2086  # $glob soll expandieren
+        for pkg in "$SENCIUM_DIR/$dir"/$glob; do
+            [[ -f "$pkg/metadata.json" ]] || continue
+            id="$(jq -r '.KPlugin.Id // empty' "$pkg/metadata.json" 2>/dev/null)"
+            [[ -n "$id" ]] || { warn "keine Plugin-Id in $pkg/metadata.json"; continue; }
+
+            [[ -d "$HOME/.local/share/plasma/plasmoids/$id" ]] && action="-u" || action="-i"
+
+            if (( DRY_RUN )); then
+                skip "dry-run: $id ($([[ $action == -i ]] && echo neu || echo update))"
+                continue
+            fi
+
+            if kpackagetool6 --type=Plasma/Applet "$action" "$pkg" &>/dev/null; then
+                if [[ "$action" == "-i" ]]; then
+                    ok "$id installiert"; note "Widget installiert: $id"
+                else
+                    ok "$id aktualisiert"
+                fi
+                NEEDS_PLASMA_RESTART=1
+                ((count++))
+            else
+                err "$id fehlgeschlagen"
+            fi
+        done
+    done
+    (( count || DRY_RUN )) || skip "keine Widgets verarbeitet"
+}
+
+# ======================================================================
+# Schritt 4 — Themes
+# ======================================================================
+install_themes() {
+    step "Themes (Fensterdeko, Splash, Farbschemata)"
+
+    local entry src dst
+    for entry in "${THEME_ASSETS[@]}"; do
+        src="$SENCIUM_DIR/${entry%%|*}"; dst="$HOME/${entry##*|}"
+        [[ -d "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        if [[ -d "$dst" ]] && diff -rq "$src" "$dst" &>/dev/null; then
+            skip "$(basename "$dst") aktuell"
+            continue
+        fi
+        if (( DRY_RUN )); then info "dry-run: $(basename "$dst") würde aktualisiert"; continue; fi
+        mkdir -p "$(dirname "$dst")"
+        if rsync -a --delete "$src/" "$dst/"; then
+            ok "$(basename "$dst")"; note "Theme aktualisiert: $(basename "$dst")"
+        else
+            err "$(basename "$dst") fehlgeschlagen"
+        fi
+    done
+
+    # Farbschemata (Plasma) und Konsole-Schemata sind Einzeldateien.
+    local f dstdir
+    for f in "$SENCIUM_DIR"/themes/color-schemes/*.colors; do
+        [[ -f "$f" ]] || continue
+        dstdir="$HOME/.local/share/color-schemes"
+        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
+        (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
+        mkdir -p "$dstdir"
+        cp -f "$f" "$dstdir/" && { ok "$(basename "$f")"; note "Farbschema: $(basename "$f")"; }
+    done
+    for f in "$SENCIUM_DIR"/themes/konsole/*.colorscheme; do
+        [[ -f "$f" ]] || continue
+        dstdir="$HOME/.local/share/konsole"
+        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
+        (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
+        mkdir -p "$dstdir"
+        cp -f "$f" "$dstdir/" && ok "$(basename "$f")"
+    done
+}
+
+# ======================================================================
+# Schritt 5 — Configs deployen
+# ======================================================================
+deploy_links() {
+    step "App-Configs (Symlinks ins Repo)"
+
+    local entry src dst
+    for entry in "${LINKS[@]}"; do
+        src="$SENCIUM_DIR/${entry%%|*}"; dst="$HOME/${entry##*|}"
+        [[ -e "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+
+        if [[ -L "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "$src")" ]]; then
+            skip "${entry##*|} bereits verlinkt"
+            continue
+        fi
+        if (( DRY_RUN )); then info "dry-run: ${entry##*|} → Symlink"; continue; fi
+
+        if [[ -e "$dst" || -L "$dst" ]]; then
+            backup_file "$dst"
+            rm -rf "$dst"
+            info "vorhandene ${entry##*|} gesichert"
+        fi
+        mkdir -p "$(dirname "$dst")"
+        if ln -s "$src" "$dst"; then
+            ok "${entry##*|} → ${entry%%|*}"; note "verlinkt: ${entry##*|}"
+        else
+            err "Symlink fehlgeschlagen: $dst"
+        fi
+    done
+}
+
+deploy_copies() {
+    step "KDE-/GTK-Configs (Kopie)"
+
+    local entry src dst target tmp
+    for entry in "${COPIES[@]}"; do
+        src="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; dst="$HOME/$target"
+        [[ -f "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+
+        tmp="$(mktemp)"
+        rendered "$src" "$target" > "$tmp"
+
+        if cmp -s "$tmp" "$dst"; then
+            skip "$target identisch"
+            rm -f "$tmp"; continue
+        fi
+        if (( DRY_RUN )); then
+            info "dry-run: $target würde überschrieben"
+            rm -f "$tmp"; continue
+        fi
+
+        if [[ -f "$dst" ]]; then
+            backup_file "$dst"
+            warn "$target weicht ab — Backup angelegt, wird überschrieben"
+        fi
+        mkdir -p "$(dirname "$dst")"
+        if install -m 600 "$tmp" "$dst"; then
+            ok "$target"; note "Config gesetzt: $target"
+            case "$(basename "$target")" in
+                plasma-org.kde.plasma.desktop-appletsrc|plasmashellrc|plasmarc) NEEDS_PLASMA_RESTART=1 ;;
+                kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
+            esac
+        else
+            err "$target fehlgeschlagen"
+        fi
+        rm -f "$tmp"
+    done
+}
+
+# ======================================================================
+# Schritt 6 — Wallpaper
+# ======================================================================
+apply_wallpaper() {
+    step "Wallpaper"
+
+    # Welches Bild aktiv sein soll, steht in der appletsrc im Repo.
+    local wp
+    wp="$(grep -m1 '^Image=' "$SENCIUM_DIR/config/kde/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null \
+          | sed -e 's/^Image=//' -e 's|^file://||' -e "s|__SENCIUM_DIR__|$SENCIUM_DIR|g")"
+
+    if [[ -z "$wp" || ! -f "$wp" ]]; then
+        skip "kein Wallpaper im Repo hinterlegt"
+        return
+    fi
+    if (( DRY_RUN )); then info "dry-run: $(basename "$wp")"; return; fi
+
+    if command -v plasma-apply-wallpaperimage &>/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        if plasma-apply-wallpaperimage "$wp" &>/dev/null; then
+            ok "$(basename "$wp")"
+        else
+            warn "Wallpaper konnte nicht gesetzt werden — greift spätestens nach dem Plasma-Neustart"
+        fi
+    else
+        skip "keine laufende Plasma-Sitzung — Wallpaper kommt aus der appletsrc"
+    fi
+}
+
+# ======================================================================
+# Schritt 7 — SSH-Agent von Bitwarden
+# ======================================================================
+# Drei Stellen, weil keine davon allein reicht:
+#   config/environment.d/…  -> systemd-User-Session, also alle GUI-Programme
+#   config/fish/config.fish -> Terminals
+#   ~/.ssh/config           -> greift auch dort, wo die Variable nicht ankommt
+# Der Agent selbst wird in der Bitwarden-App eingeschaltet, das geht nur per
+# GUI — data.json ist der verschlüsselte Tresor und wird hier nicht angefasst.
+setup_ssh_agent() {
+    step "SSH-Agent (Bitwarden)"
+
+    local cfg="$HOME/.ssh/config"
+    local begin="# >>> sencium: bitwarden ssh agent >>>"
+    local end="# <<< sencium: bitwarden ssh agent <<<"
+    local block tmp
+    block="$begin
+# SSH-Keys liegen im Bitwarden-Tresor. Der Block steht bewusst am Ende:
+# ssh nimmt pro Option den ersten Treffer, spezifischere Host-Einträge
+# weiter oben gewinnen also weiterhin.
+Host *
+    IdentityAgent $BW_SSH_SOCK
+$end"
+
+    if (( DRY_RUN )); then
+        info "dry-run: IdentityAgent-Block in ~/.ssh/config"
+    else
+        mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+        [[ -f "$cfg" ]] || { : > "$cfg"; chmod 600 "$cfg"; }
+
+        if grep -qF "$begin" "$cfg"; then
+            # Block ist schon da — Inhalt zwischen den Markern erneuern,
+            # alles andere in der Datei bleibt unangetastet.
+            tmp="$(mktemp)"
+            awk -v b="$begin" -v e="$end" -v blk="$block" '
+                $0 == b { inblk = 1; print blk; next }
+                $0 == e { inblk = 0; next }
+                !inblk  { print }
+            ' "$cfg" > "$tmp"
+            if cmp -s "$tmp" "$cfg"; then
+                skip "~/.ssh/config bereits eingerichtet"
+            else
+                backup_file "$cfg"
+                cat "$tmp" > "$cfg"
+                ok "~/.ssh/config aktualisiert"; note "SSH-Agent in ~/.ssh/config"
+            fi
+            rm -f "$tmp"
+        else
+            backup_file "$cfg"
+            [[ -s "$cfg" ]] && printf '\n' >> "$cfg"
+            printf '%s\n' "$block" >> "$cfg"
+            chmod 600 "$cfg"
+            ok "IdentityAgent in ~/.ssh/config eingetragen"; note "SSH-Agent in ~/.ssh/config"
+        fi
+    fi
+
+    if [[ -S "$BW_SSH_SOCK" ]]; then
+        ok "Agent-Socket erreichbar"
+    else
+        warn "Kein Agent-Socket — in Bitwarden unter Einstellungen → SSH-Agent einschalten"
+        NEEDS_RELOGIN=1
+    fi
+}
+
+# ======================================================================
+# Schritt 8 — Nachbereitung
+# ======================================================================
+finish() {
+    step "Nachbereitung"
+
+    if (( NEEDS_PLASMA_RESTART )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && ! (( DRY_RUN )); then
+        if ask "Plasma neu starten, damit Panel und Widgets greifen?" y; then
+            kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
+            sleep 2
+            (setsid plasmashell &>/dev/null &)
+            ok "plasmashell neu gestartet"
+        else
+            info "Plasma später neu starten: kquitapp6 plasmashell && plasmashell &"
+        fi
+
+        # Widgets bringen eigene Fonts mit (ndot, ntype82).
+        command -v fc-cache &>/dev/null && fc-cache -f &>/dev/null && ok "Font-Cache aktualisiert"
+    else
+        skip "kein Plasma-Neustart nötig"
+    fi
+
+    # --- Zusammenfassung ---
+    printf '\n%s%s%s\n' "$B" "─── Zusammenfassung ───────────────────────────────" "$R"
+    if (( ${#CHANGED[@]} == 0 )); then
+        ok "Nichts zu tun — System war schon auf dem Stand des Repos."
+    else
+        say "Geändert (${#CHANGED[@]}):"
+        local c
+        for c in "${CHANGED[@]}"; do printf '  %s•%s %s\n' "$GRN" "$R" "$c"; done
+    fi
+
+    if (( ${#WARNINGS[@]} )); then
+        printf '\n%sWarnungen (%d):%s\n' "$YLW" "${#WARNINGS[@]}" "$R"
+        local w
+        for w in "${WARNINGS[@]}"; do printf '  %s!%s %s\n' "$YLW" "$R" "$w"; done
+    fi
+
+    [[ -d "$BACKUP_DIR" ]] && { printf '\n'; info "Backups überschriebener Dateien: $BACKUP_DIR"; }
+
+    if (( NEEDS_RELOGIN )); then
+        printf '\n'
+        info "Für Farbschema, Cursor und Fensterdeko einmal ab- und wieder anmelden."
+    fi
+
+    printf '\n'
+    say "${DIM}Lokale Änderungen zurück ins Repo holen: ./install.sh save${R}"
+}
+
+# ======================================================================
+# Modus: save — System → Repo
+# ======================================================================
+mode_save() {
+    banner
+    step "Aktuellen System-Stand ins Repo holen"
+
+    local entry src dst target tmp f changed=0
+
+    # Kopierte Configs zurücklesen (Symlinks brauchen nichts — die zeigen
+    # ohnehin schon ins Repo).
+    for entry in "${COPIES[@]}"; do
+        dst="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; src="$HOME/$target"
+        if [[ ! -f "$src" ]]; then
+            skip "$target existiert im System nicht"
+            continue
+        fi
+        tmp="$(mktemp)"
+        # Rückweg der Templates: absoluter Repo-Pfad -> Platzhalter.
+        if is_templated "$target"; then
+            sed "s|$SENCIUM_DIR|__SENCIUM_DIR__|g" "$src" > "$tmp"
+        else
+            cp "$src" "$tmp"
+        fi
+        if cmp -s "$tmp" "$dst"; then
+            skip "$target unverändert"
+        elif (( DRY_RUN )); then
+            info "dry-run: $target würde ins Repo übernommen"
+        else
+            mkdir -p "$(dirname "$dst")"
+            install -m 644 "$tmp" "$dst" && { ok "$target"; ((changed++)); }
+        fi
+        rm -f "$tmp"
+    done
+
+    # Themes zurücklesen
+    for entry in "${THEME_ASSETS[@]}"; do
+        dst="$SENCIUM_DIR/${entry%%|*}"; src="$HOME/${entry##*|}"
+        [[ -d "$src" ]] || continue
+        if diff -rq "$src" "$dst" &>/dev/null; then
+            skip "$(basename "$dst") unverändert"
+        elif (( DRY_RUN )); then
+            info "dry-run: $(basename "$dst") würde übernommen"
+        else
+            rsync -a --delete "$src/" "$dst/" && { ok "$(basename "$dst")"; ((changed++)); }
+        fi
+    done
+
+    # Farbschemata: nur die pflegen, die das Repo schon kennt — sonst landet
+    # jedes ausprobierte Store-Theme ungefragt im Repo.
+    for f in "$SENCIUM_DIR"/themes/color-schemes/*.colors; do
+        [[ -f "$f" ]] || continue
+        src="$HOME/.local/share/color-schemes/$(basename "$f")"
+        [[ -f "$src" ]] || continue
+        cmp -s "$src" "$f" && continue
+        (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
+        cp -f "$src" "$f" && { ok "$(basename "$f")"; ((changed++)); }
+    done
+
+    printf '\n'
+    if (( changed )); then
+        ok "$changed Dateien ins Repo übernommen."
+        info "Jetzt prüfen und committen: git -C $SENCIUM_DIR status"
+    else
+        ok "Repo war bereits auf dem Stand des Systems."
+    fi
+    printf '\n'
+    say "${DIM}Hinweis: verlinkte Configs (alacritty, micro, fastfetch, fish)"
+    say "liegen ohnehin im Repo und brauchen kein save.${R}"
+}
+
+# ======================================================================
+# Modus: status
+# ======================================================================
+mode_status() {
+    banner
+    DRY_RUN=1
+
+    step "Pakete"
+    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_APPS[@]}")
+    local p entry src dst target tmp dir glob pkg id
+    local -a missing=()
+    for p in "${wanted[@]}"; do pacman -Qq "$p" &>/dev/null || missing+=("$p"); done
+    if (( ${#missing[@]} )); then
+        warn "fehlend (${#missing[@]}): ${missing[*]}"
+    else
+        ok "alle ${#wanted[@]} Pakete installiert"
+    fi
+
+    step "Symlinks"
+    for entry in "${LINKS[@]}"; do
+        src="$SENCIUM_DIR/${entry%%|*}"; dst="$HOME/${entry##*|}"
+        if [[ -L "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "$src")" ]]; then
+            ok "${entry##*|}"
+        else
+            warn "${entry##*|} nicht verlinkt"
+        fi
+    done
+
+    step "KDE-/GTK-Configs"
+    for entry in "${COPIES[@]}"; do
+        src="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; dst="$HOME/$target"
+        [[ -f "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        tmp="$(mktemp)"; rendered "$src" "$target" > "$tmp"
+        if cmp -s "$tmp" "$dst"; then ok "$target"; else warn "$target weicht ab"; fi
+        rm -f "$tmp"
+    done
+
+    step "SSH-Agent (Bitwarden)"
+    if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
+        ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
+    else
+        warn "~/.ssh/config ohne IdentityAgent-Eintrag"
+    fi
+    if [[ -S "$BW_SSH_SOCK" ]]; then
+        ok "Agent-Socket erreichbar"
+    else
+        warn "Agent-Socket fehlt — in Bitwarden unter Einstellungen → SSH-Agent einschalten"
+    fi
+
+    step "Widgets"
+    for entry in "${WIDGET_SOURCES[@]}"; do
+        dir="${entry%%|*}"; glob="${entry##*|}"
+        # shellcheck disable=SC2086
+        for pkg in "$SENCIUM_DIR/$dir"/$glob; do
+            [[ -f "$pkg/metadata.json" ]] || continue
+            id="$(jq -r '.KPlugin.Id // empty' "$pkg/metadata.json" 2>/dev/null)"
+            if [[ -d "$HOME/.local/share/plasma/plasmoids/$id" ]]; then ok "$id"; else warn "$id nicht installiert"; fi
+        done
+    done
+
+    printf '\n'
+    if (( ${#WARNINGS[@]} )); then
+        say "${YLW}${#WARNINGS[@]} Abweichung(en) — ./install.sh gleicht sie an,"
+        say "./install.sh save übernimmt stattdessen den System-Stand ins Repo.${R}"
+    else
+        say "${GRN}System und Repo sind deckungsgleich.${R}"
+    fi
+}
+
+# ======================================================================
+# Modus: setup (Standard)
+# ======================================================================
+mode_setup() {
+    banner
+    preflight
+
+    # Alle Rückfragen vorne, damit der Rest ohne Zuschauen durchläuft.
+    if (( UPDATE_WIDGETS == -1 )); then
+        say ""
+        say "Die Widget-Quellen in widgets/ sind Kopien fremder Repos"
+        say "(nothing-kde-widgets, plasmusic-toolbar, poor-nothing-kde-widgets)."
+        if ask "Vorher frische Stände von Upstream holen?" n; then UPDATE_WIDGETS=1; else UPDATE_WIDGETS=0; fi
+    fi
+
+    # sudo-Ticket einmal vorne holen und für die Laufzeit warmhalten.
+    if ! (( DRY_RUN )); then
+        sudo -v || { err "sudo wird gebraucht."; exit 1; }
+        while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
+        SUDO_KEEPALIVE=$!
+        trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
+    fi
+
+    install_packages
+    (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
+    (( SKIP_WIDGETS )) || install_widgets
+    if ! (( SKIP_CONFIGS )); then
+        install_themes
+        deploy_links
+        deploy_copies
+        apply_wallpaper
+        setup_ssh_agent
+    fi
+    finish
+}
+
+usage() {
+    cat <<EOF
+sencium — install / update
+
+  ./install.sh                Installiert bzw. aktualisiert alles
+  ./install.sh save           Holt den System-Stand zurück ins Repo
+  ./install.sh status         Zeigt Abweichungen, ändert nichts
+  ./install.sh help           Diese Übersicht
+
+Optionen (für den Setup-Lauf):
+  -y, --yes                   Keine Rückfragen, Defaults nehmen
+      --update-widgets        Widget-Quellen vorher von Upstream ziehen
+      --no-update-widgets     Nicht fragen, Repo-Stand verwenden
+      --skip-apps             Nur Core + Theming, keine Anwendungen
+      --skip-configs          Keine Configs/Themes deployen
+      --skip-widgets          Keine Plasmoids installieren
+  -n, --dry-run               Nur zeigen, was passieren würde
+
+Ablauf beim Update: einfach 'git pull && ./install.sh'. Jeder Schritt ist
+idempotent — Pakete via --needed, Plasmoids via kpackagetool6 -u, Configs
+nur bei Unterschied. Überschriebene Dateien landen vorher unter
+~/.local/state/sencium/backup/<zeitstempel>/.
+EOF
+}
+
+# ======================================================================
+# Argumente
+# ======================================================================
+MODE="setup"
+while (( $# )); do
+    case "$1" in
+        save)                 MODE="save" ;;
+        status)               MODE="status" ;;
+        help|-h|--help)       usage; exit 0 ;;
+        -y|--yes)             ASSUME_YES=1 ;;
+        --update-widgets)     UPDATE_WIDGETS=1 ;;
+        --no-update-widgets)  UPDATE_WIDGETS=0 ;;
+        --skip-apps)          SKIP_APPS=1 ;;
+        --skip-configs)       SKIP_CONFIGS=1 ;;
+        --skip-widgets)       SKIP_WIDGETS=1 ;;
+        -n|--dry-run)         DRY_RUN=1 ;;
+        *) err "Unbekanntes Argument: $1"; say ""; usage; exit 1 ;;
+    esac
+    shift
+done
+
+# --yes ohne explizite Widget-Entscheidung heißt: Repo-Stand verwenden.
+(( ASSUME_YES && UPDATE_WIDGETS == -1 )) && UPDATE_WIDGETS=0
+
+case "$MODE" in
+    save)   mode_save ;;
+    status) mode_status ;;
+    *)      mode_setup ;;
 esac
-
-print_summary
-
-# --- Reboot -----------------------------------------------------------
-# The reboot choice was made up front in questions.sh (SENCIUM_DO_REBOOT), so
-# the run finishes without a final prompt. Needed mainly for the SDDM
-# login-screen background to take effect.
-if [[ "${SENCIUM_DO_REBOOT:-0}" == "1" ]]; then
-    c_info "Rebooting in 5s — Ctrl+C to cancel..."
-    sleep 5
-    systemctl reboot
-fi

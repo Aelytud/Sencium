@@ -1,14 +1,15 @@
-# Backups created by restore/stow
+# Backups
 *.bak
+*.orig
 
-# Local wallpaper copies, in case someone accidentally puts them in the repo
-Pictures/
-
-# Font is fetched at install time, not versioned (Nothing license)
-widgets/*/contents/fonts/*.ttf
-widgets/*/contents/fonts/*.otf
-
-# Editor/OS cruft
+# Editor-/OS-Kram
 .DS_Store
 *.swp
 *~
+.vscode/
+.idea/
+
+# Build-Ausgaben der fremden Widget-Repos (werden nicht gebraucht,
+# die Plasmoid-Ordner werden direkt installiert)
+widgets/nothing-kde-widgets/2-packaged/*.plasmoid
+widgets/plasmusic-toolbar/dist/

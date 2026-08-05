@@ -1,14 +1,22 @@
 GPL-3.0
 
-The scripts and the custom widgets under widgets/ are licensed under
-GPL-3.0, matching the referenced upstream projects.
+install.sh und die Configs in diesem Repo stehen unter GPL-3.0, passend zu
+den referenzierten Upstream-Projekten.
 
-Not covered by this license:
+Nicht davon abgedeckt:
 
-- The NDot and NType82 fonts are trademarks of Nothing Technology Limited
-  and, per their license, cleared for private, non-commercial use only.
-  They are not shipped here.
-- nothing-kde-widgets (jaxparrow07) and poor-nothing-kde-widgets (Letaryat)
-  keep their own licenses; this repo merely installs them.
+- Die Widgets unter widgets/ sind vendored Kopien fremder Repos und behalten
+  ihre eigenen Lizenzen (siehe die jeweiligen LICENSE-Dateien und
+  widgets/upstream.tsv):
+    nothing-kde-widgets       — jaxparrow07
+    plasmusic-toolbar         — ccatterina
+    poor-nothing-kde-widgets  — Letaryat
 
-This project is not affiliated with Nothing Technology Limited.
+- Die Schriften NDot und NType82, die in diesen Widget-Kopien mitliegen,
+  sind Marken der Nothing Technology Limited und laut deren Lizenz nur für
+  private, nicht-kommerzielle Nutzung freigegeben.
+
+- Die Themes unter themes/ und die Wallpaper unter wallpapers/ stammen von
+  ihren jeweiligen Urhebern.
+
+Dieses Projekt steht in keiner Verbindung zur Nothing Technology Limited.
