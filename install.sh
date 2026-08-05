@@ -119,12 +119,12 @@ PKGS_APPS=(
 # App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
 # im Repo und tauchen in `git status` auf.
 # Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
-# Shell und Terminal-Begrüßung bleiben bewusst draußen: config.fish und die
-# fastfetch-Config liegen zwar unter config/, werden aber nicht deployed —
-# ~/.config/fish und ~/.config/fastfetch bleiben Systemstandard.
+# Die Shell bleibt bewusst draußen: config/fish/config.fish liegt zwar im
+# Repo, wird aber nicht deployed — ~/.config/fish bleibt Systemstandard.
 LINKS=(
     "config/alacritty|.config/alacritty"
     "config/micro|.config/micro"
+    "config/fastfetch|.config/fastfetch"
 )
 
 # KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
@@ -680,9 +680,17 @@ finish() {
             info "Plasma neu starten, damit Panel und Widgets greifen:"
             info "  kquitapp6 plasmashell && (plasmashell &)"
         elif ask "Plasma neu starten, damit Panel und Widgets greifen?" y; then
+            # plasmashell vererbt seine Umgebung an alles, was aus Panel und
+            # Menü gestartet wird. Wird das Script aus einer fremden Shell
+            # heraus aufgerufen, bekämen sonst alle künftigen Terminals deren
+            # $SHELL statt der Login-Shell. Also explizit setzen.
+            local login_shell
+            login_shell="$(getent passwd "$(id -un)" | cut -d: -f7)"
+            [[ -x "$login_shell" ]] || login_shell="$SHELL"
+
             kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
             sleep 2
-            (setsid plasmashell &>/dev/null &)
+            (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
             sleep 2
             # Ohne Panels dazustehen ist der schlimmste Ausgang dieses Scripts,
             # also nachsehen und notfalls ein zweites Mal starten.
@@ -690,7 +698,7 @@ finish() {
                 ok "plasmashell neu gestartet"
             else
                 sleep 3
-                (setsid plasmashell &>/dev/null &)
+                (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
                 sleep 2
                 if pgrep -x plasmashell &>/dev/null; then
                     ok "plasmashell neu gestartet (zweiter Anlauf)"

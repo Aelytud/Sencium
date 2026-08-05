@@ -61,18 +61,20 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 
 Zwei Wege, weil KDE sich nicht wie ein normales Programm verhält:
 
-**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty` und `micro`.
-Änderungen daran landen sofort im Repo und tauchen in `git status` auf —
-kein Zurückkopieren nötig.
+**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty`, `micro`
+und `fastfetch`. Änderungen daran landen sofort im Repo und tauchen in
+`git status` auf — kein Zurückkopieren nötig.
 
 Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
 im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
 und nennt sie beim Namen, bevor es etwas anfasst.
 
-**Gar nicht deployed**: `config/fish/config.fish` und `config/fastfetch/`
-liegen zwar im Repo, werden aber bewusst *nicht* gesetzt. `~/.config/fish`
-und `~/.config/fastfetch` bleiben Systemstandard — Shell und
-Terminal-Begrüßung rührt das Script nicht an.
+**Gar nicht deployed**: `config/fish/config.fish` liegt zwar im Repo, wird
+aber bewusst *nicht* gesetzt — `~/.config/fish` bleibt Systemstandard, die
+Shell rührt das Script nicht an.
+
+Die fastfetch-Config nutzt das Distributions-Logo, das fastfetch selbst
+erkennt, nur einfarbig weiß statt bunt.
 
 **Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
 `plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
