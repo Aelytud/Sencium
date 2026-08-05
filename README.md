@@ -29,7 +29,11 @@ Ein Lauf ohne Änderungen meldet einfach „nichts zu tun".
 | `./install.sh help` | Alle Optionen |
 
 Nützliche Flags: `-y` (keine Rückfragen), `-n` (dry-run), `--skip-apps`,
-`--skip-widgets`, `--skip-configs`, `--update-widgets`.
+`--skip-packages` (läuft dann ganz ohne sudo), `--skip-widgets`,
+`--skip-configs`, `--update-widgets`.
+
+Exitcode 0 wenn alles glattlief, 1 bei Fehlern. `status` meldet 1, sobald
+Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 
 ## Was installiert wird
 

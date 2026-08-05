@@ -40,6 +40,7 @@ fi
 
 WARNINGS=()
 CHANGED=()          # was in diesem Lauf tatsächlich verändert wurde
+ERRORS=0            # echte Fehler -> Exitcode 1, damit man den Lauf scripten kann
 NEEDS_PLASMA_RESTART=0
 NEEDS_RELOGIN=0
 
@@ -49,7 +50,7 @@ ok()    { printf '  %s✓%s %s\n' "$GRN" "$R" "$*"; }
 skip()  { printf '  %s·%s %s\n' "$DIM" "$R" "$*"; }
 info()  { printf '  %s→%s %s\n' "$BLU" "$R" "$*"; }
 warn()  { printf '  %s!%s %s\n' "$YLW" "$R" "$*"; WARNINGS+=("$*"); }
-err()   { printf '  %s✗%s %s\n' "$RED" "$R" "$*" >&2; WARNINGS+=("$*"); }
+err()   { printf '  %s✗%s %s\n' "$RED" "$R" "$*" >&2; WARNINGS+=("$*"); ((ERRORS++)); }
 note()  { CHANGED+=("$*"); }
 
 ask() {
@@ -65,16 +66,17 @@ ask() {
 }
 
 banner() {
-    printf '%s\n' "$B"
+    # Dot-Matrix im Nothing-Stil, passend zum fastfetch-Logo.
+    printf '\n%s' "$B"
     cat <<'EOF'
-   ● ● ● ● ● ●
- ● ●         ● ●      s e n c i u m
-● ●                   dotfiles · CachyOS + KDE Plasma 6
-● ●
- ● ●         ● ●
-   ● ● ● ● ● ●
+  ●●●●●  ●●●●●  ●   ●  ●●●●●  ●●●●●  ●   ●  ●   ●
+  ●      ●      ●●  ●  ●        ●    ●   ●  ●● ●●
+  ●●●●●  ●●●●   ● ● ●  ●        ●    ●   ●  ● ● ●
+      ●  ●      ●  ●●  ●        ●    ●   ●  ●   ●
+  ●●●●●  ●●●●●  ●   ●  ●●●●●  ●●●●●  ●●●●●  ●   ●
 EOF
     printf '%s' "$R"
+    printf '%s  dotfiles · CachyOS + KDE Plasma 6%s\n\n' "$DIM" "$R"
 }
 
 # ======================================================================
@@ -180,22 +182,35 @@ is_templated() {
     return 1
 }
 
+# Platzhalter ersetzen — bewusst mit Bash-Stringersetzung statt sed: der
+# Repo-Pfad ist beliebiger Text und würde als sed-Muster bzw. -Ersetzung an
+# Zeichen wie & . * [ | scheitern. Das `printf x`-Anhängsel schützt die
+# Zeilenenden, die $( ) sonst abschneidet.
+substitute() {
+    local file="$1" from="$2" to="$3" content
+    content="$(cat "$file"; printf x)"; content="${content%x}"
+    printf '%s' "${content//"$from"/$to}"
+}
+
 # Repo-Fassung einer Datei so ausgeben, wie sie im System landen soll.
 rendered() {
     local repo_file="$1" target="$2"
     if is_templated "$target"; then
-        sed "s|__SENCIUM_DIR__|$SENCIUM_DIR|g" "$repo_file"
+        substitute "$repo_file" "__SENCIUM_DIR__" "$SENCIUM_DIR"
     else
         cat "$repo_file"
     fi
 }
 
 backup_file() {
-    local path="$1" rel="${1#"$HOME"/}"
+    local path="$1" rel="$1"
     [[ -e "$path" || -L "$path" ]] || return 0
     (( DRY_RUN )) && return 0
-    mkdir -p "$BACKUP_DIR/$(dirname "$rel")"
-    cp -a "$path" "$BACKUP_DIR/$rel"
+    # Pfade außerhalb von $HOME behalten ihre Struktur unter _root/
+    if [[ "$rel" == "$HOME"/* ]]; then rel="${rel#"$HOME"/}"; else rel="_root${rel}"; fi
+    mkdir -p "$BACKUP_DIR/$(dirname "$rel")" \
+        && cp -a "$path" "$BACKUP_DIR/$rel" \
+        || { err "Backup von $path fehlgeschlagen — überspringe die Datei"; return 1; }
 }
 
 # ======================================================================
@@ -279,7 +294,9 @@ install_packages() {
     fi
 
     # Fish als Login-Shell — die Config im Repo setzt darauf auf.
-    if command -v fish &>/dev/null && [[ "$(getent passwd "$USER" | cut -d: -f7)" != *fish ]]; then
+    # id -un statt $USER: die Variable ist nicht überall gesetzt, und mit
+    # `set -u` liefert sie dann still einen leeren Vergleich.
+    if command -v fish &>/dev/null && [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" != *fish ]]; then
         if ! (( DRY_RUN )) && ask "Fish als Login-Shell setzen?" y; then
             if chsh -s "$(command -v fish)"; then
                 ok "Login-Shell = fish"; note "Login-Shell auf fish gesetzt"; NEEDS_RELOGIN=1
@@ -300,11 +317,32 @@ refresh_widgets_from_upstream() {
     [[ -f "$manifest" ]] || { warn "widgets/upstream.tsv fehlt — überspringe Upstream-Update"; return; }
 
     step "Widgets von Upstream aktualisieren"
-    mkdir -p "$CACHE_DIR"
+
+    for t in git rsync; do
+        command -v "$t" &>/dev/null || { err "$t fehlt — Upstream-Update nicht möglich"; return; }
+    done
+    mkdir -p "$CACHE_DIR" || { err "Cache-Verzeichnis nicht anlegbar: $CACHE_DIR"; return; }
+
+    # Der Sync überschreibt die Quellen hart. Eigene Änderungen, die noch nicht
+    # committet sind, wären danach weg — deshalb vorher nachsehen.
+    if git -C "$SENCIUM_DIR" rev-parse --git-dir &>/dev/null \
+       && [[ -n "$(git -C "$SENCIUM_DIR" status --porcelain -- widgets 2>/dev/null)" ]]; then
+        warn "widgets/ hat uncommittete Änderungen — die überschreibt der Sync"
+        if ! ask "Trotzdem von Upstream ziehen?" n; then
+            info "übersprungen"
+            return
+        fi
+    fi
 
     local name url dest
     while IFS=$'\t' read -r name url; do
         [[ -z "${name:-}" || "$name" == \#* ]] && continue
+        # Manifest ist zwar unsere eigene Datei, aber ein Tippfehler mit / oder
+        # .. würde rsync --delete außerhalb von widgets/ ansetzen.
+        if [[ -z "${url:-}" || "$name" == */* || "$name" == *..* ]]; then
+            err "unbrauchbare Zeile in upstream.tsv: '$name'"
+            continue
+        fi
         dest="$SENCIUM_DIR/widgets/$name"
         info "$name ← $url"
         if (( DRY_RUN )); then skip "dry-run"; continue; fi
@@ -336,30 +374,45 @@ refresh_widgets_from_upstream() {
 install_widgets() {
     step "Plasma-Widgets"
 
-    if ! command -v kpackagetool6 &>/dev/null; then
-        warn "kpackagetool6 nicht gefunden — Widgets übersprungen"
-        return
-    fi
+    local tool_missing=0
+    for t in kpackagetool6 jq; do
+        command -v "$t" &>/dev/null || { warn "$t nicht gefunden — Widgets übersprungen"; tool_missing=1; }
+    done
+    (( tool_missing )) && return
 
-    local entry dir glob pkg id action count=0
+    local entry dir glob pkg id action out installed count=0 found
     for entry in "${WIDGET_SOURCES[@]}"; do
         dir="${entry%%|*}"; glob="${entry##*|}"
         [[ -d "$SENCIUM_DIR/$dir" ]] || { warn "$dir fehlt im Repo"; continue; }
+        found=0
 
         # shellcheck disable=SC2086  # $glob soll expandieren
         for pkg in "$SENCIUM_DIR/$dir"/$glob; do
             [[ -f "$pkg/metadata.json" ]] || continue
+            found=1
             id="$(jq -r '.KPlugin.Id // empty' "$pkg/metadata.json" 2>/dev/null)"
-            [[ -n "$id" ]] || { warn "keine Plugin-Id in $pkg/metadata.json"; continue; }
+            [[ -n "$id" ]] || { err "keine Plugin-Id in ${pkg#"$SENCIUM_DIR"/}/metadata.json"; continue; }
 
-            [[ -d "$HOME/.local/share/plasma/plasmoids/$id" ]] && action="-u" || action="-i"
+            # kpackagetool6 kopiert das Paketverzeichnis unverändert. Ist es
+            # schon deckungsgleich, sparen wir uns den Aufruf — sonst würde
+            # jeder Lauf einen Plasma-Neustart anfordern, obwohl nichts neu ist.
+            installed="$HOME/.local/share/plasma/plasmoids/$id"
+            if [[ -d "$installed" ]]; then
+                if diff -rq "$pkg" "$installed" &>/dev/null; then
+                    skip "$id aktuell"
+                    continue
+                fi
+                action="-u"
+            else
+                action="-i"
+            fi
 
             if (( DRY_RUN )); then
                 skip "dry-run: $id ($([[ $action == -i ]] && echo neu || echo update))"
                 continue
             fi
 
-            if kpackagetool6 --type=Plasma/Applet "$action" "$pkg" &>/dev/null; then
+            if out="$(kpackagetool6 --type=Plasma/Applet "$action" "$pkg" 2>&1)"; then
                 if [[ "$action" == "-i" ]]; then
                     ok "$id installiert"; note "Widget installiert: $id"
                 else
@@ -368,9 +421,13 @@ install_widgets() {
                 NEEDS_PLASMA_RESTART=1
                 ((count++))
             else
-                err "$id fehlgeschlagen"
+                # Meldung des Tools mitgeben, sonst rät man beim Debuggen.
+                err "$id fehlgeschlagen: $(printf '%s' "$out" | tail -1)"
             fi
         done
+
+        # Leeres Quellverzeichnis heißt meist: Vendor-Sync ist schiefgegangen.
+        (( found )) || err "$dir/$glob enthält keine Plasmoids — Quellen unvollständig?"
     done
     (( count || DRY_RUN )) || skip "keine Widgets verarbeitet"
 }
@@ -406,7 +463,11 @@ install_themes() {
         if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
         (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
         mkdir -p "$dstdir"
-        cp -f "$f" "$dstdir/" && { ok "$(basename "$f")"; note "Farbschema: $(basename "$f")"; }
+        if cp -f "$f" "$dstdir/"; then
+            ok "$(basename "$f")"; note "Farbschema: $(basename "$f")"
+        else
+            err "$(basename "$f") fehlgeschlagen"
+        fi
     done
     for f in "$SENCIUM_DIR"/themes/konsole/*.colorscheme; do
         [[ -f "$f" ]] || continue
@@ -414,7 +475,11 @@ install_themes() {
         if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
         (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
         mkdir -p "$dstdir"
-        cp -f "$f" "$dstdir/" && ok "$(basename "$f")"
+        if cp -f "$f" "$dstdir/"; then
+            ok "$(basename "$f")"; note "Konsole-Schema: $(basename "$f")"
+        else
+            err "$(basename "$f") fehlgeschlagen"
+        fi
     done
 }
 
@@ -433,10 +498,27 @@ deploy_links() {
             skip "${entry##*|} bereits verlinkt"
             continue
         fi
+        # Ein Symlink ersetzt das ganze Verzeichnis. Ist die Live-Fassung
+        # reicher als die im Repo, verschluckt das Verlinken Dateien — genau so
+        # sind hier einmal micros 146 syntax/-Dateien verschwunden. Also vorher
+        # nachzählen und Ross und Reiter nennen.
+        if [[ -d "$dst" && ! -L "$dst" && -d "$src" ]]; then
+            local rel; local -a extra=()
+            while IFS= read -r rel; do
+                [[ -e "$src/$rel" ]] || extra+=("$rel")
+            done < <(cd "$dst" && find . -type f -printf '%P\n' 2>/dev/null)
+            if (( ${#extra[@]} )); then
+                warn "${entry##*|}: ${#extra[@]} Datei(en) nur im System, nicht im Repo"
+                warn "  z.B. ${extra[*]:0:3}"
+                warn "  → liegen im Backup; ins Repo übernehmen, sonst sind sie weg"
+            fi
+        fi
+
         if (( DRY_RUN )); then info "dry-run: ${entry##*|} → Symlink"; continue; fi
 
         if [[ -e "$dst" || -L "$dst" ]]; then
-            backup_file "$dst"
+            # Ohne funktionierendes Backup wird hier nichts gelöscht.
+            backup_file "$dst" || continue
             rm -rf "$dst"
             info "vorhandene ${entry##*|} gesichert"
         fi
@@ -469,12 +551,15 @@ deploy_copies() {
             rm -f "$tmp"; continue
         fi
 
+        local mode=600
         if [[ -f "$dst" ]]; then
-            backup_file "$dst"
+            backup_file "$dst" || { rm -f "$tmp"; continue; }
             warn "$target weicht ab — Backup angelegt, wird überschrieben"
+            # Rechte der vorhandenen Datei behalten, statt sie umzubiegen.
+            mode="$(stat -c '%a' "$dst" 2>/dev/null)" || mode=600
         fi
         mkdir -p "$(dirname "$dst")"
-        if install -m 600 "$tmp" "$dst"; then
+        if install -m "$mode" "$tmp" "$dst"; then
             ok "$target"; note "Config gesetzt: $target"
             case "$(basename "$target")" in
                 plasma-org.kde.plasma.desktop-appletsrc|plasmashellrc|plasmarc) NEEDS_PLASMA_RESTART=1 ;;
@@ -543,7 +628,9 @@ $end"
         info "dry-run: IdentityAgent-Block in ~/.ssh/config"
     else
         mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-        [[ -f "$cfg" ]] || { : > "$cfg"; chmod 600 "$cfg"; }
+        # Eine Datei, die es vorher nicht gab, muss auch nicht gesichert werden.
+        local existed=1
+        [[ -f "$cfg" ]] || { : > "$cfg"; chmod 600 "$cfg"; existed=0; }
 
         if grep -qF "$begin" "$cfg"; then
             # Block ist schon da — Inhalt zwischen den Markern erneuern,
@@ -563,7 +650,7 @@ $end"
             fi
             rm -f "$tmp"
         else
-            backup_file "$cfg"
+            (( existed )) && { backup_file "$cfg" || return 1; }
             [[ -s "$cfg" ]] && printf '\n' >> "$cfg"
             printf '%s\n' "$block" >> "$cfg"
             chmod 600 "$cfg"
@@ -586,11 +673,29 @@ finish() {
     step "Nachbereitung"
 
     if (( NEEDS_PLASMA_RESTART )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && ! (( DRY_RUN )); then
-        if ask "Plasma neu starten, damit Panel und Widgets greifen?" y; then
+        if [[ ! -t 0 ]] && ! (( ASSUME_YES )); then
+            # Ohne Terminal niemand da, der den kurzen Blackout erwartet.
+            info "Plasma neu starten, damit Panel und Widgets greifen:"
+            info "  kquitapp6 plasmashell && (plasmashell &)"
+        elif ask "Plasma neu starten, damit Panel und Widgets greifen?" y; then
             kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
             sleep 2
             (setsid plasmashell &>/dev/null &)
-            ok "plasmashell neu gestartet"
+            sleep 2
+            # Ohne Panels dazustehen ist der schlimmste Ausgang dieses Scripts,
+            # also nachsehen und notfalls ein zweites Mal starten.
+            if pgrep -x plasmashell &>/dev/null; then
+                ok "plasmashell neu gestartet"
+            else
+                sleep 3
+                (setsid plasmashell &>/dev/null &)
+                sleep 2
+                if pgrep -x plasmashell &>/dev/null; then
+                    ok "plasmashell neu gestartet (zweiter Anlauf)"
+                else
+                    err "plasmashell läuft nicht — von Hand starten: plasmashell &"
+                fi
+            fi
         else
             info "Plasma später neu starten: kquitapp6 plasmashell && plasmashell &"
         fi
@@ -648,7 +753,7 @@ mode_save() {
         tmp="$(mktemp)"
         # Rückweg der Templates: absoluter Repo-Pfad -> Platzhalter.
         if is_templated "$target"; then
-            sed "s|$SENCIUM_DIR|__SENCIUM_DIR__|g" "$src" > "$tmp"
+            substitute "$src" "$SENCIUM_DIR" "__SENCIUM_DIR__" > "$tmp"
         else
             cp "$src" "$tmp"
         fi
@@ -676,15 +781,20 @@ mode_save() {
         fi
     done
 
-    # Farbschemata: nur die pflegen, die das Repo schon kennt — sonst landet
-    # jedes ausprobierte Store-Theme ungefragt im Repo.
-    for f in "$SENCIUM_DIR"/themes/color-schemes/*.colors; do
-        [[ -f "$f" ]] || continue
-        src="$HOME/.local/share/color-schemes/$(basename "$f")"
-        [[ -f "$src" ]] || continue
-        cmp -s "$src" "$f" && continue
-        (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
-        cp -f "$src" "$f" && { ok "$(basename "$f")"; ((changed++)); }
+    # Farb- und Konsole-Schemata: nur die pflegen, die das Repo schon kennt —
+    # sonst landet jedes ausprobierte Store-Theme ungefragt im Repo.
+    local pair
+    for pair in "themes/color-schemes/*.colors|.local/share/color-schemes" \
+                "themes/konsole/*.colorscheme|.local/share/konsole"; do
+        # shellcheck disable=SC2086  # der Glob soll expandieren
+        for f in "$SENCIUM_DIR"/${pair%%|*}; do
+            [[ -f "$f" ]] || continue
+            src="$HOME/${pair##*|}/$(basename "$f")"
+            [[ -f "$src" ]] || continue
+            cmp -s "$src" "$f" && continue
+            (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
+            cp -f "$src" "$f" && { ok "$(basename "$f")"; ((changed++)); }
+        done
     done
 
     printf '\n'
@@ -736,6 +846,28 @@ mode_status() {
         rm -f "$tmp"
     done
 
+    step "Themes"
+    local tsrc tdst
+    for entry in "${THEME_ASSETS[@]}"; do
+        tsrc="$SENCIUM_DIR/${entry%%|*}"; tdst="$HOME/${entry##*|}"
+        if [[ -d "$tdst" ]] && diff -rq "$tsrc" "$tdst" &>/dev/null; then
+            ok "$(basename "$tdst")"
+        elif [[ -d "$tdst" ]]; then
+            warn "$(basename "$tdst") weicht ab"
+        else
+            warn "$(basename "$tdst") nicht installiert"
+        fi
+    done
+    for entry in "$SENCIUM_DIR"/themes/color-schemes/*.colors \
+                 "$SENCIUM_DIR"/themes/konsole/*.colorscheme; do
+        [[ -f "$entry" ]] || continue
+        case "$entry" in
+            *.colors)      tdst="$HOME/.local/share/color-schemes/$(basename "$entry")" ;;
+            *.colorscheme) tdst="$HOME/.local/share/konsole/$(basename "$entry")" ;;
+        esac
+        cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") weicht ab / fehlt"
+    done
+
     step "SSH-Agent (Bitwarden)"
     if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
         ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
@@ -763,6 +895,9 @@ mode_status() {
     if (( ${#WARNINGS[@]} )); then
         say "${YLW}${#WARNINGS[@]} Abweichung(en) — ./install.sh gleicht sie an,"
         say "./install.sh save übernimmt stattdessen den System-Stand ins Repo.${R}"
+        # Wie `git diff --exit-code`: Abweichung -> Exitcode 1, damit man
+        # den Aufruf in eigene Scripte hängen kann.
+        ERRORS=1
     else
         say "${GRN}System und Repo sind deckungsgleich.${R}"
     fi
@@ -828,6 +963,9 @@ Ablauf beim Update: einfach 'git pull && ./install.sh'. Jeder Schritt ist
 idempotent — Pakete via --needed, Plasmoids via kpackagetool6 -u, Configs
 nur bei Unterschied. Überschriebene Dateien landen vorher unter
 ~/.local/state/sencium/backup/<zeitstempel>/.
+
+Exitcode: 0 wenn alles glattlief, 1 bei Fehlern. 'status' meldet 1, sobald
+Repo und System auseinanderlaufen — brauchbar für eigene Scripte.
 EOF
 }
 
@@ -861,3 +999,8 @@ case "$MODE" in
     status) mode_status ;;
     *)      mode_setup ;;
 esac
+
+# Exitcode 1, wenn etwas schiefging (bei `status`: wenn Repo und System
+# auseinanderlaufen). Reine Warnungen zählen nicht.
+(( ERRORS )) && exit 1
+exit 0
