@@ -100,6 +100,19 @@ PKGS_THEME=(
     miku-cursor-theme
 )
 
+# Login-Screen: SDDM plus das, was das Qylock-Theme zum Abspielen seines
+# Video-Hintergrunds braucht. Plasma 6.7 bringt zwar plasma-login-manager mit,
+# der kennt aber keine SDDM-Themes — deshalb der Wechsel.
+PKGS_LOGIN=(
+    sddm
+    qt6-declarative qt6-5compat qt6-svg
+    qt6-multimedia qt6-multimedia-ffmpeg
+    gst-plugins-base gst-plugins-good
+)
+
+# Verzeichnisname unter themes/sddm/ und Wert für Current= in der SDDM-Config.
+SDDM_THEME="sencium-sword"
+
 # Apps, die auf diesem Setup manuell dazuinstalliert wurden.
 PKGS_APPS=(
     firefox brave-bin
@@ -255,7 +268,7 @@ preflight() {
 install_packages() {
     step "Pakete"
 
-    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}")
+    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}")
     (( SKIP_APPS )) || wanted+=("${PKGS_APPS[@]}")
 
     local -a missing=()
@@ -574,6 +587,74 @@ deploy_copies() {
 }
 
 # ======================================================================
+# Schritt 5b — Login-Screen (SDDM)
+# ======================================================================
+# Der einzige Schritt außerhalb von $HOME: Theme nach /usr/share/sddm/themes,
+# Auswahl nach /etc/sddm.conf.d, und der Wechsel weg von plasma-login-manager.
+install_sddm_theme() {
+    step "Login-Screen (SDDM)"
+
+    local src="$SENCIUM_DIR/themes/sddm/$SDDM_THEME"
+    [[ -d "$src" ]] || { warn "themes/sddm/$SDDM_THEME fehlt im Repo"; return; }
+
+    if ! command -v sddm &>/dev/null; then
+        warn "sddm nicht installiert — Login-Theme übersprungen"
+        return
+    fi
+
+    # --- Theme-Dateien ---
+    # Gelesen wird ohne sudo, sonst fragt schon ein dry-run nach dem Passwort.
+    local dst="/usr/share/sddm/themes/$SDDM_THEME"
+    if diff -rq "$src" "$dst" &>/dev/null; then
+        skip "$SDDM_THEME aktuell"
+    elif (( DRY_RUN )); then
+        info "dry-run: $SDDM_THEME → $dst"
+    elif sudo rsync -a --delete "$src/" "$dst/"; then
+        ok "$SDDM_THEME → $dst"; note "SDDM-Theme installiert: $SDDM_THEME"
+    else
+        err "Kopieren nach $dst fehlgeschlagen"
+        return
+    fi
+
+    # --- Theme auswählen ---
+    local conf="/etc/sddm.conf.d/10-sencium.conf"
+    local want; want=$'[Theme]\nCurrent='"$SDDM_THEME"
+    if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
+        skip "$conf gesetzt"
+    elif (( DRY_RUN )); then
+        info "dry-run: $conf würde auf $SDDM_THEME gesetzt"
+    elif sudo mkdir -p /etc/sddm.conf.d && printf '%s\n' "$want" | sudo tee "$conf" >/dev/null; then
+        ok "$conf"; note "SDDM-Theme aktiviert: $SDDM_THEME"
+    else
+        err "$conf konnte nicht geschrieben werden"
+    fi
+
+    # --- Display-Manager umstellen ---
+    local current_dm=""
+    [[ -L /etc/systemd/system/display-manager.service ]] \
+        && current_dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+
+    if [[ "$current_dm" == "sddm.service" ]]; then
+        skip "SDDM ist bereits der Login-Manager"
+    elif (( DRY_RUN )); then
+        info "dry-run: Wechsel von ${current_dm:-?} auf sddm.service"
+    elif ask "Login-Manager von ${current_dm:-plasmalogin.service} auf SDDM umstellen?" y; then
+        sudo systemctl disable plasmalogin.service &>/dev/null
+        if sudo systemctl enable sddm.service &>/dev/null; then
+            ok "SDDM aktiviert — greift beim nächsten Neustart"
+            note "Login-Manager auf SDDM umgestellt"
+            NEEDS_RELOGIN=1
+        else
+            # Lieber der alte Login-Screen als gar keiner.
+            err "SDDM ließ sich nicht aktivieren — stelle plasmalogin wieder her"
+            sudo systemctl enable plasmalogin.service &>/dev/null
+        fi
+    else
+        info "Login-Manager unverändert — das Theme greift erst nach dem Wechsel"
+    fi
+}
+
+# ======================================================================
 # Schritt 6 — Wallpaper
 # ======================================================================
 apply_wallpaper() {
@@ -878,6 +959,22 @@ mode_status() {
         cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") weicht ab / fehlt"
     done
 
+    step "Login-Screen (SDDM)"
+    if ! command -v sddm &>/dev/null; then
+        warn "sddm nicht installiert"
+    else
+        diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME" "/usr/share/sddm/themes/$SDDM_THEME" &>/dev/null \
+            && ok "Theme $SDDM_THEME installiert" || warn "Theme $SDDM_THEME fehlt / weicht ab"
+        grep -qx "Current=$SDDM_THEME" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
+            && ok "Theme ausgewählt" || warn "Theme nicht ausgewählt (Current=)"
+    fi
+    if [[ -L /etc/systemd/system/display-manager.service ]] \
+       && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == "sddm.service" ]]; then
+        ok "SDDM ist der Login-Manager"
+    else
+        warn "Login-Manager ist nicht SDDM"
+    fi
+
     step "SSH-Agent (Bitwarden)"
     if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
         ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
@@ -944,6 +1041,9 @@ mode_setup() {
         install_themes
         deploy_links
         deploy_copies
+        # Einziger Schritt, der root braucht — ohne Paketschritt gibt es kein
+        # sudo-Ticket, dann bleibt auch der Login-Screen außen vor.
+        (( SKIP_PACKAGES )) || install_sddm_theme
         apply_wallpaper
         setup_ssh_agent
     fi
@@ -964,7 +1064,8 @@ Optionen (für den Setup-Lauf):
       --update-widgets        Widget-Quellen vorher von Upstream ziehen
       --no-update-widgets     Nicht fragen, Repo-Stand verwenden
       --skip-apps             Nur Core + Theming, keine Anwendungen
-      --skip-packages         Paketschritt ganz aus (läuft dann ohne sudo)
+      --skip-packages         Paketschritt aus; läuft dann ganz ohne sudo,
+                              lässt damit aber auch den Login-Screen aus
       --skip-configs          Keine Configs/Themes deployen
       --skip-widgets          Keine Plasmoids installieren
   -n, --dry-run               Nur zeigen, was passieren würde

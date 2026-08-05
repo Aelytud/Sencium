@@ -19,4 +19,13 @@ Nicht davon abgedeckt:
 - Die Themes unter themes/ und die Wallpaper unter wallpapers/ stammen von
   ihren jeweiligen Urhebern.
 
+- themes/sddm/sencium-sword ist eine angepasste Fassung des Themes "sword"
+  aus qylock (https://github.com/Darkkal44/qylock, GPL-3.0, Darkkal44).
+  Geändert: Schrift und Hintergrundvideo. Die Bestandteile stammen von:
+    Main.qml, BackgroundVideo.qml, theme.conf  — qylock, Theme "sword"
+    bg.mp4    — Live-Wallpaper "Pixel Dusk City" von WallsFlow,
+                aus dem qylock-Theme "pixel-dusk-city"
+    Outfit-Black.ttf — Schrift "Outfit" (SIL Open Font License),
+                aus dem qylock-Theme "last-of-us"
+
 Dieses Projekt steht in keiner Verbindung zur Nothing Technology Limited.

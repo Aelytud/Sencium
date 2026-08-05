@@ -51,6 +51,8 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 **Themes** aus `themes/` — Aurorae-Fensterdeko *MoeDark*, Splash-Screen
 *quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*.
 
+**Login-Screen** — SDDM mit dem Theme `sencium-sword`, siehe unten.
+
 **Configs** — siehe unten.
 
 [1]: https://github.com/jaxparrow07/nothing-kde-widgets
@@ -99,6 +101,44 @@ In `plasmarc` und der Panel-Config stecken Wallpaper-Pfade. Im Repo steht
 dafür `__SENCIUM_DIR__`; beim Deployen wird der echte Repo-Pfad eingesetzt,
 bei `save` wieder zurückersetzt. Dadurch funktioniert das Repo auch unter
 einem anderen Pfad oder Benutzernamen.
+
+## Login-Screen
+
+`themes/sddm/sencium-sword` ist eine angepasste Fassung des Themes *sword*
+aus [qylock](https://github.com/Darkkal44/qylock):
+
+| | |
+| --- | --- |
+| QML, Layout | qylock *sword* |
+| Schrift | `Outfit-Black.ttf` aus qylock *last-of-us* |
+| Hintergrundvideo | `bg.mp4` aus qylock *pixel-dusk-city* (2,8 MB statt 42 MB) |
+
+Das Theme lädt seine Schrift per `FolderListModel` aus dem `font/`-Ordner —
+die erste `.ttf`/`.otf` darin gewinnt. Austauschen heißt also: Datei
+ersetzen, kein QML anfassen. Beim Video genauso, `BackgroundVideo.qml`
+zeigt fest auf `bg.mp4`.
+
+**Achtung, das ist ein Systemeingriff.** Plasma 6.7 bringt
+`plasma-login-manager` mit, der keine SDDM-Themes kennt. `install.sh`
+installiert deshalb SDDM, legt das Theme unter `/usr/share/sddm/themes/` ab,
+schreibt `/etc/sddm.conf.d/10-sencium.conf` und fragt, ob der Login-Manager
+umgestellt werden soll. Das ist der einzige Schritt außerhalb von `$HOME`
+und der einzige, der root braucht — mit `--skip-packages` bleibt er aus.
+
+Vorher anschauen, ohne irgendwas umzustellen:
+
+```bash
+sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/sencium-sword
+```
+
+Zurück auf den KDE-Greeter:
+
+```bash
+sudo systemctl disable sddm && sudo systemctl enable plasmalogin
+```
+
+Wenn nach einem Neustart gar kein Login-Screen kommt: mit `Strg+Alt+F2` auf
+eine TTY wechseln und obigen Befehl absetzen.
 
 ## SSH-Keys aus Bitwarden
 
