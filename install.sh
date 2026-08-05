@@ -23,6 +23,7 @@ CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sencium"
 ASSUME_YES=0          # keine Rückfragen, Defaults nehmen
 UPDATE_WIDGETS=-1     # -1 = fragen, 0 = nein, 1 = ja
 SKIP_APPS=0
+SKIP_PACKAGES=0
 SKIP_CONFIGS=0
 SKIP_WIDGETS=0
 DRY_RUN=0
@@ -783,14 +784,15 @@ mode_setup() {
     fi
 
     # sudo-Ticket einmal vorne holen und für die Laufzeit warmhalten.
-    if ! (( DRY_RUN )); then
+    # Ohne Paketschritt wird gar kein root gebraucht — dann auch nicht fragen.
+    if ! (( DRY_RUN || SKIP_PACKAGES )); then
         sudo -v || { err "sudo wird gebraucht."; exit 1; }
         while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
         SUDO_KEEPALIVE=$!
         trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
     fi
 
-    install_packages
+    (( SKIP_PACKAGES )) || install_packages
     (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
     (( SKIP_WIDGETS )) || install_widgets
     if ! (( SKIP_CONFIGS )); then
@@ -817,6 +819,7 @@ Optionen (für den Setup-Lauf):
       --update-widgets        Widget-Quellen vorher von Upstream ziehen
       --no-update-widgets     Nicht fragen, Repo-Stand verwenden
       --skip-apps             Nur Core + Theming, keine Anwendungen
+      --skip-packages         Paketschritt ganz aus (läuft dann ohne sudo)
       --skip-configs          Keine Configs/Themes deployen
       --skip-widgets          Keine Plasmoids installieren
   -n, --dry-run               Nur zeigen, was passieren würde
@@ -841,6 +844,7 @@ while (( $# )); do
         --update-widgets)     UPDATE_WIDGETS=1 ;;
         --no-update-widgets)  UPDATE_WIDGETS=0 ;;
         --skip-apps)          SKIP_APPS=1 ;;
+        --skip-packages)      SKIP_PACKAGES=1 ;;
         --skip-configs)       SKIP_CONFIGS=1 ;;
         --skip-widgets)       SKIP_WIDGETS=1 ;;
         -n|--dry-run)         DRY_RUN=1 ;;
