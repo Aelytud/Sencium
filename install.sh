@@ -43,6 +43,7 @@ CHANGED=()          # was in diesem Lauf tatsächlich verändert wurde
 ERRORS=0            # echte Fehler -> Exitcode 1, damit man den Lauf scripten kann
 NEEDS_PLASMA_RESTART=0
 NEEDS_RELOGIN=0
+NEEDS_REBOOT=0      # z.B. nach dem Wechsel des Login-Managers
 
 say()   { printf '%s\n' "$*"; }
 step()  { printf '\n%s==>%s %s%s%s\n' "$BLU" "$R" "$B" "$*" "$R"; }
@@ -94,9 +95,11 @@ PKGS_CORE=(
 )
 
 # Theming: Icons und Cursor kommen aus dem AUR statt als 100-MB-Blob ins Repo.
+# volantes-cursors fehlt hier bewusst: dessen AUR-Build rendert die Cursor mit
+# Inkscape und stirbt ohne D-Bus-Session an einem Gio::DBus::Error. Es ist
+# ausgerechnet der aktive Cursor, also liegt er fertig im Repo (2,8 MB).
 PKGS_THEME=(
     tela-icon-theme
-    volantes-cursors
     miku-cursor-theme
 )
 
@@ -177,6 +180,7 @@ TEMPLATED=(
 THEME_ASSETS=(
     "themes/aurorae/MoeDark|.local/share/aurorae/themes/MoeDark"
     "themes/look-and-feel/quarkssplashdarkerp6|.local/share/plasma/look-and-feel/quarkssplashdarkerp6"
+    "themes/cursors/volantes_light_cursors|.icons/volantes_light_cursors"
 )
 
 # Widget-Quellen: "<repo-verzeichnis>|<glob der plasmoid-ordner>"
@@ -639,23 +643,24 @@ install_sddm_theme() {
     [[ -L /etc/systemd/system/display-manager.service ]] \
         && current_dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
 
+    # Ohne SDDM als Login-Manager wäre das Theme wirkungslos — also ohne
+    # Rückfrage. Zurück geht es mit dem Befehl, der unten ausgegeben wird.
     if [[ "$current_dm" == "sddm.service" ]]; then
         skip "SDDM ist bereits der Login-Manager"
     elif (( DRY_RUN )); then
         info "dry-run: Wechsel von ${current_dm:-?} auf sddm.service"
-    elif ask "Login-Manager von ${current_dm:-plasmalogin.service} auf SDDM umstellen?" y; then
+    else
         sudo systemctl disable plasmalogin.service &>/dev/null
         if sudo systemctl enable sddm.service &>/dev/null; then
             ok "SDDM aktiviert — greift beim nächsten Neustart"
+            info "zurück: sudo systemctl disable sddm && sudo systemctl enable plasmalogin"
             note "Login-Manager auf SDDM umgestellt"
-            NEEDS_RELOGIN=1
+            NEEDS_REBOOT=1
         else
             # Lieber der alte Login-Screen als gar keiner.
             err "SDDM ließ sich nicht aktivieren — stelle plasmalogin wieder her"
             sudo systemctl enable plasmalogin.service &>/dev/null
         fi
-    else
-        info "Login-Manager unverändert — das Theme greift erst nach dem Wechsel"
     fi
 }
 
@@ -824,9 +829,33 @@ finish() {
         printf '\n'
         info "Für Farbschema, Cursor und Fensterdeko einmal ab- und wieder anmelden."
     fi
+    if (( NEEDS_REBOOT )); then
+        printf '\n'
+        info "Der neue Login-Screen erscheint erst nach einem Neustart."
+    fi
 
     printf '\n'
     say "${DIM}Lokale Änderungen zurück ins Repo holen: ./install.sh save${R}"
+
+    offer_reboot
+}
+
+# Ganz am Schluss, damit vorher alles ausgegeben ist. Default ist nein, und
+# ohne Terminal wird nicht gefragt — ein unbeaufsichtigter Lauf darf die
+# Maschine nicht unter jemandem wegziehen.
+offer_reboot() {
+    (( DRY_RUN )) && return
+    (( ${#CHANGED[@]} )) || return
+    [[ -t 0 ]] || return
+
+    printf '\n'
+    if ask "Jetzt neu starten?" n; then
+        info "Neustart in 5s — Strg+C bricht ab."
+        sleep 5
+        systemctl reboot
+    else
+        info "Später neu starten: systemctl reboot"
+    fi
 }
 
 # ======================================================================

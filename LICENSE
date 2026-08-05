@@ -19,6 +19,10 @@ Nicht davon abgedeckt:
 - Die Themes unter themes/ und die Wallpaper unter wallpapers/ stammen von
   ihren jeweiligen Urhebern.
 
+- themes/cursors/volantes_light_cursors stammt von varlesh (GPL-2.0,
+  https://github.com/varlesh/volantes-cursors) und liegt hier fertig
+  gerendert, weil der AUR-Build ohne D-Bus-Session fehlschlägt.
+
 - themes/sddm/sencium-sword ist eine angepasste Fassung des Themes "sword"
   aus qylock (https://github.com/Darkkal44/qylock, GPL-3.0, Darkkal44).
   Geändert: Schrift und Hintergrundvideo. Die Bestandteile stammen von:

@@ -121,9 +121,11 @@ zeigt fest auf `bg.mp4`.
 **Achtung, das ist ein Systemeingriff.** Plasma 6.7 bringt
 `plasma-login-manager` mit, der keine SDDM-Themes kennt. `install.sh`
 installiert deshalb SDDM, legt das Theme unter `/usr/share/sddm/themes/` ab,
-schreibt `/etc/sddm.conf.d/10-sencium.conf` und fragt, ob der Login-Manager
-umgestellt werden soll. Das ist der einzige Schritt außerhalb von `$HOME`
-und der einzige, der root braucht — mit `--skip-packages` bleibt er aus.
+schreibt `/etc/sddm.conf.d/10-sencium.conf` und stellt den Login-Manager
+ohne Rückfrage um — ohne den Wechsel wäre das Theme wirkungslos. Das ist der
+einzige Schritt außerhalb von `$HOME` und der einzige, der root braucht; mit
+`--skip-packages` bleibt er aus. Lässt sich SDDM nicht aktivieren, wird
+`plasmalogin` sofort wiederhergestellt.
 
 Vorher anschauen, ohne irgendwas umzustellen:
 
@@ -185,7 +187,11 @@ committen, wenn es passt.
 * **Icon-Themes** (Tela-black ~107 MB, Flat-Remix ~1.8 GB) kommen aus dem
   AUR statt als Blob ins Repo. Flat-Remix ist aktuell nicht in Benutzung und
   wird nicht mitinstalliert.
-* **Cursor** (`volantes_light_cursors`, `miku-cursor-linux`) ebenfalls via AUR.
+* **Miku-Cursor** via AUR (`miku-cursor-theme`).
+
+Der aktive Cursor `volantes_light_cursors` liegt dagegen fertig im Repo
+(2,8 MB): dessen AUR-Build rendert die Cursor mit Inkscape und stirbt ohne
+D-Bus-Session an einem `Gio::DBus::Error`.
 * Alles Maschinenspezifische: WLAN-Profile, Konten, Caches, `kwalletrc`.
 
 ## Manuell nach dem ersten Lauf
