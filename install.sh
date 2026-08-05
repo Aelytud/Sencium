@@ -119,11 +119,12 @@ PKGS_APPS=(
 # App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
 # im Repo und tauchen in `git status` auf.
 # Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
+# Shell und Terminal-Begrüßung bleiben bewusst draußen: config.fish und die
+# fastfetch-Config liegen zwar unter config/, werden aber nicht deployed —
+# ~/.config/fish und ~/.config/fastfetch bleiben Systemstandard.
 LINKS=(
     "config/alacritty|.config/alacritty"
     "config/micro|.config/micro"
-    "config/fastfetch|.config/fastfetch"
-    "config/fish/config.fish|.config/fish/config.fish"
 )
 
 # KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
@@ -603,10 +604,11 @@ apply_wallpaper() {
 # ======================================================================
 # Schritt 7 — SSH-Agent von Bitwarden
 # ======================================================================
-# Drei Stellen, weil keine davon allein reicht:
+# Zwei Stellen, weil keine davon allein reicht:
 #   config/environment.d/…  -> systemd-User-Session, also alle GUI-Programme
-#   config/fish/config.fish -> Terminals
 #   ~/.ssh/config           -> greift auch dort, wo die Variable nicht ankommt
+# Die Shell selbst bleibt bewusst unangetastet; ssh liest den IdentityAgent
+# aus der Config, dafür braucht es SSH_AUTH_SOCK im Terminal nicht.
 # Der Agent selbst wird in der Bitwarden-App eingeschaltet, das geht nur per
 # GUI — data.json ist der verschlüsselte Tresor und wird hier nicht angefasst.
 setup_ssh_agent() {

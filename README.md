@@ -61,10 +61,18 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 
 Zwei Wege, weil KDE sich nicht wie ein normales Programm verhält:
 
-**Symlink** (`~/.config/X` → Repo) für App-Configs:
-`alacritty`, `micro`, `fastfetch`, `fish/config.fish`.
+**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty` und `micro`.
 Änderungen daran landen sofort im Repo und tauchen in `git status` auf —
 kein Zurückkopieren nötig.
+
+Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
+im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
+und nennt sie beim Namen, bevor es etwas anfasst.
+
+**Gar nicht deployed**: `config/fish/config.fish` und `config/fastfetch/`
+liegen zwar im Repo, werden aber bewusst *nicht* gesetzt. `~/.config/fish`
+und `~/.config/fastfetch` bleiben Systemstandard — Shell und
+Terminal-Begrüßung rührt das Script nicht an.
 
 **Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
 `plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
@@ -94,13 +102,15 @@ einem anderen Pfad oder Benutzernamen.
 
 Der SSH-Agent kommt vom Bitwarden-Desktop, es liegen also keine privaten
 Keys auf der Platte. Das Script verdrahtet den Socket
-`~/.bitwarden-ssh-agent.sock` an drei Stellen, weil keine davon allein reicht:
+`~/.bitwarden-ssh-agent.sock` an zwei Stellen:
 
 | Stelle | deckt ab |
 | --- | --- |
 | `config/environment.d/10-bitwarden-ssh-agent.conf` | systemd-User-Session → alle GUI-Programme, IDEs, Git-Tools |
-| `config/fish/config.fish` (`SSH_AUTH_SOCK`) | Terminals |
-| `~/.ssh/config` → `IdentityAgent` | alles, wo die Variable nicht ankommt |
+| `~/.ssh/config` → `IdentityAgent` | ssh und git, unabhängig von Umgebungsvariablen |
+
+Die Shell bleibt dabei unangetastet — `ssh` liest den `IdentityAgent` aus
+seiner Config, ein `SSH_AUTH_SOCK` im Terminal braucht es dafür nicht.
 
 Der `~/.ssh/config`-Eintrag steht in einem Marker-Block am Dateiende; eigene
 `Host`-Einträge darüber bleiben unangetastet und gewinnen weiterhin, weil ssh
