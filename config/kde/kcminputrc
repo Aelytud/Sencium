@@ -1,5 +1,15 @@
 [Libinput][2][7][SynPS/2 Synaptics TouchPad]
 NaturalScroll=true
 
+[Libinput][20812][34897][c̪USB Keyboardȉ USB Keyboardȉ Mouse]
+PointerAcceleration=-0.940
+PointerAccelerationProfile=1
+
+[Libinput][6940][7085][Corsair CORSAIR K60 RGB PRO Low Profile Mechanical Gaming Keyboard]
+PointerAccelerationProfile=1
+
+[Libinput][7805][11820][ROCCAT ROCCAT Kone Aimo 16K Mouse]
+PointerAccelerationProfile=1
+
 [Mouse]
 cursorTheme=volantes_light_cursors

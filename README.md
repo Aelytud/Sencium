@@ -28,9 +28,17 @@ Ein Lauf ohne Änderungen meldet einfach „nichts zu tun".
 | `./install.sh save` | Holt den aktuellen System-Stand zurück ins Repo |
 | `./install.sh help` | Alle Optionen |
 
+Alle Rückfragen kommen ganz am Anfang, danach läuft der Rest ohne Zuschauen
+durch: Upstream-Sync der Widgets, `paru -Syu` vorweg, fish als Login-Shell,
+Neustart von plasmashell, Neustart der Maschine am Ende. Jede davon lässt
+sich vorab beantworten (`--sys-update`/`--no-sys-update`,
+`--restart-plasma`/`--no-restart-plasma`, `--reboot`/`--no-reboot`,
+`--login-shell`/`--no-login-shell`, `--update-widgets`), `-y` nimmt überall
+den Default. `./install.sh help` zeigt alles.
+
 Nützliche Flags: `-y` (keine Rückfragen), `-n` (dry-run), `--skip-apps`,
 `--skip-packages` (läuft dann ganz ohne sudo), `--skip-widgets`,
-`--skip-configs`, `--update-widgets`.
+`--skip-configs`.
 
 Exitcode 0 wenn alles glattlief, 1 bei Fehlern. `status` meldet 1, sobald
 Repo und System auseinanderlaufen — wie `git diff --exit-code`.
@@ -50,9 +58,22 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 
 **Themes** aus `themes/` — Aurorae-Fensterdeko *MoeDark*, Splash-Screen
 *quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*. Aktiv ist
-*BlackGlass* in Plasma und *Mulberry* in Konsole — letzteres über das
-mitgelieferte Profil *Sencium*, das `konsolerc` als Default setzt. *Mulberry*
-liegt zusätzlich als Plasma-Schema bei, ausgewählt ist es dort nicht.
+*BlackGlass* in Plasma und *Sencium* in Konsole — letzteres über das
+mitgelieferte Profil *Sencium*, das `konsolerc` als Default setzt. Das
+Konsole-Schema ist monochrom: die 16 ANSI-Slots sind eine Helligkeitsleiter,
+damit im Terminal keine Farbe auftaucht. `config/alacritty` trägt dieselbe
+Leiter, beide Terminals sehen also gleich aus. *Mulberry* liegt als
+Plasma-Schema bei, ausgewählt ist es dort nicht.
+
+**Shell** — fish mit dem Pure-Prompt. `config/fish/config.fish` ist die
+aufgeräumte Fassung der CachyOS-Shellconfig (Aliasse, `!!`/`!$`, fastfetch
+als Begrüßung); `config/fish/conf.d/monochrome.fish` färbt Prompt, Syntax-
+Highlighting und Pager in Graustufen. Beides wird verlinkt, sonst käme auf
+einer frischen Maschine das bunte Standard-Prompt.
+
+**Zeigerbeschleunigung** — aus. KDE speichert das pro Gerät, einen globalen
+Schalter gibt es unter Wayland nicht; `install.sh` fragt deshalb KWin nach
+den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
 
 **Login-Screen** — SDDM mit dem Theme `sencium-sword`, siehe unten.
 
@@ -74,9 +95,10 @@ Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
 im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
 und nennt sie beim Namen, bevor es etwas anfasst.
 
-**Gar nicht deployed**: `config/fish/config.fish` liegt zwar im Repo, wird
-aber bewusst *nicht* gesetzt — `~/.config/fish` bleibt Systemstandard, die
-Shell rührt das Script nicht an.
+Die Shell kommt aus demselben Grund als zwei einzelne Dateien statt als
+Verzeichnis: in `~/.config/fish` liegen auch `fish_variables` und alles, was
+`fisher` dort installiert. Verlinkt werden nur `config.fish` und
+`conf.d/monochrome.fish`.
 
 Die fastfetch-Config nutzt das Distributions-Logo, das fastfetch selbst
 erkennt, nur einfarbig weiß statt bunt.
@@ -98,6 +120,38 @@ git commit -am "…"
 
 Bevor eine abweichende Datei überschrieben wird, landet sie unter
 `~/.local/state/sencium/backup/<zeitstempel>/`.
+
+### Panels
+
+Die Panel-Config wird nicht unter dem laufenden `plasmashell` ausgetauscht.
+Der hält seine Panels im Speicher und schreibt sie beim Beenden zurück —
+KConfig ersetzt die Datei dabei nicht, sondern mischt die eigenen Einträge
+hinein. Ergebnis wäre das neue Panel *und* die alten daneben. `install.sh`
+beendet `plasmashell` deshalb, bevor es
+`plasma-org.kde.plasma.desktop-appletsrc`, `plasmashellrc` oder `plasmarc`
+schreibt, und startet ihn direkt danach wieder. Die alten Panels sind damit
+weg, die aus dem Repo stehen da.
+
+Ob `plasmashell` angefasst werden darf, wird am Anfang gefragt
+(`--no-restart-plasma`). Ein Nein heißt: Panel-Config bleibt außen vor —
+schreiben ohne Neustart würde genau den Zustand herstellen, den der Umweg
+verhindern soll.
+
+Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
+Systray, Uhr) und für jeden Desktop das Wallpaper
+`wallpapers/sky-blossom.png`. Aktuellen Stand vom System ins Repo holen:
+`./install.sh save`.
+
+### Uhr-Widget
+
+Die große Uhr (`digitalclocklarge`) soll immer knapp unter dem oberen Rand
+in der Mitte sitzen. Plasma speichert Widget-Positionen aber absolut und pro
+Auflösung (`ItemGeometries-1920x1200=…`) — eine feste Zahl im Repo wäre nur
+für genau diesen Monitor richtig. `install.sh` rechnet sie deshalb beim
+Deployen aus: Bildschirmgröße von KWin holen (`kscreen-doctor`), waagerecht
+zentrieren, 80 px von oben. Containment- und Applet-Nummer liest es aus der
+Datei, statt sie fest zu verdrahten — Plasma vergibt beide neu, sobald das
+Widget einmal neu gesetzt wird.
 
 ### Pfad-Platzhalter
 

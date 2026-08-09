@@ -21,7 +21,14 @@ CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sencium"
 
 # --- Optionen ---------------------------------------------------------
 ASSUME_YES=0          # keine Rückfragen, Defaults nehmen
-UPDATE_WIDGETS=-1     # -1 = fragen, 0 = nein, 1 = ja
+# Alles, was das Script fragen könnte, steht als Dreiwert hier:
+# -1 = am Anfang fragen, 0 = nein, 1 = ja. Gefragt wird ausschließlich in
+# collect_answers(), damit der Rest des Laufs ohne Zuschauen durchgeht.
+UPDATE_WIDGETS=-1     # Widget-Quellen vorher von Upstream ziehen?
+SYS_UPDATE=-1         # vor dem Installieren paru -Syu?
+SET_LOGIN_SHELL=-1    # fish als Login-Shell setzen?
+RESTART_PLASMA=-1     # plasmashell beenden und neu starten dürfen?
+DO_REBOOT=-1          # am Ende neu starten?
 SKIP_APPS=0
 SKIP_PACKAGES=0
 SKIP_CONFIGS=0
@@ -42,6 +49,7 @@ WARNINGS=()
 CHANGED=()          # was in diesem Lauf tatsächlich verändert wurde
 ERRORS=0            # echte Fehler -> Exitcode 1, damit man den Lauf scripten kann
 NEEDS_PLASMA_RESTART=0
+PLASMA_STOPPED=0    # plasmashell wurde fürs Schreiben beendet -> muss zurück
 NEEDS_RELOGIN=0
 NEEDS_REBOOT=0      # z.B. nach dem Wechsel des Login-Managers
 
@@ -66,6 +74,15 @@ ask() {
     [[ "${reply,,}" == y* ]]
 }
 
+# Erklärtext zu einer Rückfrage — entfällt, wenn ohnehin niemand gefragt wird.
+explain() {
+    (( ASSUME_YES )) && return 0
+    [[ -t 0 ]] || return 0
+    local line
+    printf '\n'
+    for line in "$@"; do printf '  %s%s%s\n' "$DIM" "$line" "$R"; done
+}
+
 banner() {
     # Dot-Matrix im Nothing-Stil, passend zum fastfetch-Logo.
     printf '\n%s' "$B"
@@ -88,6 +105,7 @@ EOF
 # und alles, was die mitgelieferten Configs voraussetzen).
 PKGS_CORE=(
     alacritty micro fastfetch fish konsole
+    eza bat hwinfo expac
     git jq rsync ripgrep wget unzip openssh
     kde-gtk-config xsettingsd kdeplasma-addons
     ttf-meslo-nerd noto-fonts noto-fonts-emoji ttf-liberation
@@ -136,12 +154,15 @@ PKGS_APPS=(
 # App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
 # im Repo und tauchen in `git status` auf.
 # Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
-# Die Shell bleibt bewusst draußen: config/fish/config.fish liegt zwar im
-# Repo, wird aber nicht deployed — ~/.config/fish bleibt Systemstandard.
+# Die Shell kommt als zwei einzelne Dateien statt als ganzes Verzeichnis:
+# in ~/.config/fish liegen auch fish_variables und alles, was fisher dort
+# installiert — ein Symlink auf das Repo-Verzeichnis würde das verschlucken.
 LINKS=(
     "config/alacritty|.config/alacritty"
     "config/micro|.config/micro"
     "config/fastfetch|.config/fastfetch"
+    "config/fish/config.fish|.config/fish/config.fish"
+    "config/fish/conf.d/monochrome.fish|.config/fish/conf.d/monochrome.fish"
 )
 
 # KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
@@ -236,6 +257,72 @@ backup_file() {
         || { err "Backup von $path fehlgeschlagen — überspringe die Datei"; return 1; }
 }
 
+widgets_dirty() {
+    git -C "$SENCIUM_DIR" rev-parse --git-dir &>/dev/null || return 1
+    [[ -n "$(git -C "$SENCIUM_DIR" status --porcelain -- widgets 2>/dev/null)" ]]
+}
+
+login_shell_is_fish() {
+    command -v fish &>/dev/null || return 0   # ohne fish gibt es nichts zu setzen
+    [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" == *fish ]]
+}
+
+plasmashell_running() {
+    [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && pgrep -x plasmashell &>/dev/null
+}
+
+# plasmashell hält seine Panels im Speicher und schreibt sie beim Beenden
+# zurück. KConfig ersetzt die Datei dabei nicht, sondern mischt die eigenen
+# Einträge hinein — wer die appletsrc unter dem laufenden plasmashell
+# austauscht, hat hinterher das neue Panel *und* die alten daneben. Also
+# vorher beenden, dann schreiben, dann wieder starten (restart_plasma).
+stop_plasmashell() {
+    (( PLASMA_STOPPED || DRY_RUN )) && return 0
+    plasmashell_running || return 0
+
+    info "plasmashell beenden, bevor die Panel-Config geschrieben wird"
+    kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
+    # Erst wenn der Prozess weg ist, ist auch sein letzter Schreibvorgang
+    # durch — vorher zu schreiben hieße, dagegen anzuschreiben.
+    local i
+    for i in {1..20}; do
+        pgrep -x plasmashell &>/dev/null || break
+        sleep 0.5
+    done
+    if pgrep -x plasmashell &>/dev/null; then
+        warn "plasmashell reagiert nicht auf kquitapp6 — wird hart beendet"
+        killall -9 plasmashell &>/dev/null
+        sleep 1
+    fi
+    PLASMA_STOPPED=1
+}
+
+start_plasmashell() {
+    # plasmashell vererbt seine Umgebung an alles, was aus Panel und Menü
+    # gestartet wird. Wird das Script aus einer fremden Shell heraus
+    # aufgerufen, bekämen sonst alle künftigen Terminals deren $SHELL statt
+    # der Login-Shell. Also explizit setzen.
+    local login_shell attempt
+    login_shell="$(getent passwd "$(id -un)" | cut -d: -f7)"
+    [[ -x "$login_shell" ]] || login_shell="$SHELL"
+
+    # Ohne Panels dazustehen ist der schlimmste Ausgang dieses Scripts, also
+    # nachsehen und notfalls ein zweites Mal starten.
+    for attempt in 1 2; do
+        (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
+        sleep 2
+        if pgrep -x plasmashell &>/dev/null; then
+            PLASMA_STOPPED=0
+            (( attempt == 1 )) && ok "plasmashell läuft wieder" \
+                               || ok "plasmashell läuft wieder (zweiter Anlauf)"
+            return 0
+        fi
+        sleep 3
+    done
+    err "plasmashell läuft nicht — von Hand starten: plasmashell &"
+    return 1
+}
+
 # ======================================================================
 # Schritt 0 — Vorbedingungen
 # ======================================================================
@@ -289,10 +376,8 @@ install_packages() {
     # Zuerst updaten, dann installieren. Andersherum zieht pacman gegen eine
     # veraltete lokale DB Dateiversionen an, die auf den Mirrors längst weg
     # sind — das endet in 404 statt in einer Installation.
-    if (( ${#missing[@]} )) && ! (( DRY_RUN )); then
-        if ask "Vorher System aktualisieren (paru -Syu)? Ohne das schlagen neue Pakete oft fehl." y; then
-            paru -Syu --noconfirm && note "System aktualisiert"
-        fi
+    if (( ${#missing[@]} && SYS_UPDATE && ! DRY_RUN )); then
+        paru -Syu --noconfirm && note "System aktualisiert"
     fi
 
     if (( ${#missing[@]} == 0 )); then
@@ -324,9 +409,11 @@ install_packages() {
     # Fish als Login-Shell — die Config im Repo setzt darauf auf.
     # id -un statt $USER: die Variable ist nicht überall gesetzt, und mit
     # `set -u` liefert sie dann still einen leeren Vergleich.
-    if command -v fish &>/dev/null && [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" != *fish ]]; then
-        if ! (( DRY_RUN )) && ask "Fish als Login-Shell setzen?" y; then
-            if chsh -s "$(command -v fish)"; then
+    if ! login_shell_is_fish; then
+        # chsh fragt selbst nach dem Passwort — über sudo läuft es mit dem
+        # Ticket von oben durch, sonst stünde hier doch wieder eine Rückfrage.
+        if (( SET_LOGIN_SHELL && ! DRY_RUN )); then
+            if sudo chsh -s "$(command -v fish)" "$(id -un)"; then
                 ok "Login-Shell = fish"; note "Login-Shell auf fish gesetzt"; NEEDS_RELOGIN=1
             else
                 warn "chsh fehlgeschlagen"
@@ -353,13 +440,11 @@ refresh_widgets_from_upstream() {
 
     # Der Sync überschreibt die Quellen hart. Eigene Änderungen, die noch nicht
     # committet sind, wären danach weg — deshalb vorher nachsehen.
-    if git -C "$SENCIUM_DIR" rev-parse --git-dir &>/dev/null \
-       && [[ -n "$(git -C "$SENCIUM_DIR" status --porcelain -- widgets 2>/dev/null)" ]]; then
-        warn "widgets/ hat uncommittete Änderungen — die überschreibt der Sync"
-        if ! ask "Trotzdem von Upstream ziehen?" n; then
-            info "übersprungen"
-            return
-        fi
+    # Doppelter Boden — abgefragt wird das in collect_answers, bevor der Lauf
+    # losgeht. Wer hier landet, hätte gleich Dateien verloren.
+    if widgets_dirty; then
+        err "widgets/ hat uncommittete Änderungen — Sync abgebrochen"
+        return
     fi
 
     local name url dest
@@ -577,6 +662,18 @@ deploy_copies() {
             skip "$target identisch"
             rm -f "$tmp"; continue
         fi
+        # Diese drei gehören dem laufenden plasmashell — siehe stop_plasmashell.
+        case "$target" in
+            .config/plasma-org.kde.plasma.desktop-appletsrc|.config/plasmashellrc|.config/plasmarc)
+                if (( ! RESTART_PLASMA )) && plasmashell_running; then
+                    warn "$target übersprungen — ohne Plasma-Neustart stünden"
+                    warn "  hinterher die alten Panels neben den neuen"
+                    rm -f "$tmp"; continue
+                fi
+                NEEDS_PLASMA_RESTART=1
+                stop_plasmashell ;;
+        esac
+
         if (( DRY_RUN )); then
             info "dry-run: $target würde überschrieben"
             rm -f "$tmp"; continue
@@ -593,7 +690,6 @@ deploy_copies() {
         if install -m "$mode" "$tmp" "$dst"; then
             ok "$target"; note "Config gesetzt: $target"
             case "$(basename "$target")" in
-                plasma-org.kde.plasma.desktop-appletsrc|plasmashellrc|plasmarc) NEEDS_PLASMA_RESTART=1 ;;
                 kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
             esac
         else
@@ -670,6 +766,217 @@ install_sddm_theme() {
             sudo systemctl enable plasmalogin.service &>/dev/null
         fi
     fi
+}
+
+# ======================================================================
+# Schritt 5b2 — Uhr-Widget positionieren
+# ======================================================================
+# Die große Uhr soll immer knapp unter dem oberen Rand in der Mitte ihres
+# Screens sitzen. Plasma speichert die Position aber absolut und pro
+# Auflösung ("ItemGeometries-1920x1200"), eine feste Zahl im Repo wäre also
+# nur für genau diesen Monitor richtig. Deshalb wird sie hier gerechnet:
+# Bildschirmgröße von KWin holen, waagerecht zentrieren, CLOCK_TOP_MARGIN
+# von oben. Läuft nach deploy_copies, solange plasmashell noch steht.
+CLOCK_PLUGIN="com.jaxparrow07.nothingkdewidgets.digitalclocklarge"
+CLOCK_TOP_MARGIN=80
+
+place_clock_widget() {
+    step "Uhr-Widget"
+
+    local rc="$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc"
+    [[ -f "$rc" ]] || { skip "keine Panel-Config im System"; return; }
+    for t in kscreen-doctor jq kwriteconfig6; do
+        command -v "$t" &>/dev/null || { warn "$t fehlt — Uhr bleibt, wo sie ist"; return; }
+    done
+
+    # Containment und Applet-Nummer aus der Datei lesen, statt sie im Script
+    # festzunageln: beides vergibt Plasma selbst neu, sobald das Widget einmal
+    # neu gesetzt wird.
+    local containment applet
+    read -r containment applet < <(awk -F'[][]' -v plug="plugin=$CLOCK_PLUGIN" '
+        /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]$/ { c = $4; a = $8; next }
+        $0 == plug && c != "" { print c, a; exit }
+        /^\[/ { if ($0 !~ /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]/) { c = ""; a = "" } }
+    ' "$rc")
+    if [[ -z "${containment:-}" || -z "${applet:-}" ]]; then
+        skip "kein $CLOCK_PLUGIN in der Panel-Config"
+        return
+    fi
+
+    # Plasma zählt Screens in der Reihenfolge der KScreen-Priorität:
+    # Screen 0 ist der primäre, also priority 1.
+    local screen prio geom w h
+    screen="$(kreadconfig6 --file "$rc" --group Containments --group "$containment" --key lastScreen 2>/dev/null)"
+    [[ "$screen" =~ ^[0-9]+$ ]] || screen=0
+    prio=$(( screen + 1 ))
+    geom="$(kscreen-doctor -j 2>/dev/null \
+        | jq -r --argjson p "$prio" '
+            [.outputs[] | select(.enabled)] as $o
+            | (($o[] | select(.priority == $p)) // ($o | sort_by(.priority)[0]))
+            | "\(.size.width) \(.size.height)"' 2>/dev/null)"
+    read -r w h <<<"$geom"
+    if [[ ! "$w" =~ ^[0-9]+$ || ! "$h" =~ ^[0-9]+$ ]]; then
+        warn "Bildschirmgröße nicht ermittelbar — Uhr bleibt, wo sie ist"
+        return
+    fi
+
+    # Breite und Höhe des Widgets aus dem bestehenden Eintrag übernehmen —
+    # nur die Position wird gerechnet.
+    local current cw=400 ch=208
+    current="$(kreadconfig6 --file "$rc" --group Containments --group "$containment" \
+                 --key ItemGeometriesHorizontal 2>/dev/null)"
+    if [[ "$current" =~ Applet-$applet:[0-9-]+,[0-9-]+,([0-9]+),([0-9]+), ]]; then
+        cw="${BASH_REMATCH[1]}"; ch="${BASH_REMATCH[2]}"
+    fi
+
+    local x=$(( (w - cw) / 2 )) y=$CLOCK_TOP_MARGIN
+    (( x < 0 )) && x=0
+    local value="Applet-$applet:$x,$y,$cw,$ch,0;"
+
+    if [[ "$current" == "$value" ]]; then
+        skip "sitzt schon mittig oben (${w}x${h})"
+        return
+    fi
+    if (( DRY_RUN )); then
+        info "dry-run: Uhr → $x,$y auf ${w}x${h}"
+        return
+    fi
+
+    # Beide Schlüssel: den auflösungsspezifischen für diesen Monitor und den
+    # allgemeinen, den Plasma nimmt, wenn es den ersten nicht gibt.
+    local key
+    for key in "ItemGeometries-${w}x${h}" ItemGeometriesHorizontal; do
+        kwriteconfig6 --file "$rc" --group Containments --group "$containment" \
+            --key "$key" "$value"
+    done
+    ok "Uhr mittig oben auf Screen $screen (${w}x${h})"
+    note "Uhr-Widget positioniert"
+}
+
+# ======================================================================
+# Schritt 5c — Zeigerbeschleunigung
+# ======================================================================
+# Der Zeiger soll der Hand folgen, nicht der Geschwindigkeit: Profil "flat"
+# statt "adaptiv". KDE kennt dafür keinen globalen Schalter — die Einstellung
+# hängt unter Wayland an Hersteller-ID, Produkt-ID und Gerätenamen. Eine
+# Geräteliste im Repo wäre also nur für genau diese Maschine richtig, deshalb
+# fragen wir KWin zur Laufzeit nach den tatsächlich angeschlossenen Zeigern.
+#
+# Geschrieben wird bewusst doppelt: kwriteconfig6 für die Datei, D-Bus für die
+# laufende Sitzung. KWin schreibt zwar selbst nach kcminputrc, aber nur wenn
+# sich der Wert ändert — nach dem Deploy der Repo-Fassung kann der Eintrag also
+# fehlen, obwohl KWin ihn längst anwendet, und wäre nach dem Abmelden weg.
+kwin_input_prop() {
+    # <sysname> <property> -> nackter Wert, ohne die gdbus-Verpackung "(<x>,)"
+    local raw
+    raw="$(gdbus call --session --dest org.kde.KWin \
+             --object-path "/org/kde/KWin/InputDevice/$1" \
+             --method org.freedesktop.DBus.Properties.Get \
+             org.kde.KWin.InputDevice "$2" 2>/dev/null)" || return 1
+    raw="${raw#\(<}"; raw="${raw%>,\)}"
+    raw="${raw#uint32 }"; raw="${raw#\'}"; raw="${raw%\'}"
+    printf '%s' "$raw"
+}
+
+apply_pointer_settings() {
+    step "Zeigerbeschleunigung"
+
+    if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        skip "keine laufende Sitzung — greift beim nächsten Lauf im Desktop"
+        return
+    fi
+    local t
+    for t in gdbus kwriteconfig6; do
+        command -v "$t" &>/dev/null || { warn "$t nicht gefunden — Zeiger unverändert"; return; }
+    done
+
+    local list
+    list="$(gdbus call --session --dest org.kde.KWin \
+              --object-path /org/kde/KWin/InputDevice \
+              --method org.kde.KWin.InputDeviceManager.ListPointers 2>/dev/null)" \
+        || { warn "KWin nicht erreichbar — Zeigerbeschleunigung unverändert"; return; }
+
+    local -a devs=()
+    mapfile -t devs < <(printf '%s' "$list" | grep -o "'[^']*'" | tr -d "'")
+    (( ${#devs[@]} )) || { warn "KWin meldet keine Zeigergeräte"; return; }
+
+    local dev name vendor product touched=0 seen=0
+    for dev in "${devs[@]}"; do
+        # Tastaturen und Consumer-Control-Geräte hängen mit an der Zeigerliste,
+        # können aber gar nicht beschleunigen.
+        [[ "$(kwin_input_prop "$dev" supportsPointerAccelerationProfileFlat)" == true ]] || continue
+        name="$(kwin_input_prop "$dev" name)"
+        ((seen++))
+
+        if (( DRY_RUN )); then
+            if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
+                skip "$name: schon ohne Beschleunigung"
+            else
+                info "dry-run: $name → ohne Beschleunigung"
+            fi
+            continue
+        fi
+
+        vendor="$(kwin_input_prop "$dev" vendor)"
+        product="$(kwin_input_prop "$dev" product)"
+        kwriteconfig6 --file kcminputrc \
+            --group Libinput --group "$vendor" --group "$product" --group "$name" \
+            --key PointerAccelerationProfile 1
+
+        if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
+            skip "$name: schon ohne Beschleunigung"
+            continue
+        fi
+        if gdbus call --session --dest org.kde.KWin \
+             --object-path "/org/kde/KWin/InputDevice/$dev" \
+             --method org.freedesktop.DBus.Properties.Set \
+             org.kde.KWin.InputDevice pointerAccelerationProfileFlat "<true>" &>/dev/null; then
+            ok "$name: Beschleunigung aus"
+            note "Zeigerbeschleunigung aus: $name"
+            ((touched++))
+        else
+            err "$name: Beschleunigung ließ sich nicht abschalten"
+        fi
+    done
+
+    (( seen )) || skip "kein Zeigergerät, das Beschleunigung kennt"
+    if (( touched )); then
+        info "Die Geräteeinträge stehen jetzt in ~/.config/kcminputrc —"
+        info "  ./install.sh save holt sie ins Repo."
+    fi
+}
+
+# ======================================================================
+# Schritt 5d — Plasma neu starten
+# ======================================================================
+restart_plasma() {
+    (( PLASMA_STOPPED || NEEDS_PLASMA_RESTART )) || return 0
+    step "Plasma neu starten"
+
+    if (( DRY_RUN )); then
+        info "dry-run: plasmashell würde beendet, dann neu gestartet"
+        return
+    fi
+
+    # Widgets bringen eigene Fonts mit (ndot, ntype82) — vor dem Start, sonst
+    # zeichnet die frische Shell noch mit dem alten Bestand.
+    command -v fc-cache &>/dev/null && fc-cache -f &>/dev/null && ok "Font-Cache aktualisiert"
+
+    # Wurde plasmashell fürs Schreiben der Panel-Config beendet, führt kein Weg
+    # daran vorbei: ohne Start bleibt der Desktop leer.
+    if (( ! PLASMA_STOPPED )); then
+        if ! plasmashell_running; then
+            skip "keine laufende Plasma-Sitzung"
+            return
+        fi
+        if (( ! RESTART_PLASMA )); then
+            info "Neue Widgets greifen nach: kquitapp6 plasmashell && (plasmashell &)"
+            return
+        fi
+        stop_plasmashell
+    fi
+
+    (( PLASMA_STOPPED )) && start_plasmashell
 }
 
 # ======================================================================
@@ -773,48 +1080,6 @@ $end"
 finish() {
     step "Nachbereitung"
 
-    if (( NEEDS_PLASMA_RESTART )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && ! (( DRY_RUN )); then
-        if [[ ! -t 0 ]] && ! (( ASSUME_YES )); then
-            # Ohne Terminal niemand da, der den kurzen Blackout erwartet.
-            info "Plasma neu starten, damit Panel und Widgets greifen:"
-            info "  kquitapp6 plasmashell && (plasmashell &)"
-        elif ask "Plasma neu starten, damit Panel und Widgets greifen?" y; then
-            # plasmashell vererbt seine Umgebung an alles, was aus Panel und
-            # Menü gestartet wird. Wird das Script aus einer fremden Shell
-            # heraus aufgerufen, bekämen sonst alle künftigen Terminals deren
-            # $SHELL statt der Login-Shell. Also explizit setzen.
-            local login_shell
-            login_shell="$(getent passwd "$(id -un)" | cut -d: -f7)"
-            [[ -x "$login_shell" ]] || login_shell="$SHELL"
-
-            kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
-            sleep 2
-            (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
-            sleep 2
-            # Ohne Panels dazustehen ist der schlimmste Ausgang dieses Scripts,
-            # also nachsehen und notfalls ein zweites Mal starten.
-            if pgrep -x plasmashell &>/dev/null; then
-                ok "plasmashell neu gestartet"
-            else
-                sleep 3
-                (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
-                sleep 2
-                if pgrep -x plasmashell &>/dev/null; then
-                    ok "plasmashell neu gestartet (zweiter Anlauf)"
-                else
-                    err "plasmashell läuft nicht — von Hand starten: plasmashell &"
-                fi
-            fi
-        else
-            info "Plasma später neu starten: kquitapp6 plasmashell && plasmashell &"
-        fi
-
-        # Widgets bringen eigene Fonts mit (ndot, ntype82).
-        command -v fc-cache &>/dev/null && fc-cache -f &>/dev/null && ok "Font-Cache aktualisiert"
-    else
-        skip "kein Plasma-Neustart nötig"
-    fi
-
     # --- Zusammenfassung ---
     printf '\n%s%s%s\n' "$B" "─── Zusammenfassung ───────────────────────────────" "$R"
     if (( ${#CHANGED[@]} == 0 )); then
@@ -848,22 +1113,17 @@ finish() {
     offer_reboot
 }
 
-# Ganz am Schluss, damit vorher alles ausgegeben ist. Default ist nein, und
-# ohne Terminal wird nicht gefragt — ein unbeaufsichtigter Lauf darf die
-# Maschine nicht unter jemandem wegziehen.
+# Ganz am Schluss, damit vorher alles ausgegeben ist. Gefragt wurde am Anfang
+# (collect_answers); hier läuft nur noch der Countdown, damit der Neustart
+# niemanden überfährt, der zwischendurch die Meinung geändert hat.
 offer_reboot() {
-    (( DRY_RUN )) && return
-    (( ${#CHANGED[@]} )) || return
-    [[ -t 0 ]] || return
+    (( DRY_RUN || ! DO_REBOOT )) && return
+    (( ${#CHANGED[@]} )) || { info "Nichts geändert — kein Neustart nötig."; return; }
 
     printf '\n'
-    if ask "Jetzt neu starten?" n; then
-        info "Neustart in 5s — Strg+C bricht ab."
-        sleep 5
-        systemctl reboot
-    else
-        info "Später neu starten: systemctl reboot"
-    fi
+    info "Neustart in 10s — Strg+C bricht ab."
+    sleep 10
+    systemctl reboot
 }
 
 # ======================================================================
@@ -1001,6 +1261,29 @@ mode_status() {
         cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") weicht ab / fehlt"
     done
 
+    step "Zeigerbeschleunigung"
+    if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || ! command -v gdbus &>/dev/null; then
+        skip "keine laufende Sitzung — nicht prüfbar"
+    else
+        local -a devs=()
+        mapfile -t devs < <(gdbus call --session --dest org.kde.KWin \
+              --object-path /org/kde/KWin/InputDevice \
+              --method org.kde.KWin.InputDeviceManager.ListPointers 2>/dev/null \
+            | grep -o "'[^']*'" | tr -d "'")
+        local dev name found=0
+        for dev in "${devs[@]}"; do
+            [[ "$(kwin_input_prop "$dev" supportsPointerAccelerationProfileFlat)" == true ]] || continue
+            found=1
+            name="$(kwin_input_prop "$dev" name)"
+            if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
+                ok "$name"
+            else
+                warn "$name: Beschleunigung noch an"
+            fi
+        done
+        (( found )) || skip "kein Zeigergerät, das Beschleunigung kennt"
+    fi
+
     step "Login-Screen (SDDM)"
     if ! command -v sddm &>/dev/null; then
         warn "sddm nicht installiert"
@@ -1055,17 +1338,73 @@ mode_status() {
 # ======================================================================
 # Modus: setup (Standard)
 # ======================================================================
+# Sämtliche Rückfragen an einer Stelle, vor dem ersten Eingriff. Danach läuft
+# der Lauf ohne Zuschauen durch — auch die Fragen, die erst später relevant
+# werden, sind hier schon beantwortet.
+collect_answers() {
+    if (( UPDATE_WIDGETS == -1 )); then
+        explain "Die Widget-Quellen in widgets/ sind Kopien fremder Repos" \
+                "(nothing-kde-widgets, plasmusic-toolbar, poor-nothing-kde-widgets)."
+        if ask "Vorher frische Stände von Upstream holen?" n; then UPDATE_WIDGETS=1; else UPDATE_WIDGETS=0; fi
+    fi
+    if (( UPDATE_WIDGETS == 1 )) && widgets_dirty; then
+        printf '\n'
+        warn "widgets/ hat uncommittete Änderungen — der Sync überschreibt sie"
+        ask "Trotzdem von Upstream ziehen?" n || UPDATE_WIDGETS=0
+    fi
+
+    if (( SYS_UPDATE == -1 )); then
+        if (( SKIP_PACKAGES )); then
+            SYS_UPDATE=0
+        elif ask "Vorher System aktualisieren (paru -Syu)? Ohne das schlagen neue Pakete oft fehl." y; then
+            SYS_UPDATE=1
+        else
+            SYS_UPDATE=0
+        fi
+    fi
+
+    if (( SET_LOGIN_SHELL == -1 )); then
+        if (( SKIP_PACKAGES )) || login_shell_is_fish; then
+            SET_LOGIN_SHELL=0
+        elif ask "Fish als Login-Shell setzen?" y; then
+            SET_LOGIN_SHELL=1
+        else
+            SET_LOGIN_SHELL=0
+        fi
+    fi
+
+    if (( RESTART_PLASMA == -1 )); then
+        if ! plasmashell_running; then
+            # Nichts zu beenden — die Frage stellt sich gar nicht.
+            RESTART_PLASMA=1
+        else
+            explain "Panel-Layout und Widgets greifen erst nach einem Neustart von" \
+                    "plasmashell. Der Desktop ist dabei ein paar Sekunden leer," \
+                    "Fenster bleiben offen. Ohne Neustart bleibt die Panel-Config" \
+                    "außen vor — sonst stünden alte und neue Panels nebeneinander."
+            if ask "plasmashell während des Laufs neu starten?" y; then
+                RESTART_PLASMA=1
+            else
+                RESTART_PLASMA=0
+            fi
+        fi
+    fi
+
+    if (( DO_REBOOT == -1 )); then
+        explain "Login-Screen und eine geänderte Login-Shell greifen erst nach" \
+                "einem Neustart. Vor dem Neustart läuft ein Countdown."
+        if ask "Am Ende neu starten?" n; then
+            DO_REBOOT=1
+        else
+            DO_REBOOT=0
+        fi
+    fi
+}
+
 mode_setup() {
     banner
     preflight
-
-    # Alle Rückfragen vorne, damit der Rest ohne Zuschauen durchläuft.
-    if (( UPDATE_WIDGETS == -1 )); then
-        say ""
-        say "Die Widget-Quellen in widgets/ sind Kopien fremder Repos"
-        say "(nothing-kde-widgets, plasmusic-toolbar, poor-nothing-kde-widgets)."
-        if ask "Vorher frische Stände von Upstream holen?" n; then UPDATE_WIDGETS=1; else UPDATE_WIDGETS=0; fi
-    fi
+    collect_answers
 
     # sudo-Ticket einmal vorne holen und für die Laufzeit warmhalten.
     # Ohne Paketschritt wird gar kein root gebraucht — dann auch nicht fragen.
@@ -1083,6 +1422,13 @@ mode_setup() {
         install_themes
         deploy_links
         deploy_copies
+        place_clock_widget
+        apply_pointer_settings
+    fi
+    # Muss vor allem stehen, was plasmashell braucht (das Wallpaper spricht
+    # ihn per D-Bus an): deploy_copies beendet ihn, wenn Panels im Spiel sind.
+    restart_plasma
+    if ! (( SKIP_CONFIGS )); then
         # Einziger Schritt, der root braucht — ohne Paketschritt gibt es kein
         # sudo-Ticket, dann bleibt auch der Login-Screen außen vor.
         (( SKIP_PACKAGES )) || install_sddm_theme
@@ -1101,10 +1447,23 @@ sencium — install / update
   ./install.sh status         Zeigt Abweichungen, ändert nichts
   ./install.sh help           Diese Übersicht
 
-Optionen (für den Setup-Lauf):
+Alle Rückfragen kommen ganz am Anfang; danach läuft der Rest ohne
+Zuschauen durch. Jede Frage lässt sich vorab beantworten:
+
   -y, --yes                   Keine Rückfragen, Defaults nehmen
       --update-widgets        Widget-Quellen vorher von Upstream ziehen
-      --no-update-widgets     Nicht fragen, Repo-Stand verwenden
+      --no-update-widgets     Repo-Stand verwenden
+      --sys-update            Vorher 'paru -Syu' (Default)
+      --no-sys-update         Ohne Systemupdate installieren
+      --login-shell           Fish als Login-Shell setzen (Default)
+      --no-login-shell        Login-Shell in Ruhe lassen
+      --restart-plasma        plasmashell im Lauf neu starten (Default)
+      --no-restart-plasma     plasmashell nicht anfassen; die Panel-Config
+                              bleibt dann außen vor
+      --reboot                Am Ende neu starten
+      --no-reboot             Nicht neu starten (Default)
+
+Weitere Optionen:
       --skip-apps             Nur Core + Theming, keine Anwendungen
       --skip-packages         Paketschritt aus; läuft dann ganz ohne sudo,
                               lässt damit aber auch den Login-Screen aus
@@ -1134,6 +1493,14 @@ while (( $# )); do
         -y|--yes)             ASSUME_YES=1 ;;
         --update-widgets)     UPDATE_WIDGETS=1 ;;
         --no-update-widgets)  UPDATE_WIDGETS=0 ;;
+        --sys-update)         SYS_UPDATE=1 ;;
+        --no-sys-update)      SYS_UPDATE=0 ;;
+        --login-shell)        SET_LOGIN_SHELL=1 ;;
+        --no-login-shell)     SET_LOGIN_SHELL=0 ;;
+        --restart-plasma)     RESTART_PLASMA=1 ;;
+        --no-restart-plasma)  RESTART_PLASMA=0 ;;
+        --reboot)             DO_REBOOT=1 ;;
+        --no-reboot)          DO_REBOOT=0 ;;
         --skip-apps)          SKIP_APPS=1 ;;
         --skip-packages)      SKIP_PACKAGES=1 ;;
         --skip-configs)       SKIP_CONFIGS=1 ;;
