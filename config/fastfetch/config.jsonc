@@ -13,7 +13,12 @@
         }
     },
     "display": {
-          "separator": " ➜  "
+          "separator": " ➜  ",
+          // Prozentwerte als nackte Zahl: Typ 9 (Default) faerbt sie nach
+          // Schwellwert gruen/gelb/rot ein, Typ 1 laesst die Farbe weg.
+          "percent": {
+              "type": 1
+          }
     },
     "modules": [
         "break",
@@ -22,93 +27,93 @@
          {
             "type": "os",
             "key": "OS   ",
-            "keyColor": "31",
+            "keyColor": "1;37",
         },
         {
             "type": "kernel",
             "key": " ├  ",
-            "keyColor": "31",
+            "keyColor": "90",
         },
         {
             "type": "packages",
             "format": "{pacman} (pacman)",
             "key": " ├ 󰏖 ",
-            "keyColor": "31",
+            "keyColor": "90",
         },
         {
             "type": "shell",
             "key": " └  ",
-            "keyColor": "31",
+            "keyColor": "90",
         },
         "break",
         {
             "type": "wm",
             "key": "WM   ",
-            "keyColor": "32",
+            "keyColor": "1;37",
         },
         {
             "type": "wmtheme",
             "key": " ├ 󰉼 ",
-            "keyColor": "32",
+            "keyColor": "90",
         },
         {
             "type": "icons",
             "key": " ├ 󰀻 ",
-            "keyColor": "32",
+            "keyColor": "90",
         },
         {
             "type": "cursor",
             "key": " ├  ",
-            "keyColor": "32",
+            "keyColor": "90",
         },
         {
             "type": "terminal",
             "key": " ├  ",
-            "keyColor": "32",
+            "keyColor": "90",
         },
         {
             "type": "terminalfont",
             "key": " └  ",
-            "keyColor": "32",
+            "keyColor": "90",
         },
         "break",
         {
             "type": "host",
             "format": "{vendor} {family} Type {name}",
             "key": "PC   ",
-            "keyColor": "33",
+            "keyColor": "1;37",
         },
         {
             "type": "cpu",
             "format": "{name} ({cores-logical}) @ {freq-max}",
             "key": " ├  ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         {
             "type": "gpu",
             "format": "{vendor} {name} @ {frequency}",
             "key": " ├ 󰢮 ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         {
             "type": "memory",
             "key": " ├  ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         {
             "type": "swap",
             "key": " ├ 󰓡 ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         {
             "type": "disk",
             "key": " ├ 󰋊 ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         {
             "type": "monitor",
             "key": " └  ",
-            "keyColor": "33",
+            "keyColor": "90",
         },
         "break",
         "break",
