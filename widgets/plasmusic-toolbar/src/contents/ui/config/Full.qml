@@ -1,4 +1,5 @@
 import "../components"
+import ".."
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -32,6 +33,7 @@ KCM.SimpleKCM {
     property alias cfg_fullViewSongTextPosition: fullViewSongTextPosition.value
     property alias cfg_fullViewMinWidth: fullViewMinWidth.value
     property alias cfg_fullViewMaxWidth: fullViewMaxWidth.value
+    property alias cfg_showPlayerSelector: showPlayerSelector.checked
     property alias cfg_fullAlbumCoverRounded: fullAlbumCoverRounded.checked
     property alias cfg_fullAlbumCoverRadius: fullAlbumCoverRadius.value
     property alias cfg_hideCanBeRaisedTooltip: hideCanBeRaisedTooltip.checked
@@ -103,17 +105,17 @@ KCM.SimpleKCM {
 
         ButtonGroup {
             id: fullViewSongTextPosition
-            property int value: SongAndArtistText.VerticalPosition.UnderProgressBar
+            property int value: Full.SongAndArtistTextPosition.UnderProgressBar
         }
 
         RadioButton {
             Kirigami.FormData.label: i18n("Song text position:")
             text: i18n("Above progress bar")
             enabled: fullViewSongTextVisible.checked
-            checked: fullViewSongTextPosition.value === SongAndArtistText.VerticalPosition.AboveProgressBar
+            checked: fullViewSongTextPosition.value === Full.SongAndArtistTextPosition.AboveProgressBar
             onCheckedChanged: () => {
                 if (checked) {
-                    fullViewSongTextPosition.value = SongAndArtistText.VerticalPosition.AboveProgressBar
+                    fullViewSongTextPosition.value = Full.SongAndArtistTextPosition.AboveProgressBar
                 }
             }
             ButtonGroup.group: fullViewSongTextPosition
@@ -122,10 +124,10 @@ KCM.SimpleKCM {
         RadioButton {
             text: i18n("Under progress bar")
             enabled: fullViewSongTextVisible.checked
-            checked: fullViewSongTextPosition.value === SongAndArtistText.VerticalPosition.UnderProgressBar
+            checked: fullViewSongTextPosition.value === Full.SongAndArtistTextPosition.UnderProgressBar
             onCheckedChanged: () => {
                 if (checked) {
-                    fullViewSongTextPosition.value = SongAndArtistText.VerticalPosition.UnderProgressBar
+                    fullViewSongTextPosition.value = Full.SongAndArtistTextPosition.UnderProgressBar
                 }
             }
             ButtonGroup.group: fullViewSongTextPosition
@@ -177,6 +179,18 @@ KCM.SimpleKCM {
             from: fullViewMinWidth.value
             to: 2000
             stepSize: 10
+        }
+
+        RowLayout{
+            Kirigami.FormData.label: i18n("Show media player selector")
+            CheckBox {
+                id: showPlayerSelector
+            }
+            Kirigami.ContextualHelpButton {
+                toolTipText: i18n(
+                    "Disabled when a preferred player is selected under General > Playback Source. Only works when 'Choose automatically' is selected."
+                )
+            }
         }
 
         Kirigami.Separator {
@@ -380,7 +394,7 @@ KCM.SimpleKCM {
                 )
             }
         }
-        
+
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18n("Text scrolling")
@@ -456,12 +470,12 @@ KCM.SimpleKCM {
             id: fullAlbumCoverAsBackground
             text: i18n("(Experimental feature)")
         }
-        
+
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18n("Hover tooltip")
         }
-        
+
         CheckBox{
             id: hideCanBeRaisedTooltip
             Kirigami.FormData.label: i18n("Hide album art tooltip")
