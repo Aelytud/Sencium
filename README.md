@@ -42,14 +42,17 @@ Nerd-Font …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`) und die Anwendungen: Firefox, Brave, VS Code, Zed,
 Antigravity, Claude Code, LM Studio, Obsidian, OnlyOffice, Bitwarden,
 Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita, Steam,
-Modrinth, NordVPN.
+Modrinth, Stremio, FileZilla, NordVPN.
 
 **Plasma-Widgets** aus `widgets/` — [nothing-kde-widgets][1] (Uhren,
 Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 [poor-nothing-kde-widgets][3] (Audio, Kalender, CPU, RAM, Notizen).
 
 **Themes** aus `themes/` — Aurorae-Fensterdeko *MoeDark*, Splash-Screen
-*quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*.
+*quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*. Aktiv ist
+*BlackGlass* in Plasma und *Mulberry* in Konsole — letzteres über das
+mitgelieferte Profil *Sencium*, das `konsolerc` als Default setzt. *Mulberry*
+liegt zusätzlich als Plasma-Schema bei, ausgewählt ist es dort nicht.
 
 **Login-Screen** — SDDM mit dem Theme `sencium-sword`, siehe unten.
 
@@ -81,7 +84,8 @@ erkennt, nur einfarbig weiß statt bunt.
 **Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
 `plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
 `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`,
-`kglobalshortcutsrc`, `gtk-3.0`/`gtk-4.0/settings.ini`, `xsettingsd.conf`.
+`kglobalshortcutsrc`, `gtk-3.0`/`gtk-4.0/settings.ini`, `xsettingsd.conf`
+und `autostart/bitwarden.desktop`.
 Plasma und `kde-gtk-config` schreiben diese Dateien beim Beenden über
 temp+rename neu — ein Symlink wäre danach kaputt. Der Rückweg ist deshalb
 explizit:
@@ -152,6 +156,7 @@ Keys auf der Platte. Das Script verdrahtet den Socket
 | --- | --- |
 | `config/environment.d/10-bitwarden-ssh-agent.conf` | systemd-User-Session → alle GUI-Programme, IDEs, Git-Tools |
 | `~/.ssh/config` → `IdentityAgent` | ssh und git, unabhängig von Umgebungsvariablen |
+| `config/autostart/bitwarden.desktop` | startet Bitwarden beim Anmelden — ohne laufende App gibt es den Socket gar nicht |
 
 Die Shell bleibt dabei unangetastet — `ssh` liest den `IdentityAgent` aus
 seiner Config, ein `SSH_AUTH_SOCK` im Terminal braucht es dafür nicht.
@@ -164,9 +169,10 @@ pro Option den ersten Treffer nimmt.
 Tresor und wird vom Script nicht angefasst):
 
 1. Bitwarden → Einstellungen → **SSH-Agent aktivieren**
-2. Bitwarden → Einstellungen → **beim Anmelden starten**, sonst fehlt der
-   Socket nach dem Boot
-3. SSH-Key als Eintrag vom Typ *SSH-Key* im Tresor anlegen bzw. importieren
+2. SSH-Key als Eintrag vom Typ *SSH-Key* im Tresor anlegen bzw. importieren
+
+Den Autostart setzt das Script; der Schalter *beim Anmelden starten* in
+Bitwarden schreibt dieselbe Datei und darf angehakt bleiben.
 
 Danach prüfen: `ssh-add -l` muss die Keys aus dem Tresor zeigen.
 `./install.sh status` meldet, ob Socket und Config-Eintrag stehen.

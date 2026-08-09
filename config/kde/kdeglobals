@@ -105,15 +105,16 @@ ForegroundPositive=39,174,96
 ForegroundVisited=127,140,141
 
 [General]
+ColorScheme=BlackGlass
 ColorSchemeHash=e56e5c71f6e5806c54015654352825d34ae09c6d
 XftAntialias=true
 XftHintStyle=hintslight
 XftSubPixel=none
-fixed=Liberation Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-font=Monospace,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-menuFont=Monospace,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-smallestReadableFont=Monospace,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-toolBarFont=Monospace,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+fixed=MesloLGS Nerd Font,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+font=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+menuFont=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+smallestReadableFont=Noto Sans Mono,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+toolBarFont=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 
 [Icons]
 Theme=Tela-black
@@ -144,7 +145,7 @@ View Style=DetailTree
 [WM]
 activeBackground=25,26,27
 activeBlend=252,252,252
-activeFont=Monospace,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+activeFont=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 activeForeground=240,244,244
 inactiveBackground=25,26,27
 inactiveBlend=75,71,67

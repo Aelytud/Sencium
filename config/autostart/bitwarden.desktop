@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bitwarden
+Comment=Tresor und SSH-Agent — muss laufen, damit ~/.bitwarden-ssh-agent.sock existiert
+Exec=bitwarden-desktop
+StartupNotify=false
+Terminal=false

@@ -125,7 +125,8 @@ PKGS_APPS=(
     discord element zapzap
     spotify feishin audacity obs-studio krita
     steam modrinth-app
-    nordvpn-gui
+    stremio filezilla
+    nordvpn-bin nordvpn-gui-bin
 )
 
 # ======================================================================
@@ -162,6 +163,10 @@ COPIES=(
     "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
     "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
     "config/environment.d/10-bitwarden-ssh-agent.conf|.config/environment.d/10-bitwarden-ssh-agent.conf"
+    # Autostart, kein Config im engeren Sinn: die Datei schreibt Bitwarden beim
+    # Umschalten des "beim Anmelden starten"-Schalters selbst neu — also kopieren
+    # wie die KDE-Dateien, damit `save` den Weg zurück hat.
+    "config/autostart/bitwarden.desktop|.config/autostart/bitwarden.desktop"
 )
 
 # Bitwarden Desktop bringt einen eigenen SSH-Agent mit. Der Socket-Pfad ist
@@ -492,7 +497,10 @@ install_themes() {
             err "$(basename "$f") fehlgeschlagen"
         fi
     done
-    for f in "$SENCIUM_DIR"/themes/konsole/*.colorscheme; do
+    # Nicht nur *.colorscheme: ein Farbschema allein wird von Konsole nie
+    # angezeigt: es braucht ein Profil, das es auswählt (Sencium.profile), und
+    # konsolerc, das dieses Profil als Default setzt. Beide liegen hier.
+    for f in "$SENCIUM_DIR"/themes/konsole/*; do
         [[ -f "$f" ]] || continue
         dstdir="$HOME/.local/share/konsole"
         if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
@@ -910,7 +918,7 @@ mode_save() {
     # sonst landet jedes ausprobierte Store-Theme ungefragt im Repo.
     local pair
     for pair in "themes/color-schemes/*.colors|.local/share/color-schemes" \
-                "themes/konsole/*.colorscheme|.local/share/konsole"; do
+                "themes/konsole/*|.local/share/konsole"; do
         # shellcheck disable=SC2086  # der Glob soll expandieren
         for f in "$SENCIUM_DIR"/${pair%%|*}; do
             [[ -f "$f" ]] || continue
@@ -984,11 +992,11 @@ mode_status() {
         fi
     done
     for entry in "$SENCIUM_DIR"/themes/color-schemes/*.colors \
-                 "$SENCIUM_DIR"/themes/konsole/*.colorscheme; do
+                 "$SENCIUM_DIR"/themes/konsole/*; do
         [[ -f "$entry" ]] || continue
         case "$entry" in
-            *.colors)      tdst="$HOME/.local/share/color-schemes/$(basename "$entry")" ;;
-            *.colorscheme) tdst="$HOME/.local/share/konsole/$(basename "$entry")" ;;
+            *.colors) tdst="$HOME/.local/share/color-schemes/$(basename "$entry")" ;;
+            *)        tdst="$HOME/.local/share/konsole/$(basename "$entry")" ;;
         esac
         cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") weicht ab / fehlt"
     done

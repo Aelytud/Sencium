@@ -20,10 +20,14 @@ history = 10000
 multiplier = 3
 
 [font]
-normal = { family = "monospace", style = "Regular" }
-bold = { family = "monospace", style = "Bold" }
-italic = { family = "monospace", style = "Italic" }
-bold_italic = { family = "monospace", style = "Bold Italic" }
+# Namentlich, nicht "monospace": die generische Familie löst fontconfig je
+# nach installiertem Bestand anders auf (hier Noto Sans Mono) — dann fehlen
+# die Nerd-Font-Glyphen in fastfetch und im Prompt, obwohl ttf-meslo-nerd
+# als Core-Paket mitinstalliert wird.
+normal = { family = "MesloLGS Nerd Font", style = "Regular" }
+bold = { family = "MesloLGS Nerd Font", style = "Bold" }
+italic = { family = "MesloLGS Nerd Font", style = "Italic" }
+bold_italic = { family = "MesloLGS Nerd Font", style = "Bold Italic" }
 size = 12.0
 
 [colors]
