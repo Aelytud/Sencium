@@ -30,59 +30,6 @@ italic = { family = "MesloLGS Nerd Font", style = "Italic" }
 bold_italic = { family = "MesloLGS Nerd Font", style = "Bold Italic" }
 size = 12.0
 
-# Dieselbe Palette wie das Konsole-Schema *Sencium*: die 16 ANSI-Slots sind
-# eine Helligkeitsleiter statt eines Farbkreises. Programme, die "rot" oder
-# "cyan" senden, bekommen unterschiedliche Graustufen und bleiben
-# unterscheidbar, ohne dass Farbe im Terminal auftaucht. Wer die Leiter
-# ändert, ändert sie in themes/konsole/Sencium.colorscheme mit.
-# Reihenfolge dunkel -> hell: black, blue, green, magenta, cyan, red, white.
-[colors]
-draw_bold_text_with_bright_colors = true
-
-[colors.primary]
-background = "0x323232"
-foreground = "0xc8c8c8"
-dim_foreground = "0x969696"
-bright_foreground = "0xf5f5f5"
-
-[colors.cursor]
-text = "0x323232"
-cursor = "0xc8c8c8"
-
-[colors.selection]
-text = "CellBackground"
-background = "0x5a5a5a"
-
-[colors.normal]
-black = "0x5a5a5a"
-red = "0xafafaf"
-green = "0xa0a0a0"
-yellow = "0xaaaaaa"
-blue = "0x969696"
-magenta = "0xa5a5a5"
-cyan = "0xb4b4b4"
-white = "0xc8c8c8"
-
-[colors.bright]
-black = "0x7d7d7d"
-red = "0xebebeb"
-green = "0xc8c8c8"
-yellow = "0xd2d2d2"
-blue = "0xc3c3c3"
-magenta = "0xcdcdcd"
-cyan = "0xdcdcdc"
-white = "0xf5f5f5"
-
-[colors.dim]
-black = "0x4b4b4b"
-red = "0x8c8c8c"
-green = "0x828282"
-yellow = "0x878787"
-blue = "0x787878"
-magenta = "0x828282"
-cyan = "0x919191"
-white = "0xa0a0a0"
-
 [selection]
 semantic_escape_chars = ",│`|:\"' ()[]{}<>\t"
 save_to_clipboard = true

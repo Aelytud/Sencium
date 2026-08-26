@@ -23,13 +23,11 @@ Nicht davon abgedeckt:
   https://github.com/varlesh/volantes-cursors) und liegt hier fertig
   gerendert, weil der AUR-Build ohne D-Bus-Session fehlschlägt.
 
-- themes/sddm/sencium-sword ist eine angepasste Fassung des Themes "sword"
-  aus qylock (https://github.com/Darkkal44/qylock, GPL-3.0, Darkkal44).
-  Geändert: Schrift und Hintergrundvideo. Die Bestandteile stammen von:
-    Main.qml, BackgroundVideo.qml, theme.conf  — qylock, Theme "sword"
-    bg.mp4    — Live-Wallpaper "Pixel Dusk City" von WallsFlow,
-                aus dem qylock-Theme "pixel-dusk-city"
-    Outfit-Black.ttf — Schrift "Outfit" (SIL Open Font License),
-                aus dem qylock-Theme "last-of-us"
+- themes/sddm/silent ist eine getrimmte Kopie von SilentSDDM
+  (https://github.com/uiriansan/SilentSDDM, GPL-3.0-or-later, uiriansan) —
+  nur das Preset "default", siehe README. Eigene LICENSE-Datei liegt bei.
+  Die mitgelieferte Schrift Red Hat Display (fonts/) steht unter der SIL
+  Open Font License 1.1 (siehe fonts/OFL.txt), Copyright The Red Hat
+  Project Authors.
 
 Dieses Projekt steht in keiner Verbindung zur Nothing Technology Limited.

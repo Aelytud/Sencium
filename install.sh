@@ -121,18 +121,18 @@ PKGS_THEME=(
     miku-cursor-theme
 )
 
-# Login-Screen: SDDM plus das, was das Qylock-Theme zum Abspielen seines
-# Video-Hintergrunds braucht. Plasma 6.7 bringt zwar plasma-login-manager mit,
-# der kennt aber keine SDDM-Themes — deshalb der Wechsel.
+# Login-Screen: SDDM plus das, was SilentSDDM selbst als Abhängigkeiten
+# nennt (virtuelle Tastatur, Bildformate, Multimedia-Backend für den
+# Hintergrund). Plasma 6.7 bringt zwar plasma-login-manager mit, der kennt
+# aber keine SDDM-Themes — deshalb der Wechsel.
 PKGS_LOGIN=(
     sddm
-    qt6-declarative qt6-5compat qt6-svg
-    qt6-multimedia qt6-multimedia-ffmpeg
-    gst-plugins-base gst-plugins-good
+    qt6-svg qt6-virtualkeyboard qt6-multimedia qt6-multimedia-ffmpeg
+    qt6-imageformats
 )
 
 # Verzeichnisname unter themes/sddm/ und Wert für Current= in der SDDM-Config.
-SDDM_THEME="sencium-sword"
+SDDM_THEME="silent"
 
 # Apps, die auf diesem Setup manuell dazuinstalliert wurden.
 PKGS_APPS=(
@@ -143,7 +143,7 @@ PKGS_APPS=(
     discord element zapzap
     spotify feishin audacity obs-studio krita
     steam modrinth-app
-    stremio filezilla
+    nuvio-desktop-bin filezilla
     nordvpn-bin nordvpn-gui-bin
 )
 
@@ -154,15 +154,14 @@ PKGS_APPS=(
 # App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
 # im Repo und tauchen in `git status` auf.
 # Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
-# Die Shell kommt als zwei einzelne Dateien statt als ganzes Verzeichnis:
-# in ~/.config/fish liegen auch fish_variables und alles, was fisher dort
+# Die Shell kommt als einzelne Datei statt als ganzes Verzeichnis: in
+# ~/.config/fish liegen auch fish_variables und alles, was fisher dort
 # installiert — ein Symlink auf das Repo-Verzeichnis würde das verschlucken.
 LINKS=(
     "config/alacritty|.config/alacritty"
     "config/micro|.config/micro"
     "config/fastfetch|.config/fastfetch"
     "config/fish/config.fish|.config/fish/config.fish"
-    "config/fish/conf.d/monochrome.fish|.config/fish/conf.d/monochrome.fish"
 )
 
 # KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
@@ -687,6 +686,13 @@ deploy_copies() {
             mode="$(stat -c '%a' "$dst" 2>/dev/null)" || mode=600
         fi
         mkdir -p "$(dirname "$dst")"
+        # Panel-Dateien explizit löschen statt nur überschreiben: plasmashell
+        # steht bereits (stop_plasmashell oben), das alte Panel soll wirklich
+        # weg sein und nicht bloß von install überschrieben werden.
+        case "$target" in
+            .config/plasma-org.kde.plasma.desktop-appletsrc|.config/plasmashellrc|.config/plasmarc)
+                rm -f "$dst" ;;
+        esac
         if install -m "$mode" "$tmp" "$dst"; then
             ok "$target"; note "Config gesetzt: $target"
             case "$(basename "$target")" in
@@ -729,9 +735,32 @@ install_sddm_theme() {
         return
     fi
 
+    # --- Fonts ---
+    # SilentSDDM lädt "RedHatDisplay" nicht relativ aus dem Theme-Ordner,
+    # sondern per Fontfamilie — die muss also systemweit installiert sein.
+    # SDDM läuft ohne Benutzer-Session, ~/.local/share/fonts erreicht es nicht.
+    local fdst="/usr/share/fonts/sencium-sddm"
+    if diff -rq "$src/fonts" "$fdst" &>/dev/null; then
+        skip "Schrift aktuell"
+    elif (( DRY_RUN )); then
+        info "dry-run: Schrift → $fdst"
+    elif sudo rsync -a --delete "$src/fonts/" "$fdst/" && sudo fc-cache -f "$fdst" &>/dev/null; then
+        ok "Schrift → $fdst"; note "SDDM-Schrift installiert"
+    else
+        warn "Schrift-Installation fehlgeschlagen — Theme zeigt dann eine Fallback-Schrift"
+    fi
+
     # --- Theme auswählen ---
+    # InputMethod/GreeterEnvironment sind kein Nice-to-have: ohne sie findet
+    # Qt Virtual Keyboard seinen Stil unter components/ nicht, siehe
+    # SilentSDDMs eigenes install.sh (apply_theme).
     local conf="/etc/sddm.conf.d/10-sencium.conf"
-    local want; want=$'[Theme]\nCurrent='"$SDDM_THEME"
+    local want="[Theme]
+Current=$SDDM_THEME
+
+[General]
+InputMethod=qtvirtualkeyboard
+GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeyboard"
     if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
         skip "$conf gesetzt"
     elif (( DRY_RUN )); then
@@ -1290,6 +1319,8 @@ mode_status() {
     else
         diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME" "/usr/share/sddm/themes/$SDDM_THEME" &>/dev/null \
             && ok "Theme $SDDM_THEME installiert" || warn "Theme $SDDM_THEME fehlt / weicht ab"
+        diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME/fonts" "/usr/share/fonts/sencium-sddm" &>/dev/null \
+            && ok "Schrift installiert" || warn "Schrift fehlt / weicht ab"
         grep -qx "Current=$SDDM_THEME" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
             && ok "Theme ausgewählt" || warn "Theme nicht ausgewählt (Current=)"
     fi

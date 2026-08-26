@@ -5,10 +5,6 @@
 # die Original-Aliasse erzwingen Farbe (--color=always) auch dort, wo die
 # Ausgabe in eine Pipe geht, und der Rest der Datei ist über die Jahre
 # gewachsen. Was hier steht, ist die aufgeräumte Fassung.
-#
-# Die Farben von Prompt und Syntax-Highlighting stehen nicht hier, sondern in
-# conf.d/monochrome.fish — die wird vor dieser Datei geladen, damit das
-# Pure-Prompt seine eigenen Vorgaben überspringt.
 
 # ======================================================================
 # done — Benachrichtigung, wenn ein langer Befehl fertig ist
@@ -30,9 +26,7 @@ function fish_greeting
     fastfetch
 end
 
-# man-Pages durch bat. Die Farbe darf bleiben: die Terminal-Paletten dieses
-# Setups (Konsole *Sencium*, alacritty) bilden alle 16 ANSI-Slots auf
-# Graustufen ab, farbig wird davon nichts.
+# man-Pages durch bat.
 set -x MANROFFOPT -c
 set -x MANPAGER "sh -c 'col -bx | bat -l man -p'"
 

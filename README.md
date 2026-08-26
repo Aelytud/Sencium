@@ -50,7 +50,7 @@ Nerd-Font …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`) und die Anwendungen: Firefox, Brave, VS Code, Zed,
 Antigravity, Claude Code, LM Studio, Obsidian, OnlyOffice, Bitwarden,
 Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita, Steam,
-Modrinth, Stremio, FileZilla, NordVPN.
+Modrinth, Nuvio, FileZilla, NordVPN.
 
 **Plasma-Widgets** aus `widgets/` — [nothing-kde-widgets][1] (Uhren,
 Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
@@ -58,30 +58,27 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 
 **Themes** aus `themes/` — Aurorae-Fensterdeko *MoeDark*, Splash-Screen
 *quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*. Aktiv ist
-*BlackGlass* in Plasma und *Sencium* in Konsole — letzteres über das
-mitgelieferte Profil *Sencium*, das `konsolerc` als Default setzt. Das
-Konsole-Schema ist monochrom: die 16 ANSI-Slots sind eine Helligkeitsleiter,
-damit im Terminal keine Farbe auftaucht. `config/alacritty` trägt dieselbe
-Leiter, beide Terminals sehen also gleich aus. *Mulberry* liegt als
-Plasma-Schema bei, ausgewählt ist es dort nicht.
+*BlackGlass* in Plasma; Konsole nutzt das mitgelieferte Profil *Sencium* nur
+noch wegen der Schrift (MesloLGS Nerd Font), ohne eigenes Farbschema.
+*Mulberry* liegt als Plasma-Schema bei, ausgewählt ist es dort nicht.
 
 **Shell** — fish mit dem Pure-Prompt. `config/fish/config.fish` ist die
 aufgeräumte Fassung der CachyOS-Shellconfig (Aliasse, `!!`/`!$`, fastfetch
-als Begrüßung); `config/fish/conf.d/monochrome.fish` färbt Prompt, Syntax-
-Highlighting und Pager in Graustufen. Beides wird verlinkt, sonst käme auf
-einer frischen Maschine das bunte Standard-Prompt.
+als Begrüßung). Wird verlinkt, sonst käme auf einer frischen Maschine die
+Standardconfig von CachyOS.
 
 **Zeigerbeschleunigung** — aus. KDE speichert das pro Gerät, einen globalen
 Schalter gibt es unter Wayland nicht; `install.sh` fragt deshalb KWin nach
 den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
 
-**Login-Screen** — SDDM mit dem Theme `sencium-sword`, siehe unten.
+**Login-Screen** — SDDM mit dem Theme `silent` ([SilentSDDM][4]), siehe unten.
 
 **Configs** — siehe unten.
 
 [1]: https://github.com/jaxparrow07/nothing-kde-widgets
 [2]: https://github.com/ccatterina/plasmusic-toolbar
 [3]: https://github.com/Letaryat/poor-nothing-kde-widgets
+[4]: https://github.com/uiriansan/SilentSDDM
 
 ## Wie Configs deployed werden
 
@@ -95,13 +92,13 @@ Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
 im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
 und nennt sie beim Namen, bevor es etwas anfasst.
 
-Die Shell kommt aus demselben Grund als zwei einzelne Dateien statt als
+Die Shell kommt aus demselben Grund als einzelne Datei statt als
 Verzeichnis: in `~/.config/fish` liegen auch `fish_variables` und alles, was
-`fisher` dort installiert. Verlinkt werden nur `config.fish` und
-`conf.d/monochrome.fish`.
+`fisher` dort installiert. Verlinkt wird nur `config.fish`.
 
 Die fastfetch-Config nutzt das Distributions-Logo, das fastfetch selbst
-erkennt, nur einfarbig weiß statt bunt.
+erkennt, in dessen normalen Farben — angepasst ist nur das Layout der Module
+rechts daneben (Baumstruktur, Reihenfolge, Format-Strings).
 
 **Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
 `plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
@@ -162,33 +159,41 @@ einem anderen Pfad oder Benutzernamen.
 
 ## Login-Screen
 
-`themes/sddm/sencium-sword` ist eine angepasste Fassung des Themes *sword*
-aus [qylock](https://github.com/Darkkal44/qylock):
+`themes/sddm/silent` ist [SilentSDDM][4], Preset *default*, aus dem
+Upstream-Repo vendored — aber getrimmt auf genau das eine Preset: von den 16
+mitgelieferten Farbvarianten liegt nur `configs/default.conf` bei, von den
+Hintergründen nur `smoky.jpg` (+ `default.jpg` als Fallback, falls das erste
+Bild nicht lädt), keine der drei Video-Presets (`ken.mp4`, `rei.mp4`,
+`silvia.mp4`). Macht aus 42 MB Upstream-Repo 2,9 MB im Repo. `components/`,
+`icons/` und `fonts/` (Red Hat Display) liegen komplett bei, die braucht das
+Theme unabhängig vom gewählten Preset.
 
-| | |
-| --- | --- |
-| QML, Layout | qylock *sword* |
-| Schrift | `Outfit-Black.ttf` aus qylock *last-of-us* |
-| Hintergrundvideo | `bg.mp4` aus qylock *pixel-dusk-city* (2,8 MB statt 42 MB) |
+Anders als das vorherige Theme lädt SilentSDDM seine Schrift nicht aus dem
+eigenen Ordner, sondern über den Fontnamen `RedHatDisplay` — SDDM läuft ohne
+Benutzer-Session, `~/.local/share/fonts` erreicht es nicht. `install.sh`
+kopiert `themes/sddm/silent/fonts/` deshalb zusätzlich nach
+`/usr/share/fonts/sencium-sddm/` und baut den Font-Cache neu.
 
-Das Theme lädt seine Schrift per `FolderListModel` aus dem `font/`-Ordner —
-die erste `.ttf`/`.otf` darin gewinnt. Austauschen heißt also: Datei
-ersetzen, kein QML anfassen. Beim Video genauso, `BackgroundVideo.qml`
-zeigt fest auf `bg.mp4`.
+Ein anderes Preset nehmen: `metadata.desktop` im Theme-Ordner anpassen
+(`ConfigFile=configs/…`) und das gewünschte `.conf` aus dem
+[Upstream-Repo][4] nach `themes/sddm/silent/configs/` legen — Hintergrund
+und Fonts sind ja schon da.
 
 **Achtung, das ist ein Systemeingriff.** Plasma 6.7 bringt
 `plasma-login-manager` mit, der keine SDDM-Themes kennt. `install.sh`
-installiert deshalb SDDM, legt das Theme unter `/usr/share/sddm/themes/` ab,
-schreibt `/etc/sddm.conf.d/10-sencium.conf` und stellt den Login-Manager
-ohne Rückfrage um — ohne den Wechsel wäre das Theme wirkungslos. Das ist der
-einzige Schritt außerhalb von `$HOME` und der einzige, der root braucht; mit
+installiert deshalb SDDM, legt Theme und Fonts unter `/usr/share/` ab,
+schreibt `/etc/sddm.conf.d/10-sencium.conf` (Theme-Auswahl plus
+`InputMethod=qtvirtualkeyboard`, ohne das findet die virtuelle Tastatur des
+Themes ihren Stil nicht) und stellt den Login-Manager ohne Rückfrage um —
+ohne den Wechsel wäre das Theme wirkungslos. Das ist der einzige Schritt
+außerhalb von `$HOME` und der einzige, der root braucht; mit
 `--skip-packages` bleibt er aus. Lässt sich SDDM nicht aktivieren, wird
 `plasmalogin` sofort wiederhergestellt.
 
 Vorher anschauen, ohne irgendwas umzustellen:
 
 ```bash
-sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/sencium-sword
+sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/silent
 ```
 
 Zurück auf den KDE-Greeter:
@@ -253,6 +258,12 @@ Der aktive Cursor `volantes_light_cursors` liegt dagegen fertig im Repo
 (2,8 MB): dessen AUR-Build rendert die Cursor mit Inkscape und stirbt ohne
 D-Bus-Session an einem `Gio::DBus::Error`.
 * Alles Maschinenspezifische: WLAN-Profile, Konten, Caches, `kwalletrc`.
+
+## Geplant
+
+Wallpaper-/Config-/Theme-Switcher mit [Quickshell](https://quickshell.outfoxxed.me/).
+Noch offen, deshalb bisher keine Struktur im Repo dafür — nur als Merkposten
+hier.
 
 ## Manuell nach dem ersten Lauf
 
