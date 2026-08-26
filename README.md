@@ -48,7 +48,7 @@ Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 **Pakete** (`paru`) — Core-Werkzeuge (alacritty, micro, fastfetch, fish,
 Nerd-Font …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`) und die Anwendungen: Firefox, Brave, VS Code, Zed,
-Antigravity, Claude Code, LM Studio, Obsidian, OnlyOffice, Bitwarden,
+Antigravity, Claude Code, Obsidian, OnlyOffice, Bitwarden,
 Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita, Steam,
 Modrinth, Nuvio, FileZilla, NordVPN.
 

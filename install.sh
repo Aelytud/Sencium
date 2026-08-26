@@ -138,7 +138,7 @@ SDDM_THEME="silent"
 PKGS_APPS=(
     firefox brave-bin
     vim zed visual-studio-code-electron-bin claude-code
-    antigravity-ide antigravity-cli lm-studio
+    antigravity-ide antigravity-cli
     obsidian onlyoffice-bin bitwarden
     discord element zapzap
     spotify feishin audacity obs-studio krita
