@@ -28,17 +28,17 @@ Ein Lauf ohne Änderungen meldet einfach „nichts zu tun".
 | `./install.sh save` | Holt den aktuellen System-Stand zurück ins Repo |
 | `./install.sh help` | Alle Optionen |
 
-Alle Rückfragen kommen ganz am Anfang, danach läuft der Rest ohne Zuschauen
-durch: Upstream-Sync der Widgets, `paru -Syu` vorweg, fish als Login-Shell,
-Neustart von plasmashell, Neustart der Maschine am Ende. Jede davon lässt
-sich vorab beantworten (`--sys-update`/`--no-sys-update`,
+Läuft ohne Zuschauen durch, keine Rückfragen — bis auf eine: ob am Ende neu
+gestartet wird (Default: nein). Alles andere läuft mit sinnvollem Default
+(Systemupdate vorweg, fish als Login-Shell, plasmashell-Neustart, Repo-Stand
+der Widgets statt Upstream-Sync), lässt sich aber weiterhin vorab per Flag
+umbiegen (`--sys-update`/`--no-sys-update`,
 `--restart-plasma`/`--no-restart-plasma`, `--reboot`/`--no-reboot`,
-`--login-shell`/`--no-login-shell`, `--update-widgets`), `-y` nimmt überall
-den Default. `./install.sh help` zeigt alles.
+`--login-shell`/`--no-login-shell`, `--update-widgets`). `-y` nimmt auch bei
+der Reboot-Frage den Default. `./install.sh help` zeigt alles.
 
-Nützliche Flags: `-y` (keine Rückfragen), `-n` (dry-run), `--skip-apps`,
-`--skip-packages` (läuft dann ganz ohne sudo), `--skip-widgets`,
-`--skip-configs`.
+Nützliche Flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (läuft
+dann ganz ohne sudo), `--skip-widgets`, `--skip-configs`.
 
 Exitcode 0 wenn alles glattlief, 1 bei Fehlern. `status` meldet 1, sobald
 Repo und System auseinanderlaufen — wie `git diff --exit-code`.
@@ -46,11 +46,15 @@ Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 ## Was installiert wird
 
 **Pakete** (`paru`) — Core-Werkzeuge (alacritty, micro, fastfetch, fish,
-Nerd-Font …), Theming (`tela-icon-theme`, `volantes-cursors`,
-`miku-cursor-theme`) und die Anwendungen: Firefox, Brave, VS Code, Zed,
-Antigravity, Claude Code, Obsidian, OnlyOffice, Bitwarden,
-Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita, Steam,
-Modrinth, Nuvio, FileZilla, NordVPN.
+Nerd-Font, [Geist][5] …), Theming (`tela-icon-theme`, `volantes-cursors`,
+`miku-cursor-theme`, Video-Wallpaper-Unterstützung) und die Anwendungen:
+Firefox, Brave, VS Code, Zed, Antigravity, Claude Code, Obsidian, OnlyOffice,
+Bitwarden, Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita,
+Steam, Modrinth, Nuvio, FileZilla, NordVPN.
+
+In Brave installiert sich die Bitwarden-Extension von selbst — über die
+Chromium-Policy `ExtensionInstallForcelist`
+(`/etc/brave/policies/managed/`), kein manueller Store-Besuch nötig.
 
 **Plasma-Widgets** aus `widgets/` — [nothing-kde-widgets][1] (Uhren,
 Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
@@ -61,6 +65,15 @@ Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
 *BlackGlass* in Plasma; Konsole nutzt das mitgelieferte Profil *Sencium* nur
 noch wegen der Schrift (MesloLGS Nerd Font), ohne eigenes Farbschema.
 *Mulberry* liegt als Plasma-Schema bei, ausgewählt ist es dort nicht.
+*MoeDark* liegt ebenso bei und wird installiert, aktive Fensterdeko ist aber
+Breeze (`kwinrc`) — wer *MoeDark* will, wählt es manuell in den
+Systemeinstellungen unter Fensterdekorationen.
+
+**Schrift** — allgemeine UI-Schrift ist [Geist][5], die Systemschrift von
+Nothing OS 5 (`kdeglobals`: `font`, `menuFont`, `toolBarFont`,
+`smallestReadableFont`). Fest bleibt MesloLGS Nerd Font (`fixed`) und die
+Terminal-Configs — nur die Nerd-Font-Glyphen (Kickoff, Prompt, fastfetch)
+brauchen die Icon-Patches, die Geist nicht hat.
 
 **Shell** — fish mit dem Pure-Prompt. `config/fish/config.fish` ist die
 aufgeräumte Fassung der CachyOS-Shellconfig (Aliasse, `!!`/`!$`, fastfetch
@@ -79,6 +92,7 @@ den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
 [2]: https://github.com/ccatterina/plasmusic-toolbar
 [3]: https://github.com/Letaryat/poor-nothing-kde-widgets
 [4]: https://github.com/uiriansan/SilentSDDM
+[5]: https://vercel.com/font
 
 ## Wie Configs deployed werden
 
@@ -98,13 +112,17 @@ Verzeichnis: in `~/.config/fish` liegen auch `fish_variables` und alles, was
 
 Die fastfetch-Config nutzt das Distributions-Logo, das fastfetch selbst
 erkennt, in dessen normalen Farben — angepasst ist nur das Layout der Module
-rechts daneben (Baumstruktur, Reihenfolge, Format-Strings).
+rechts daneben (Baumstruktur, Reihenfolge, Format-Strings). Die Icons darin
+sind bewusst klassische Font-Awesome-Symbole statt Material-Design-Icons:
+Letztere liegen seit Nerd Fonts v3 in einem eigenen Codepoint-Bereich und
+rendern in vielen Terminals doppelbreit bzw. gar nicht — die alten Symbole
+gibt es seit Nerd Fonts v1 und sitzen zuverlässig in einer Zelle.
 
 **Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
 `plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
 `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`,
-`kglobalshortcutsrc`, `gtk-3.0`/`gtk-4.0/settings.ini`, `xsettingsd.conf`
-und `autostart/bitwarden.desktop`.
+`kglobalshortcutsrc`, `kscreenlockerrc`, `gtk-3.0`/`gtk-4.0/settings.ini`,
+`xsettingsd.conf` und `autostart/bitwarden.desktop`.
 Plasma und `kde-gtk-config` schreiben diese Dateien beim Beenden über
 temp+rename neu — ein Symlink wäre danach kaputt. Der Rückweg ist deshalb
 explizit:
@@ -129,15 +147,24 @@ beendet `plasmashell` deshalb, bevor es
 schreibt, und startet ihn direkt danach wieder. Die alten Panels sind damit
 weg, die aus dem Repo stehen da.
 
-Ob `plasmashell` angefasst werden darf, wird am Anfang gefragt
-(`--no-restart-plasma`). Ein Nein heißt: Panel-Config bleibt außen vor —
-schreiben ohne Neustart würde genau den Zustand herstellen, den der Umweg
-verhindern soll.
+Ob `plasmashell` angefasst werden darf, ist standardmäßig ja
+(`--no-restart-plasma` schaltet es ab). Ein Nein heißt: Panel-Config bleibt
+außen vor — schreiben ohne Neustart würde genau den Zustand herstellen, den
+der Umweg verhindern soll.
 
 Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
 Systray, Uhr) und für jeden Desktop das Wallpaper
 `wallpapers/sky-blossom.png`. Aktuellen Stand vom System ins Repo holen:
 `./install.sh save`.
+
+### Globale Tastenkürzel
+
+`kglobalshortcutsrc` gehört `kglobalaccel` — genau wie `plasmashell` bei den
+Panels hält der Dienst die Kürzel im Speicher, ein reines Überschreiben der
+Datei reicht also nicht (z.B. blieb `Meta+V` für den Clipboard-Verlauf sonst
+auf dem alten Stand hängen). `install.sh` startet `plasma-kglobalaccel`
+deshalb nach dem Schreiben per `systemctl --user try-restart` neu; klappt
+das nicht, hilft nur Ab- und Anmelden — deshalb auch hier `NEEDS_RELOGIN`.
 
 ### Uhr-Widget
 
@@ -185,10 +212,18 @@ installiert deshalb SDDM, legt Theme und Fonts unter `/usr/share/` ab,
 schreibt `/etc/sddm.conf.d/10-sencium.conf` (Theme-Auswahl plus
 `InputMethod=qtvirtualkeyboard`, ohne das findet die virtuelle Tastatur des
 Themes ihren Stil nicht) und stellt den Login-Manager ohne Rückfrage um —
-ohne den Wechsel wäre das Theme wirkungslos. Das ist der einzige Schritt
-außerhalb von `$HOME` und der einzige, der root braucht; mit
-`--skip-packages` bleibt er aus. Lässt sich SDDM nicht aktivieren, wird
-`plasmalogin` sofort wiederhergestellt.
+ohne den Wechsel wäre das Theme wirkungslos. Zusammen mit der
+Bitwarden-Extension-Policy (siehe oben) sind das die einzigen Schritte
+außerhalb von `$HOME`; beide brauchen root und bleiben mit
+`--skip-packages` aus. Lässt sich SDDM nicht aktivieren, wird `plasmalogin`
+sofort wiederhergestellt.
+
+Der Lock-Screen (Sperren/Ruhezustand, ein anderes QML-System als der
+SDDM-Greeter) zeigt denselben Hintergrund wie der Login-Screen —
+`config/kde/kscreenlockerrc` zeigt auf `smoky.jpg` aus dem Theme, damit
+beide zusammenpassen. Die restliche Optik (Uhr, Passwortfeld) bleibt
+Plasma-Standard, das müsste man in Plasmas eigenem Look-and-Feel-Format
+nachbauen — das QML des SDDM-Themes lässt sich nicht direkt wiederverwenden.
 
 Vorher anschauen, ohne irgendwas umzustellen:
 

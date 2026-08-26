@@ -111,10 +111,10 @@ XftAntialias=true
 XftHintStyle=hintslight
 XftSubPixel=none
 fixed=MesloLGS Nerd Font,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-font=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-menuFont=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-smallestReadableFont=Noto Sans Mono,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
-toolBarFont=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+font=Geist,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+menuFont=Geist,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+smallestReadableFont=Geist,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+toolBarFont=Geist,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 
 [Icons]
 Theme=Tela-black

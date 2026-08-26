@@ -29,7 +29,7 @@
         {
             "type": "packages",
             "format": "{pacman} (pacman)",
-            "key": " ├ 󰏖 "
+            "key": " ├  "
         },
         {
             "type": "shell",
@@ -42,11 +42,11 @@
         },
         {
             "type": "wmtheme",
-            "key": " ├ 󰉼 "
+            "key": " ├  "
         },
         {
             "type": "icons",
-            "key": " ├ 󰀻 "
+            "key": " ├  "
         },
         {
             "type": "cursor",
@@ -74,7 +74,7 @@
         {
             "type": "gpu",
             "format": "{vendor} {name} @ {frequency}",
-            "key": " ├ 󰢮 "
+            "key": " ├  "
         },
         {
             "type": "memory",
@@ -82,11 +82,11 @@
         },
         {
             "type": "swap",
-            "key": " ├ 󰓡 "
+            "key": " ├  "
         },
         {
             "type": "disk",
-            "key": " ├ 󰋊 "
+            "key": " ├  "
         },
         {
             "type": "monitor",

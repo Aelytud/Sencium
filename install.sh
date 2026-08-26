@@ -108,7 +108,7 @@ PKGS_CORE=(
     eza bat hwinfo expac
     git jq rsync ripgrep wget unzip openssh
     kde-gtk-config xsettingsd kdeplasma-addons
-    ttf-meslo-nerd noto-fonts noto-fonts-emoji ttf-liberation
+    ttf-meslo-nerd otf-geist noto-fonts noto-fonts-emoji ttf-liberation
     plasma-browser-integration kdeconnect spectacle
 )
 
@@ -116,9 +116,13 @@ PKGS_CORE=(
 # volantes-cursors fehlt hier bewusst: dessen AUR-Build rendert die Cursor mit
 # Inkscape und stirbt ohne D-Bus-Session an einem Gio::DBus::Error. Es ist
 # ausgerechnet der aktive Cursor, also liegt er fertig im Repo (2,8 MB).
+# plasma6-wallpapers-smart-video-wallpaper-reborn bringt Unterstützung für
+# Video-Wallpaper mit — aktiv genutzt wird aktuell keins (Wallpaper ist ein
+# Foto), aber die Option steht damit zur Verfügung.
 PKGS_THEME=(
     tela-icon-theme
     miku-cursor-theme
+    plasma6-wallpapers-smart-video-wallpaper-reborn
 )
 
 # Login-Screen: SDDM plus das, was SilentSDDM selbst als Abhängigkeiten
@@ -179,6 +183,7 @@ COPIES=(
     "config/kde/dolphinrc|.config/dolphinrc"
     "config/kde/konsolerc|.config/konsolerc"
     "config/kde/kglobalshortcutsrc|.config/kglobalshortcutsrc"
+    "config/kde/kscreenlockerrc|.config/kscreenlockerrc"
     "config/gtk/gtk-3.0/settings.ini|.config/gtk-3.0/settings.ini"
     "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
     "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
@@ -199,6 +204,7 @@ BW_SSH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
 TEMPLATED=(
     ".config/plasmarc"
     ".config/plasma-org.kde.plasma.desktop-appletsrc"
+    ".config/kscreenlockerrc"
 )
 
 # Themes: Repo-Verzeichnis -> Ziel unter ~/.local/share
@@ -420,6 +426,38 @@ install_packages() {
         fi
     else
         skip "Login-Shell bereits fish"
+    fi
+}
+
+# ======================================================================
+# Schritt 1b — Bitwarden-Extension für Brave erzwingen
+# ======================================================================
+# Chromium-Bordmittel statt Handarbeit im Browser: Brave liest
+# /etc/brave/policies/managed/*.json beim Start und installiert alles in
+# ExtensionInstallForcelist automatisch, ohne dass der Nutzer je den
+# Chrome Web Store aufrufen muss.
+BW_EXT_ID="nngceckbapebfimnlniiiahkandclblb"
+BW_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
+
+install_brave_bitwarden_extension() {
+    step "Bitwarden-Extension (Brave)"
+
+    if ! command -v brave-browser &>/dev/null; then
+        skip "Brave nicht installiert"
+        return
+    fi
+
+    local conf="/etc/brave/policies/managed/sencium-bitwarden.json"
+    local want; want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
+    if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
+        skip "$conf gesetzt"
+    elif (( DRY_RUN )); then
+        info "dry-run: $conf würde Bitwarden-Extension erzwingen"
+    elif sudo mkdir -p /etc/brave/policies/managed && printf '%s\n' "$want" | sudo tee "$conf" >/dev/null; then
+        ok "$conf"; note "Bitwarden-Extension für Brave erzwungen"
+        info "greift beim nächsten Start von Brave"
+    else
+        err "$conf konnte nicht geschrieben werden"
     fi
 }
 
@@ -697,6 +735,13 @@ deploy_copies() {
             ok "$target"; note "Config gesetzt: $target"
             case "$(basename "$target")" in
                 kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
+                kglobalshortcutsrc)
+                    # kglobalaccel hält Shortcuts im Speicher wie plasmashell
+                    # die Panels — ohne Neustart bleibt z.B. Meta+V (Clipboard-
+                    # Verlauf) auf dem alten Stand. try-restart ist ein No-Op,
+                    # falls der Dienst gerade nicht läuft.
+                    systemctl --user try-restart plasma-kglobalaccel.service &>/dev/null
+                    NEEDS_RELOGIN=1 ;;
             esac
         else
             err "$target fehlgeschlagen"
@@ -1240,7 +1285,7 @@ mode_status() {
 
     step "Pakete"
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_APPS[@]}")
-    local p entry src dst target tmp dir glob pkg id
+    local p entry src dst target tmp dir glob pkg id want
     local -a missing=()
     for p in "${wanted[@]}"; do pacman -Qq "$p" &>/dev/null || missing+=("$p"); done
     if (( ${#missing[@]} )); then
@@ -1331,6 +1376,15 @@ mode_status() {
         warn "Login-Manager ist nicht SDDM"
     fi
 
+    step "Bitwarden-Extension (Brave)"
+    if ! command -v brave-browser &>/dev/null; then
+        skip "Brave nicht installiert"
+    else
+        want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
+        [[ "$(cat /etc/brave/policies/managed/sencium-bitwarden.json 2>/dev/null)" == "$want" ]] \
+            && ok "erzwungen" || warn "Policy fehlt / weicht ab"
+    fi
+
     step "SSH-Agent (Bitwarden)"
     if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
         ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
@@ -1369,57 +1423,29 @@ mode_status() {
 # ======================================================================
 # Modus: setup (Standard)
 # ======================================================================
-# Sämtliche Rückfragen an einer Stelle, vor dem ersten Eingriff. Danach läuft
-# der Lauf ohne Zuschauen durch — auch die Fragen, die erst später relevant
-# werden, sind hier schon beantwortet.
+# Nur noch eine echte Rückfrage: ob am Ende neu gestartet wird. Alles andere
+# läuft mit sinnvollem Default durch, ohne zu fragen — per CLI-Flag lässt
+# sich jeder dieser Defaults weiterhin vorab überschreiben (siehe usage()).
 collect_answers() {
-    if (( UPDATE_WIDGETS == -1 )); then
-        explain "Die Widget-Quellen in widgets/ sind Kopien fremder Repos" \
-                "(nothing-kde-widgets, plasmusic-toolbar, poor-nothing-kde-widgets)."
-        if ask "Vorher frische Stände von Upstream holen?" n; then UPDATE_WIDGETS=1; else UPDATE_WIDGETS=0; fi
-    fi
+    (( UPDATE_WIDGETS == -1 )) && UPDATE_WIDGETS=0
     if (( UPDATE_WIDGETS == 1 )) && widgets_dirty; then
-        printf '\n'
-        warn "widgets/ hat uncommittete Änderungen — der Sync überschreibt sie"
-        ask "Trotzdem von Upstream ziehen?" n || UPDATE_WIDGETS=0
+        warn "widgets/ hat uncommittete Änderungen — Upstream-Sync übersprungen"
+        UPDATE_WIDGETS=0
     fi
 
     if (( SYS_UPDATE == -1 )); then
-        if (( SKIP_PACKAGES )); then
-            SYS_UPDATE=0
-        elif ask "Vorher System aktualisieren (paru -Syu)? Ohne das schlagen neue Pakete oft fehl." y; then
-            SYS_UPDATE=1
-        else
-            SYS_UPDATE=0
-        fi
+        (( SKIP_PACKAGES )) && SYS_UPDATE=0 || SYS_UPDATE=1
     fi
 
     if (( SET_LOGIN_SHELL == -1 )); then
         if (( SKIP_PACKAGES )) || login_shell_is_fish; then
             SET_LOGIN_SHELL=0
-        elif ask "Fish als Login-Shell setzen?" y; then
-            SET_LOGIN_SHELL=1
         else
-            SET_LOGIN_SHELL=0
+            SET_LOGIN_SHELL=1
         fi
     fi
 
-    if (( RESTART_PLASMA == -1 )); then
-        if ! plasmashell_running; then
-            # Nichts zu beenden — die Frage stellt sich gar nicht.
-            RESTART_PLASMA=1
-        else
-            explain "Panel-Layout und Widgets greifen erst nach einem Neustart von" \
-                    "plasmashell. Der Desktop ist dabei ein paar Sekunden leer," \
-                    "Fenster bleiben offen. Ohne Neustart bleibt die Panel-Config" \
-                    "außen vor — sonst stünden alte und neue Panels nebeneinander."
-            if ask "plasmashell während des Laufs neu starten?" y; then
-                RESTART_PLASMA=1
-            else
-                RESTART_PLASMA=0
-            fi
-        fi
-    fi
+    (( RESTART_PLASMA == -1 )) && RESTART_PLASMA=1
 
     if (( DO_REBOOT == -1 )); then
         explain "Login-Screen und eine geänderte Login-Shell greifen erst nach" \
@@ -1447,6 +1473,7 @@ mode_setup() {
     fi
 
     (( SKIP_PACKAGES )) || install_packages
+    (( SKIP_PACKAGES || SKIP_APPS )) || install_brave_bitwarden_extension
     (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
     (( SKIP_WIDGETS )) || install_widgets
     if ! (( SKIP_CONFIGS )); then
@@ -1478,12 +1505,13 @@ sencium — install / update
   ./install.sh status         Zeigt Abweichungen, ändert nichts
   ./install.sh help           Diese Übersicht
 
-Alle Rückfragen kommen ganz am Anfang; danach läuft der Rest ohne
-Zuschauen durch. Jede Frage lässt sich vorab beantworten:
+Läuft ohne Zuschauen durch — einzige Rückfrage ist am Ende, ob neu
+gestartet wird. Jede der sonst automatisch gesetzten Defaults lässt sich
+vorab per Flag überschreiben:
 
-  -y, --yes                   Keine Rückfragen, Defaults nehmen
+  -y, --yes                   Auch die Reboot-Frage nicht stellen (Default: nein)
       --update-widgets        Widget-Quellen vorher von Upstream ziehen
-      --no-update-widgets     Repo-Stand verwenden
+      --no-update-widgets     Repo-Stand verwenden (Default)
       --sys-update            Vorher 'paru -Syu' (Default)
       --no-sys-update         Ohne Systemupdate installieren
       --login-shell           Fish als Login-Shell setzen (Default)
@@ -1492,7 +1520,7 @@ Zuschauen durch. Jede Frage lässt sich vorab beantworten:
       --no-restart-plasma     plasmashell nicht anfassen; die Panel-Config
                               bleibt dann außen vor
       --reboot                Am Ende neu starten
-      --no-reboot             Nicht neu starten (Default)
+      --no-reboot             Nicht neu starten, ohne zu fragen
 
 Weitere Optionen:
       --skip-apps             Nur Core + Theming, keine Anwendungen
@@ -1541,9 +1569,6 @@ while (( $# )); do
     esac
     shift
 done
-
-# --yes ohne explizite Widget-Entscheidung heißt: Repo-Stand verwenden.
-(( ASSUME_YES && UPDATE_WIDGETS == -1 )) && UPDATE_WIDGETS=0
 
 case "$MODE" in
     save)   mode_save ;;
