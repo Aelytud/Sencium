@@ -1,8 +1,18 @@
+[Libinput][10248][262][ASUF1205:00 2808:0106 Mouse]
+PointerAccelerationProfile=1
+
+[Libinput][10248][262][ASUF1205:00 2808:0106 Touchpad]
+NaturalScroll=true
+PointerAccelerationProfile=1
+
 [Libinput][2][7][SynPS/2 Synaptics TouchPad]
 NaturalScroll=true
 
 [Libinput][20812][34897][c̪USB Keyboardȉ USB Keyboardȉ Mouse]
 PointerAcceleration=-0.940
+PointerAccelerationProfile=1
+
+[Libinput][2821][6582][ASUSTek Computer Inc. N-KEY Device]
 PointerAccelerationProfile=1
 
 [Libinput][6940][7085][Corsair CORSAIR K60 RGB PRO Low Profile Mechanical Gaming Keyboard]

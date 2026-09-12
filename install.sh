@@ -140,7 +140,7 @@ SDDM_THEME="silent"
 
 # Apps, die auf diesem Setup manuell dazuinstalliert wurden.
 PKGS_APPS=(
-    firefox brave-bin
+    firefox brave-bin thunderbird
     vim zed visual-studio-code-electron-bin claude-code
     antigravity-ide antigravity-cli
     obsidian onlyoffice-bin bitwarden
@@ -442,7 +442,7 @@ BW_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
 install_brave_bitwarden_extension() {
     step "Bitwarden-Extension (Brave)"
 
-    if ! command -v brave-browser &>/dev/null; then
+    if ! command -v brave &>/dev/null; then
         skip "Brave nicht installiert"
         return
     fi
@@ -458,6 +458,43 @@ install_brave_bitwarden_extension() {
         info "greift beim nächsten Start von Brave"
     else
         err "$conf konnte nicht geschrieben werden"
+    fi
+}
+
+# ======================================================================
+# Schritt 1c — Standardanwendungen (Browser, Mail)
+# ======================================================================
+# xdg-settings kennt nur den Browser; den Mail-Client (und den Browser ein
+# zweites Mal, für Programme, die an xdg-settings vorbei direkt die Mimetypes
+# aus mimeapps.list lesen) setzt xdg-mime.
+set_default_apps() {
+    step "Standardanwendungen"
+
+    if command -v brave &>/dev/null; then
+        if [[ "$(xdg-settings get default-web-browser 2>/dev/null)" == "brave-browser.desktop" ]]; then
+            skip "Brave ist schon Standardbrowser"
+        elif (( DRY_RUN )); then
+            info "dry-run: Brave würde Standardbrowser werden"
+        else
+            xdg-settings set default-web-browser brave-browser.desktop
+            xdg-mime default brave-browser.desktop text/html x-scheme-handler/http x-scheme-handler/https
+            ok "Brave als Standardbrowser gesetzt"; note "Brave als Standardbrowser gesetzt"
+        fi
+    else
+        skip "Brave nicht installiert"
+    fi
+
+    if command -v thunderbird &>/dev/null; then
+        if [[ "$(xdg-mime query default x-scheme-handler/mailto 2>/dev/null)" == "thunderbird.desktop" ]]; then
+            skip "Thunderbird ist schon Standard-Mailclient"
+        elif (( DRY_RUN )); then
+            info "dry-run: Thunderbird würde Standard-Mailclient werden"
+        else
+            xdg-mime default thunderbird.desktop x-scheme-handler/mailto message/rfc822
+            ok "Thunderbird als Standard-Mailclient gesetzt"; note "Thunderbird als Standard-Mailclient gesetzt"
+        fi
+    else
+        skip "Thunderbird nicht installiert"
     fi
 }
 
@@ -843,98 +880,15 @@ GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeybo
 }
 
 # ======================================================================
-# Schritt 5b2 — Uhr-Widget positionieren
-# ======================================================================
-# Die große Uhr soll immer knapp unter dem oberen Rand in der Mitte ihres
-# Screens sitzen. Plasma speichert die Position aber absolut und pro
-# Auflösung ("ItemGeometries-1920x1200"), eine feste Zahl im Repo wäre also
-# nur für genau diesen Monitor richtig. Deshalb wird sie hier gerechnet:
-# Bildschirmgröße von KWin holen, waagerecht zentrieren, CLOCK_TOP_MARGIN
-# von oben. Läuft nach deploy_copies, solange plasmashell noch steht.
-CLOCK_PLUGIN="com.jaxparrow07.nothingkdewidgets.digitalclocklarge"
-CLOCK_TOP_MARGIN=80
-
-place_clock_widget() {
-    step "Uhr-Widget"
-
-    local rc="$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc"
-    [[ -f "$rc" ]] || { skip "keine Panel-Config im System"; return; }
-    for t in kscreen-doctor jq kwriteconfig6; do
-        command -v "$t" &>/dev/null || { warn "$t fehlt — Uhr bleibt, wo sie ist"; return; }
-    done
-
-    # Containment und Applet-Nummer aus der Datei lesen, statt sie im Script
-    # festzunageln: beides vergibt Plasma selbst neu, sobald das Widget einmal
-    # neu gesetzt wird.
-    local containment applet
-    read -r containment applet < <(awk -F'[][]' -v plug="plugin=$CLOCK_PLUGIN" '
-        /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]$/ { c = $4; a = $8; next }
-        $0 == plug && c != "" { print c, a; exit }
-        /^\[/ { if ($0 !~ /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]/) { c = ""; a = "" } }
-    ' "$rc")
-    if [[ -z "${containment:-}" || -z "${applet:-}" ]]; then
-        skip "kein $CLOCK_PLUGIN in der Panel-Config"
-        return
-    fi
-
-    # Plasma zählt Screens in der Reihenfolge der KScreen-Priorität:
-    # Screen 0 ist der primäre, also priority 1.
-    local screen prio geom w h
-    screen="$(kreadconfig6 --file "$rc" --group Containments --group "$containment" --key lastScreen 2>/dev/null)"
-    [[ "$screen" =~ ^[0-9]+$ ]] || screen=0
-    prio=$(( screen + 1 ))
-    geom="$(kscreen-doctor -j 2>/dev/null \
-        | jq -r --argjson p "$prio" '
-            [.outputs[] | select(.enabled)] as $o
-            | (($o[] | select(.priority == $p)) // ($o | sort_by(.priority)[0]))
-            | "\(.size.width) \(.size.height)"' 2>/dev/null)"
-    read -r w h <<<"$geom"
-    if [[ ! "$w" =~ ^[0-9]+$ || ! "$h" =~ ^[0-9]+$ ]]; then
-        warn "Bildschirmgröße nicht ermittelbar — Uhr bleibt, wo sie ist"
-        return
-    fi
-
-    # Breite und Höhe des Widgets aus dem bestehenden Eintrag übernehmen —
-    # nur die Position wird gerechnet.
-    local current cw=400 ch=208
-    current="$(kreadconfig6 --file "$rc" --group Containments --group "$containment" \
-                 --key ItemGeometriesHorizontal 2>/dev/null)"
-    if [[ "$current" =~ Applet-$applet:[0-9-]+,[0-9-]+,([0-9]+),([0-9]+), ]]; then
-        cw="${BASH_REMATCH[1]}"; ch="${BASH_REMATCH[2]}"
-    fi
-
-    local x=$(( (w - cw) / 2 )) y=$CLOCK_TOP_MARGIN
-    (( x < 0 )) && x=0
-    local value="Applet-$applet:$x,$y,$cw,$ch,0;"
-
-    if [[ "$current" == "$value" ]]; then
-        skip "sitzt schon mittig oben (${w}x${h})"
-        return
-    fi
-    if (( DRY_RUN )); then
-        info "dry-run: Uhr → $x,$y auf ${w}x${h}"
-        return
-    fi
-
-    # Beide Schlüssel: den auflösungsspezifischen für diesen Monitor und den
-    # allgemeinen, den Plasma nimmt, wenn es den ersten nicht gibt.
-    local key
-    for key in "ItemGeometries-${w}x${h}" ItemGeometriesHorizontal; do
-        kwriteconfig6 --file "$rc" --group Containments --group "$containment" \
-            --key "$key" "$value"
-    done
-    ok "Uhr mittig oben auf Screen $screen (${w}x${h})"
-    note "Uhr-Widget positioniert"
-}
-
-# ======================================================================
-# Schritt 5c — Zeigerbeschleunigung
+# Schritt 5c — Zeigerbeschleunigung & Scrollrichtung
 # ======================================================================
 # Der Zeiger soll der Hand folgen, nicht der Geschwindigkeit: Profil "flat"
-# statt "adaptiv". KDE kennt dafür keinen globalen Schalter — die Einstellung
-# hängt unter Wayland an Hersteller-ID, Produkt-ID und Gerätenamen. Eine
-# Geräteliste im Repo wäre also nur für genau diese Maschine richtig, deshalb
-# fragen wir KWin zur Laufzeit nach den tatsächlich angeschlossenen Zeigern.
+# statt "adaptiv". Das Touchpad soll zusätzlich natürlich scrollen (Inhalt
+# folgt den Fingern, wie auf dem Handy). KDE kennt dafür keinen globalen
+# Schalter — die Einstellung hängt unter Wayland an Hersteller-ID, Produkt-ID
+# und Gerätenamen. Eine Geräteliste im Repo wäre also nur für genau diese
+# Maschine richtig, deshalb fragen wir KWin zur Laufzeit nach den tatsächlich
+# angeschlossenen Zeigern.
 #
 # Geschrieben wird bewusst doppelt: kwriteconfig6 für die Datei, D-Bus für die
 # laufende Sitzung. KWin schreibt zwar selbst nach kcminputrc, aber nur wenn
@@ -953,7 +907,7 @@ kwin_input_prop() {
 }
 
 apply_pointer_settings() {
-    step "Zeigerbeschleunigung"
+    step "Zeigerbeschleunigung & Scrollrichtung"
 
     if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
         skip "keine laufende Sitzung — greift beim nächsten Lauf im Desktop"
@@ -982,11 +936,23 @@ apply_pointer_settings() {
         name="$(kwin_input_prop "$dev" name)"
         ((seen++))
 
+        # Nur fürs Touchpad — bei einer Maus liefe das Mausrad sonst verkehrt
+        # herum, das will hier niemand.
+        local is_touchpad=0
+        [[ "$name" == *[Tt]ouchpad* && "$(kwin_input_prop "$dev" supportsNaturalScroll)" == true ]] && is_touchpad=1
+
         if (( DRY_RUN )); then
             if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
                 skip "$name: schon ohne Beschleunigung"
             else
                 info "dry-run: $name → ohne Beschleunigung"
+            fi
+            if (( is_touchpad )); then
+                if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
+                    skip "$name: scrollt schon natürlich"
+                else
+                    info "dry-run: $name → natürliche Scrollrichtung"
+                fi
             fi
             continue
         fi
@@ -999,9 +965,7 @@ apply_pointer_settings() {
 
         if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
             skip "$name: schon ohne Beschleunigung"
-            continue
-        fi
-        if gdbus call --session --dest org.kde.KWin \
+        elif gdbus call --session --dest org.kde.KWin \
              --object-path "/org/kde/KWin/InputDevice/$dev" \
              --method org.freedesktop.DBus.Properties.Set \
              org.kde.KWin.InputDevice pointerAccelerationProfileFlat "<true>" &>/dev/null; then
@@ -1010,6 +974,23 @@ apply_pointer_settings() {
             ((touched++))
         else
             err "$name: Beschleunigung ließ sich nicht abschalten"
+        fi
+
+        (( is_touchpad )) || continue
+        kwriteconfig6 --file kcminputrc \
+            --group Libinput --group "$vendor" --group "$product" --group "$name" \
+            --key NaturalScroll true
+        if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
+            skip "$name: scrollt schon natürlich"
+        elif gdbus call --session --dest org.kde.KWin \
+             --object-path "/org/kde/KWin/InputDevice/$dev" \
+             --method org.freedesktop.DBus.Properties.Set \
+             org.kde.KWin.InputDevice naturalScroll "<true>" &>/dev/null; then
+            ok "$name: natürliche Scrollrichtung"
+            note "Natürliche Scrollrichtung: $name"
+            ((touched++))
+        else
+            err "$name: Scrollrichtung ließ sich nicht umstellen"
         fi
     done
 
@@ -1377,7 +1358,7 @@ mode_status() {
     fi
 
     step "Bitwarden-Extension (Brave)"
-    if ! command -v brave-browser &>/dev/null; then
+    if ! command -v brave &>/dev/null; then
         skip "Brave nicht installiert"
     else
         want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
@@ -1474,13 +1455,13 @@ mode_setup() {
 
     (( SKIP_PACKAGES )) || install_packages
     (( SKIP_PACKAGES || SKIP_APPS )) || install_brave_bitwarden_extension
+    (( SKIP_PACKAGES || SKIP_APPS )) || set_default_apps
     (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
     (( SKIP_WIDGETS )) || install_widgets
     if ! (( SKIP_CONFIGS )); then
         install_themes
         deploy_links
         deploy_copies
-        place_clock_widget
         apply_pointer_settings
     fi
     # Muss vor allem stehen, was plasmashell braucht (das Wallpaper spricht

@@ -15,7 +15,15 @@ BottomRight=ShowDesktop
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
+[Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][c428a789-28cf-401d-a3b0-f3a319fa3400]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][994afc76-6274-4c34-83f6-1824429d8e3c]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][c428a789-28cf-401d-a3b0-f3a319fa3400]
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
@@ -23,8 +31,12 @@ tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"wi
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
+[Tiling][c42d90a1-8e23-429f-91cd-0285e901e56d][c428a789-28cf-401d-a3b0-f3a319fa3400]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Xwayland]
-Scale=1
+Scale=1.25
 
 [org.kde.kdecoration2]
 library=org.kde.breeze

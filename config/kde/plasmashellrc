@@ -1,7 +1,3 @@
-[PlasmaTransientsConfig]
-popupHeight=400
-popupWidth=560
-
 [PlasmaViews][Panel 46]
 floating=1
 panelLengthMode=0

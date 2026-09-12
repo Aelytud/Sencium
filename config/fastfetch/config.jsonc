@@ -20,11 +20,11 @@
         "break",
          {
             "type": "os",
-            "key": "OS   "
+            "key": "OS  "
         },
         {
             "type": "kernel",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "packages",
@@ -33,12 +33,12 @@
         },
         {
             "type": "shell",
-            "key": " └  "
+            "key": " └  "
         },
         "break",
         {
             "type": "wm",
-            "key": "WM   "
+            "key": "WM  "
         },
         {
             "type": "wmtheme",
@@ -50,26 +50,26 @@
         },
         {
             "type": "cursor",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "terminal",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "terminalfont",
-            "key": " └  "
+            "key": " └  "
         },
         "break",
         {
             "type": "host",
             "format": "{vendor} {family} Type {name}",
-            "key": "PC   "
+            "key": "PC  "
         },
         {
             "type": "cpu",
             "format": "{name} ({cores-logical}) @ {freq-max}",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "gpu",
@@ -78,7 +78,7 @@
         },
         {
             "type": "memory",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "swap",
@@ -90,7 +90,7 @@
         },
         {
             "type": "monitor",
-            "key": " └  "
+            "key": " └  "
         },
         "break",
         "break",

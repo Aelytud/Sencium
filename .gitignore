@@ -1,15 +1,13 @@
-# Backups
 *.bak
 *.orig
 
-# Editor-/OS-Kram
 .DS_Store
 *.swp
 *~
 .vscode/
 .idea/
 
-# Build-Ausgaben der fremden Widget-Repos (werden nicht gebraucht,
-# die Plasmoid-Ordner werden direkt installiert)
 widgets/nothing-kde-widgets/2-packaged/*.plasmoid
 widgets/plasmusic-toolbar/dist/
+
+wallpapers/Dynamic/

@@ -48,13 +48,16 @@ Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 **Pakete** (`paru`) — Core-Werkzeuge (alacritty, micro, fastfetch, fish,
 Nerd-Font, [Geist][5] …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`, Video-Wallpaper-Unterstützung) und die Anwendungen:
-Firefox, Brave, VS Code, Zed, Antigravity, Claude Code, Obsidian, OnlyOffice,
-Bitwarden, Discord, Element, ZapZap, Spotify, Feishin, Audacity, OBS, Krita,
-Steam, Modrinth, Nuvio, FileZilla, NordVPN.
+Firefox, Brave, Thunderbird, VS Code, Zed, Antigravity, Claude Code, Obsidian,
+OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify, Feishin, Audacity,
+OBS, Krita, Steam, Modrinth, Nuvio, FileZilla, NordVPN.
 
 In Brave installiert sich die Bitwarden-Extension von selbst — über die
 Chromium-Policy `ExtensionInstallForcelist`
-(`/etc/brave/policies/managed/`), kein manueller Store-Besuch nötig.
+(`/etc/brave/policies/managed/`), kein manueller Store-Besuch nötig. Brave
+wird außerdem Standardbrowser (`xdg-settings`/`xdg-mime`) und Thunderbird
+Standard-Mailclient (`xdg-mime`, `x-scheme-handler/mailto` +
+`message/rfc822`).
 
 **Plasma-Widgets** aus `widgets/` — [nothing-kde-widgets][1] (Uhren,
 Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
@@ -154,7 +157,7 @@ der Umweg verhindern soll.
 
 Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
 Systray, Uhr) und für jeden Desktop das Wallpaper
-`wallpapers/sky-blossom.png`. Aktuellen Stand vom System ins Repo holen:
+`wallpapers/crashed-spaceship-dark.jpeg`. Aktuellen Stand vom System ins Repo holen:
 `./install.sh save`.
 
 ### Globale Tastenkürzel
@@ -165,17 +168,6 @@ Datei reicht also nicht (z.B. blieb `Meta+V` für den Clipboard-Verlauf sonst
 auf dem alten Stand hängen). `install.sh` startet `plasma-kglobalaccel`
 deshalb nach dem Schreiben per `systemctl --user try-restart` neu; klappt
 das nicht, hilft nur Ab- und Anmelden — deshalb auch hier `NEEDS_RELOGIN`.
-
-### Uhr-Widget
-
-Die große Uhr (`digitalclocklarge`) soll immer knapp unter dem oberen Rand
-in der Mitte sitzen. Plasma speichert Widget-Positionen aber absolut und pro
-Auflösung (`ItemGeometries-1920x1200=…`) — eine feste Zahl im Repo wäre nur
-für genau diesen Monitor richtig. `install.sh` rechnet sie deshalb beim
-Deployen aus: Bildschirmgröße von KWin holen (`kscreen-doctor`), waagerecht
-zentrieren, 80 px von oben. Containment- und Applet-Nummer liest es aus der
-Datei, statt sie fest zu verdrahten — Plasma vergibt beide neu, sobald das
-Widget einmal neu gesetzt wird.
 
 ### Pfad-Platzhalter
 
