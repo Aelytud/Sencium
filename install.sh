@@ -84,14 +84,14 @@ explain() {
 }
 
 banner() {
-    # Dot-Matrix im Nothing-Stil, passend zum fastfetch-Logo.
+    # figlet-Schrift "speed" in voller Breite (figlet -W -f speed SENCIUM).
     printf '\n%s' "$B"
     cat <<'EOF'
-  ●●●●●  ●●●●●  ●   ●  ●●●●●  ●●●●●  ●   ●  ●   ●
-  ●      ●      ●●  ●  ●        ●    ●   ●  ●● ●●
-  ●●●●●  ●●●●   ● ● ●  ●        ●    ●   ●  ● ● ●
-      ●  ●      ●  ●●  ●        ●    ●   ●  ●   ●
-  ●●●●●  ●●●●●  ●   ●  ●●●●●  ●●●●●  ●●●●●  ●   ●
+  _______________________   ________________________  ________  ___
+  __  ___/___  ____/___  | / /__  ____/____  _/__  / / /___   |/  /
+  _____ \ __  __/   __   |/ / _  /      __  /  _  / / / __  /|_/ /
+  ____/ / _  /___   _  /|  /  / /___   __/ /   / /_/ /  _  /  / /
+  /____/  /_____/   /_/ |_/   \____/   /___/   \____/   /_/  /_/
 EOF
     printf '%s' "$R"
     printf '%s  dotfiles · CachyOS + KDE Plasma 6%s\n\n' "$DIM" "$R"
@@ -1137,6 +1137,89 @@ $end"
 }
 
 # ======================================================================
+# Schritt 7b — Helium: Autofill-Shortcut & Hintergrund
+# ======================================================================
+# Beides lebt im Profil statt in einer Config-Datei. Helium schreibt
+# Preferences beim Beenden komplett neu — eine Änderung unter dem laufenden
+# Browser wäre gleich wieder weg, also nur bei geschlossenem Helium.
+# Bitwarden schlägt Ctrl+Shift+L für Autofill vor, Helium übernimmt den
+# Vorschlag aber nicht und lässt die Taste leer. Unter Linux schützt Chromium
+# diese Einträge nicht per MAC (Secure Preferences), direkt setzen geht also.
+HELIUM_PROFILE="$HOME/.config/net.imput.helium/Default"
+HELIUM_BG="wallpapers/Static/cubes-teal-magenta.jpg"
+HELIUM_AUTOFILL_KEY="linux:Ctrl+Shift+L"
+
+helium_prefs_ok() {
+    jq -e --arg id "$BW_EXT_ID" --arg key "$HELIUM_AUTOFILL_KEY" '
+        .ntp.custom_background_local_to_device == true
+        and (.extensions.commands[$key] // {} | .command_name == "autofill_login" and .extension == $id)
+        and ([.extensions.commands // {} | .[] | select(.extension == $id and .command_name == "autofill_login")] | length == 1)
+    ' "$HELIUM_PROFILE/Preferences" &>/dev/null
+}
+
+# Preferences so ausgeben, wie sie nach dem Schritt aussehen soll: eine
+# eventuell anders belegte Autofill-Taste fliegt raus, Ctrl+Shift+L kommt rein.
+helium_prefs_filter() {
+    jq -c --arg id "$BW_EXT_ID" --arg key "$HELIUM_AUTOFILL_KEY" '
+        .ntp.custom_background_local_to_device = true
+        | .extensions.commands = ((.extensions.commands // {})
+            | with_entries(select(.value.extension != $id or .value.command_name != "autofill_login"))
+            | .[$key] = {command_name: "autofill_login", extension: $id, global: false})
+    ' "$HELIUM_PROFILE/Preferences"
+}
+
+setup_helium_profile() {
+    step "Helium (Autofill-Shortcut, Hintergrund)"
+
+    if ! command -v helium-browser &>/dev/null; then
+        skip "Helium nicht installiert"; return
+    fi
+    if [[ ! -f "$HELIUM_PROFILE/Preferences" ]]; then
+        skip "noch kein Helium-Profil — Helium einmal starten, dann ./install.sh erneut"
+        return
+    fi
+    command -v jq &>/dev/null || { warn "jq fehlt — Helium-Profil unverändert"; return; }
+
+    local src="$SENCIUM_DIR/$HELIUM_BG" bg_ok=1 prefs_ok=1 tmp
+    [[ -f "$src" ]] || { warn "$HELIUM_BG fehlt im Repo"; return; }
+    cmp -s "$src" "$HELIUM_PROFILE/background.jpg" || bg_ok=0
+    helium_prefs_ok || prefs_ok=0
+
+    if (( bg_ok && prefs_ok )); then
+        skip "Ctrl+Shift+L und Hintergrund bereits gesetzt"; return
+    fi
+    if (( DRY_RUN )); then
+        (( bg_ok ))    || info "dry-run: Hintergrund würde gesetzt"
+        (( prefs_ok )) || info "dry-run: Ctrl+Shift+L → Bitwarden-Autofill"
+        return
+    fi
+    if pgrep -x helium &>/dev/null; then
+        warn "Helium läuft — Profil unverändert. Helium schließen, dann ./install.sh erneut"
+        return
+    fi
+
+    if (( ! bg_ok )); then
+        backup_file "$HELIUM_PROFILE/background.jpg" || return
+        if install -m 600 "$src" "$HELIUM_PROFILE/background.jpg"; then
+            ok "Hintergrund gesetzt"; note "Helium-Hintergrund gesetzt"
+        else
+            err "Helium-Hintergrund konnte nicht kopiert werden"
+        fi
+    fi
+    if (( ! prefs_ok )); then
+        backup_file "$HELIUM_PROFILE/Preferences" || return
+        tmp="$(mktemp)"
+        if helium_prefs_filter > "$tmp" && [[ -s "$tmp" ]] \
+           && install -m 600 "$tmp" "$HELIUM_PROFILE/Preferences"; then
+            ok "Ctrl+Shift+L → Bitwarden-Autofill"; note "Helium: Ctrl+Shift+L für Bitwarden-Autofill"
+        else
+            err "Helium-Preferences konnten nicht geschrieben werden"
+        fi
+        rm -f "$tmp"
+    fi
+}
+
+# ======================================================================
 # Schritt 8 — Nachbereitung
 # ======================================================================
 finish() {
@@ -1251,6 +1334,16 @@ mode_save() {
             cp -f "$src" "$f" && { ok "$(basename "$f")"; ((changed++)); }
         done
     done
+
+    # Helium-Hintergrund: liegt im Profil, nicht in einer Config-Datei.
+    src="$HELIUM_PROFILE/background.jpg"; dst="$SENCIUM_DIR/$HELIUM_BG"
+    if [[ -f "$src" ]] && ! cmp -s "$src" "$dst"; then
+        if (( DRY_RUN )); then
+            info "dry-run: Helium-Hintergrund würde übernommen"
+        else
+            cp -f "$src" "$dst" && { ok "Helium-Hintergrund"; ((changed++)); }
+        fi
+    fi
 
     printf '\n'
     if (( changed )); then
@@ -1373,6 +1466,18 @@ mode_status() {
             && ok "erzwungen" || warn "Policy fehlt / weicht ab"
     fi
 
+    step "Helium"
+    if ! command -v helium-browser &>/dev/null; then
+        skip "Helium nicht installiert"
+    elif [[ ! -f "$HELIUM_PROFILE/Preferences" ]]; then
+        warn "noch kein Helium-Profil"
+    else
+        helium_prefs_ok && ok "Ctrl+Shift+L → Bitwarden-Autofill" \
+            || warn "Ctrl+Shift+L nicht auf Bitwarden-Autofill"
+        cmp -s "$SENCIUM_DIR/$HELIUM_BG" "$HELIUM_PROFILE/background.jpg" \
+            && ok "Hintergrund wie im Repo" || warn "Hintergrund weicht ab"
+    fi
+
     step "SSH-Agent (Bitwarden)"
     if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
         ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
@@ -1480,6 +1585,7 @@ mode_setup() {
         (( SKIP_PACKAGES )) || install_sddm_theme
         apply_wallpaper
         setup_ssh_agent
+        setup_helium_profile
     fi
     finish
 }

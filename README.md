@@ -112,6 +112,14 @@ Repo: dort stecken Cookies, Verlauf und Logins. Was Helium an Einrichtung
 braucht — Bitwarden-Extension, Standardbrowser, Platz in der Taskleiste —
 setzt `install.sh` bzw. die KDE-Configs.
 
+Zwei Dinge aus dem Profil setzt `install.sh` trotzdem gezielt: den
+Neuer-Tab-Hintergrund (`wallpapers/Static/cubes-teal-magenta.jpg` →
+`background.jpg`) und `Ctrl+Shift+L` für Bitwardens Autofill. Bitwarden
+schlägt die Taste zwar vor, Helium lässt sie aber leer. Weil Helium seine
+`Preferences` beim Beenden neu schreibt, passiert das nur bei geschlossenem
+Browser — sonst gibt es eine Warnung und der nächste Lauf holt es nach.
+`save` holt einen geänderten Hintergrund zurück ins Repo.
+
 Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
 im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
 und nennt sie beim Namen, bevor es etwas anfasst.
