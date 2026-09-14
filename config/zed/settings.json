@@ -1,0 +1,48 @@
+// Zed settings
+//
+// For information on how to configure Zed, see the Zed
+// documentation: https://zed.dev/docs/configuring-zed
+//
+// To see all of Zed's default settings without changing your
+// custom settings, run `zed: open default settings` from the
+// command palette (cmd-shift-p / ctrl-shift-p)
+{
+  "icon_theme": "Zed (Default)",
+  // Panel-Layout wie VS Code: Seitenleiste links, Chat rechts, Terminal/Debug unten
+  "project_panel": { "dock": "left", "starts_open": true },
+  "outline_panel": { "dock": "left" },
+  "git_panel": { "dock": "left" },
+  "collaboration_panel": { "dock": "left" },
+  "terminal": { "dock": "bottom", "starts_open": true },
+  "debugger": { "dock": "bottom" },
+  "agent": {
+    "dock": "right",
+    "default_model": {
+      "provider": "lmstudio",
+      "model": "google/gemma-4-e4b",
+      "enable_thinking": false
+    },
+    "favorite_models": [],
+    "model_parameters": []
+  },
+  "language_models": {
+    "lmstudio": {
+      "api_url": "http://127.0.0.1:1234/api/v0"
+    }
+  },
+  "telemetry": {
+    "diagnostics": true,
+    "metrics": false
+  },
+  "session": {
+    "trust_all_worktrees": true
+  },
+  "vim_mode": false,
+  "ui_font_size": 16,
+  "buffer_font_size": 15,
+  "theme": {
+    "mode": "system",
+    "light": "Ayu Light",
+    "dark": "One Dark",
+  },
+}

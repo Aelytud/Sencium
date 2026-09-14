@@ -140,7 +140,7 @@ SDDM_THEME="silent"
 
 # Apps, die auf diesem Setup manuell dazuinstalliert wurden.
 PKGS_APPS=(
-    firefox brave-bin thunderbird
+    firefox helium-browser-bin thunderbird
     vim zed visual-studio-code-electron-bin claude-code
     antigravity-ide antigravity-cli
     obsidian onlyoffice-bin bitwarden
@@ -166,6 +166,11 @@ LINKS=(
     "config/micro|.config/micro"
     "config/fastfetch|.config/fastfetch"
     "config/fish/config.fish|.config/fish/config.fish"
+    # Ganzes Verzeichnis statt settings.json allein: Zed speichert über
+    # temp+rename, ein Symlink auf die Datei wäre danach weg. Innerhalb eines
+    # verlinkten Verzeichnisses ist das egal — und keymap.json, tasks.json &
+    # Co. landen später automatisch mit im Repo.
+    "config/zed|.config/zed"
 )
 
 # KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
@@ -430,34 +435,36 @@ install_packages() {
 }
 
 # ======================================================================
-# Schritt 1b — Bitwarden-Extension für Brave erzwingen
+# Schritt 1b — Bitwarden-Extension für Helium erzwingen
 # ======================================================================
-# Chromium-Bordmittel statt Handarbeit im Browser: Brave liest
-# /etc/brave/policies/managed/*.json beim Start und installiert alles in
+# Chromium-Bordmittel statt Handarbeit im Browser: Helium ist nicht
+# umgebrandet, was Policies angeht — es liest wie Chromium
+# /etc/chromium/policies/managed/*.json beim Start und installiert alles in
 # ExtensionInstallForcelist automatisch, ohne dass der Nutzer je den
-# Chrome Web Store aufrufen muss.
+# Chrome Web Store aufrufen muss. Ein installiertes Chromium läse dieselbe
+# Datei mit, was hier nicht stört.
 BW_EXT_ID="nngceckbapebfimnlniiiahkandclblb"
 BW_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
+BW_POLICY="/etc/chromium/policies/managed/sencium-bitwarden.json"
 
-install_brave_bitwarden_extension() {
-    step "Bitwarden-Extension (Brave)"
+install_helium_bitwarden_extension() {
+    step "Bitwarden-Extension (Helium)"
 
-    if ! command -v brave &>/dev/null; then
-        skip "Brave nicht installiert"
+    if ! command -v helium-browser &>/dev/null; then
+        skip "Helium nicht installiert"
         return
     fi
 
-    local conf="/etc/brave/policies/managed/sencium-bitwarden.json"
     local want; want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
-    if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
-        skip "$conf gesetzt"
+    if [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]]; then
+        skip "$BW_POLICY gesetzt"
     elif (( DRY_RUN )); then
-        info "dry-run: $conf würde Bitwarden-Extension erzwingen"
-    elif sudo mkdir -p /etc/brave/policies/managed && printf '%s\n' "$want" | sudo tee "$conf" >/dev/null; then
-        ok "$conf"; note "Bitwarden-Extension für Brave erzwungen"
-        info "greift beim nächsten Start von Brave"
+        info "dry-run: $BW_POLICY würde Bitwarden-Extension erzwingen"
+    elif sudo mkdir -p "$(dirname "$BW_POLICY")" && printf '%s\n' "$want" | sudo tee "$BW_POLICY" >/dev/null; then
+        ok "$BW_POLICY"; note "Bitwarden-Extension für Helium erzwungen"
+        info "greift beim nächsten Start von Helium"
     else
-        err "$conf konnte nicht geschrieben werden"
+        err "$BW_POLICY konnte nicht geschrieben werden"
     fi
 }
 
@@ -470,18 +477,18 @@ install_brave_bitwarden_extension() {
 set_default_apps() {
     step "Standardanwendungen"
 
-    if command -v brave &>/dev/null; then
-        if [[ "$(xdg-settings get default-web-browser 2>/dev/null)" == "brave-browser.desktop" ]]; then
-            skip "Brave ist schon Standardbrowser"
+    if command -v helium-browser &>/dev/null; then
+        if [[ "$(xdg-settings get default-web-browser 2>/dev/null)" == "helium.desktop" ]]; then
+            skip "Helium ist schon Standardbrowser"
         elif (( DRY_RUN )); then
-            info "dry-run: Brave würde Standardbrowser werden"
+            info "dry-run: Helium würde Standardbrowser werden"
         else
-            xdg-settings set default-web-browser brave-browser.desktop
-            xdg-mime default brave-browser.desktop text/html x-scheme-handler/http x-scheme-handler/https
-            ok "Brave als Standardbrowser gesetzt"; note "Brave als Standardbrowser gesetzt"
+            xdg-settings set default-web-browser helium.desktop
+            xdg-mime default helium.desktop text/html x-scheme-handler/http x-scheme-handler/https
+            ok "Helium als Standardbrowser gesetzt"; note "Helium als Standardbrowser gesetzt"
         fi
     else
-        skip "Brave nicht installiert"
+        skip "Helium nicht installiert"
     fi
 
     if command -v thunderbird &>/dev/null; then
@@ -1253,7 +1260,7 @@ mode_save() {
         ok "Repo war bereits auf dem Stand des Systems."
     fi
     printf '\n'
-    say "${DIM}Hinweis: verlinkte Configs (alacritty, micro, fastfetch, fish)"
+    say "${DIM}Hinweis: verlinkte Configs (alacritty, micro, fastfetch, fish, zed)"
     say "liegen ohnehin im Repo und brauchen kein save.${R}"
 }
 
@@ -1357,12 +1364,12 @@ mode_status() {
         warn "Login-Manager ist nicht SDDM"
     fi
 
-    step "Bitwarden-Extension (Brave)"
-    if ! command -v brave &>/dev/null; then
-        skip "Brave nicht installiert"
+    step "Bitwarden-Extension (Helium)"
+    if ! command -v helium-browser &>/dev/null; then
+        skip "Helium nicht installiert"
     else
         want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
-        [[ "$(cat /etc/brave/policies/managed/sencium-bitwarden.json 2>/dev/null)" == "$want" ]] \
+        [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]] \
             && ok "erzwungen" || warn "Policy fehlt / weicht ab"
     fi
 
@@ -1454,7 +1461,7 @@ mode_setup() {
     fi
 
     (( SKIP_PACKAGES )) || install_packages
-    (( SKIP_PACKAGES || SKIP_APPS )) || install_brave_bitwarden_extension
+    (( SKIP_PACKAGES || SKIP_APPS )) || install_helium_bitwarden_extension
     (( SKIP_PACKAGES || SKIP_APPS )) || set_default_apps
     (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
     (( SKIP_WIDGETS )) || install_widgets

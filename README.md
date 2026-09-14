@@ -48,14 +48,15 @@ Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 **Pakete** (`paru`) — Core-Werkzeuge (alacritty, micro, fastfetch, fish,
 Nerd-Font, [Geist][5] …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`, Video-Wallpaper-Unterstützung) und die Anwendungen:
-Firefox, Brave, Thunderbird, VS Code, Zed, Antigravity, Claude Code, Obsidian,
-OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify, Feishin, Audacity,
-OBS, Krita, Steam, Modrinth, Nuvio, FileZilla, NordVPN.
+Firefox, [Helium][6], Thunderbird, VS Code, Zed, Antigravity, Claude Code,
+Obsidian, OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify, Feishin,
+Audacity, OBS, Krita, Steam, Modrinth, Nuvio, FileZilla, NordVPN.
 
-In Brave installiert sich die Bitwarden-Extension von selbst — über die
-Chromium-Policy `ExtensionInstallForcelist`
-(`/etc/brave/policies/managed/`), kein manueller Store-Besuch nötig. Brave
-wird außerdem Standardbrowser (`xdg-settings`/`xdg-mime`) und Thunderbird
+In Helium installiert sich die Bitwarden-Extension von selbst — über die
+Chromium-Policy `ExtensionInstallForcelist`. Helium liest Policies wie
+Chromium aus `/etc/chromium/policies/managed/`, kein manueller Store-Besuch
+nötig. Helium wird außerdem Standardbrowser (`xdg-settings`/`xdg-mime`,
+`BrowserApplication` in `kdeglobals`) und Thunderbird
 Standard-Mailclient (`xdg-mime`, `x-scheme-handler/mailto` +
 `message/rfc822`).
 
@@ -96,14 +97,20 @@ den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
 [3]: https://github.com/Letaryat/poor-nothing-kde-widgets
 [4]: https://github.com/uiriansan/SilentSDDM
 [5]: https://vercel.com/font
+[6]: https://helium.computer
 
 ## Wie Configs deployed werden
 
 Zwei Wege, weil KDE sich nicht wie ein normales Programm verhält:
 
-**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty`, `micro`
-und `fastfetch`. Änderungen daran landen sofort im Repo und tauchen in
+**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty`, `micro`,
+`fastfetch` und `zed`. Änderungen daran landen sofort im Repo und tauchen in
 `git status` auf — kein Zurückkopieren nötig.
+
+Vom Helium-Profil (`~/.config/net.imput.helium`) liegt bewusst nichts im
+Repo: dort stecken Cookies, Verlauf und Logins. Was Helium an Einrichtung
+braucht — Bitwarden-Extension, Standardbrowser, Platz in der Taskleiste —
+setzt `install.sh` bzw. die KDE-Configs.
 
 Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
 im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
@@ -156,7 +163,8 @@ außen vor — schreiben ohne Neustart würde genau den Zustand herstellen, den
 der Umweg verhindern soll.
 
 Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
-Systray, Uhr) und für jeden Desktop das Wallpaper
+Systray, Uhr — angepinnt sind Systemeinstellungen, Konsole, Dolphin,
+Bitwarden, Discord, Helium, Zed und Feishin) und für jeden Desktop das Wallpaper
 `wallpapers/crashed-spaceship-dark.jpeg`. Aktuellen Stand vom System ins Repo holen:
 `./install.sh save`.
 

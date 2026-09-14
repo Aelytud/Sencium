@@ -171,7 +171,7 @@ DialogHeight=630
 DialogWidth=810
 
 [Containments][46][Applets][49][Configuration][General]
-launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:bitwarden.desktop,applications:brave-browser.desktop,applications:discord.desktop,applications:feishin.desktop
+launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:bitwarden.desktop,applications:discord.desktop,applications:helium.desktop,applications:dev.zed.Zed.desktop,applications:feishin.desktop
 
 [Containments][46][General]
 AppletOrder=47;49;134;155;153;135;158
