@@ -8,13 +8,6 @@ Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,
 Switch to Next Keyboard Layout=Meta+Alt+K,Meta+Alt+K,
 _k_friendly_name=Keyboard Layout Switcher
 
-[feishin]
-0597C8EBE9F9A768283F5D88CC19ED89-MediaPlayPause=none,none,feishin shortcut: MediaPlayPause
-13409E0A2E1448653C423BF107859247-MediaPrevTrack=none,none,feishin shortcut: MediaPrevTrack
-804F2D970461810E80FFD72C3139D25E-MediaNextTrack=none,none,feishin shortcut: MediaNextTrack
-97A774D91A3318D55C428A7AF3809322-MediaStop=none,none,feishin shortcut: MediaStop
-_k_friendly_name=Feishin
-
 [kaccess]
 Toggle Screen Reader On and Off=Meta+Alt+S,Meta+Alt+S,Toggle Screen Reader On and Off
 _k_friendly_name=Accessibility

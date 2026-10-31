@@ -145,7 +145,7 @@ PKGS_APPS=(
     antigravity-ide antigravity-cli
     obsidian onlyoffice-bin bitwarden
     discord element zapzap
-    spotify feishin audacity obs-studio krita
+    spotify audacity obs-studio krita
     steam modrinth-app
     nuvio-desktop-bin filezilla
     nordvpn-bin nordvpn-gui-bin

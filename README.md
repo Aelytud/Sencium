@@ -49,7 +49,7 @@ Repo und System auseinanderlaufen — wie `git diff --exit-code`.
 Nerd-Font, [Geist][5] …), Theming (`tela-icon-theme`, `volantes-cursors`,
 `miku-cursor-theme`, Video-Wallpaper-Unterstützung) und die Anwendungen:
 Firefox, [Helium][6], Thunderbird, VS Code, Zed, Antigravity, Claude Code,
-Obsidian, OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify, Feishin,
+Obsidian, OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify,
 Audacity, OBS, Krita, Steam, Modrinth, Nuvio, FileZilla, NordVPN.
 
 In Helium installiert sich die Bitwarden-Extension von selbst — über die
@@ -172,7 +172,7 @@ der Umweg verhindern soll.
 
 Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
 Systray, Uhr — angepinnt sind Systemeinstellungen, Konsole, Dolphin,
-Bitwarden, Discord, Helium, Zed und Feishin) und für jeden Desktop das Wallpaper
+Bitwarden, Discord, Helium und Zed) und für jeden Desktop das Wallpaper
 `wallpapers/crashed-spaceship-dark.jpeg`. Aktuellen Stand vom System ins Repo holen:
 `./install.sh save`.
 
