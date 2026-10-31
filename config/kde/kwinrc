@@ -11,7 +11,19 @@ BorderActivate=5
 [ElectricBorders]
 BottomRight=ShowDesktop
 
+[Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][7a24d998-2895-4505-b968-749282756c93]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][994afc76-6274-4c34-83f6-1824429d8e3c]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][9a42bbff-cc46-444c-90f0-d18996aa4262]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][adeb189a-a20e-4f76-826e-a907a066e42c]
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
@@ -19,7 +31,19 @@ tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"wi
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
+[Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][7a24d998-2895-4505-b968-749282756c93]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][994afc76-6274-4c34-83f6-1824429d8e3c]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][9a42bbff-cc46-444c-90f0-d18996aa4262]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][b5b80a10-bfef-497c-8584-c067451ffd80][adeb189a-a20e-4f76-826e-a907a066e42c]
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
@@ -27,7 +51,19 @@ tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"wi
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
+[Tiling][c42d90a1-8e23-429f-91cd-0285e901e56d][7a24d998-2895-4505-b968-749282756c93]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Tiling][c42d90a1-8e23-429f-91cd-0285e901e56d][994afc76-6274-4c34-83f6-1824429d8e3c]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][c42d90a1-8e23-429f-91cd-0285e901e56d][9a42bbff-cc46-444c-90f0-d18996aa4262]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][c42d90a1-8e23-429f-91cd-0285e901e56d][adeb189a-a20e-4f76-826e-a907a066e42c]
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
@@ -36,7 +72,7 @@ padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
 
 [Xwayland]
-Scale=1.25
+Scale=1
 
 [org.kde.kdecoration2]
 library=org.kde.breeze

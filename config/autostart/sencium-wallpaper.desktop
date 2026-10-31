@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shuffle Wallpaper
+Comment=Pick a new random wallpaper for every screen at login
+Exec=__SENCIUM_DIR__/bin/sencium-wallpaper --wait
+Icon=preferences-desktop-wallpaper
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=2

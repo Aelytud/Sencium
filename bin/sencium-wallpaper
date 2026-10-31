@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""sencium-wallpaper — one random video wallpaper, the same on every screen.
+
+Takes the videos from wallpapers/Dynamic/ in the repo, picks one and sets it
+on all screens. Random, but not blind:
+
+  * whatever is playing right now doesn't come up again straight away;
+  * whatever played recently has worse odds — the pick is drawn from the half
+    of the videos that have gone longest without a turn. So every video comes
+    round in turn, without the order becoming predictable.
+
+Applied through Plasma's scripting interface (D-Bus, evaluateScript) with the
+Smart Video Wallpaper Reborn plugin — the one video on every screen, looping.
+If the folder holds no videos, random images from wallpapers/Static/ are used
+instead (Plasma's image plugin).
+
+Usage: sencium-wallpaper            shuffle
+       sencium-wallpaper --dry-run  only show the pick
+       sencium-wallpaper --wait     at login: wait for plasmashell
+"""
+
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DYNAMIC = REPO / "wallpapers" / "Dynamic"
+STATIC = REPO / "wallpapers" / "Static"
+VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+
+VIDEO_PLUGIN = "luisbocanegra.smart.video.wallpaper.reborn"
+IMAGE_PLUGIN = "org.kde.image"
+
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium"
+HISTORY = STATE / "wallpaper-history"
+HISTORY_MAX = 200
+
+
+def plasma(script):
+    """Run JS in plasmashell, return its print() output."""
+    # busctl instead of gdbus: its JSON output copes with umlauts and quotes
+    # in file names; gdbus' own format would have to be decoded first.
+    out = subprocess.run(
+        ["busctl", "--user", "--json=short", "call", "org.kde.plasmashell",
+         "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", script],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return json.loads(out)["data"][0]
+
+
+def screens():
+    """Screens with a desktop containment, each as (index, current file)."""
+    out = plasma(f"""
+        desktops().filter(function (d) {{ return d.screen >= 0; }})
+          .sort(function (a, b) {{ return a.screen - b.screen; }})
+          .forEach(function (d) {{
+            var cur = "";
+            if (d.wallpaperPlugin == "{VIDEO_PLUGIN}") {{
+                d.currentConfigGroup = ["Wallpaper", "{VIDEO_PLUGIN}", "General"];
+                try {{ cur = JSON.parse(d.readConfig("VideoUrls", "[]"))[0].filename; }} catch (e) {{}}
+            }} else if (d.wallpaperPlugin == "{IMAGE_PLUGIN}") {{
+                d.currentConfigGroup = ["Wallpaper", "{IMAGE_PLUGIN}", "General"];
+                cur = d.readConfig("Image", "");
+            }}
+            // print() adds no newline here — without it everything runs together.
+            print(d.screen + "\\t" + cur + "\\n");
+          }});
+    """)
+    result = []
+    for line in out.splitlines():
+        idx, _, cur = line.partition("\t")
+        if idx.strip().isdigit():
+            result.append((int(idx), cur.removeprefix("file://")))
+    return result
+
+
+def load_history():
+    try:
+        return HISTORY.read_text().split("\n")
+    except FileNotFoundError:
+        return []
+
+
+def pick(pool, count, current, history):
+    """Draw count files from pool — see the module docstring."""
+    # When did each file last play? Never played = first in line.
+    last = {p: -1 for p in pool}
+    for i, entry in enumerate(history):
+        if entry in last:
+            last[entry] = i
+    chosen = []
+    for _ in range(count):
+        # First without duplicates and without what is playing now; if the
+        # pool is too small, relax one constraint at a time.
+        for exclude in (set(chosen) | current, set(chosen), set()):
+            cand = [p for p in pool if p not in exclude]
+            if cand:
+                break
+        random.shuffle(cand)            # break ties randomly
+        cand.sort(key=lambda p: last[p])
+        choice = random.choice(cand[:max(1, (len(cand) + 1) // 2)])
+        chosen.append(choice)
+        last[choice] = len(history) + len(chosen)
+    return chosen
+
+
+def apply(assignment, plugin):
+    """assignment: {screen index: file}"""
+    if plugin == VIDEO_PLUGIN:
+        def entry(path):
+            return json.dumps([{
+                "filename": "file://" + path, "enabled": True, "duration": 0,
+                "customDuration": 0, "playbackRate": 0,
+                "alternativePlaybackRate": 0, "loop": True,
+            }])
+        # ChangeWallpaperMode 0 = never change: the one video loops until
+        # this script sets the next one.
+        settings = {s: {"VideoUrls": entry(p), "ChangeWallpaperMode": 0,
+                        "RandomMode": False} for s, p in assignment.items()}
+    else:
+        settings = {s: {"Image": "file://" + p} for s, p in assignment.items()}
+
+    plasma(f"""
+        var plugin = {json.dumps(plugin)};
+        var settings = {json.dumps(settings)};
+        desktops().forEach(function (d) {{
+            var s = settings[String(d.screen)];
+            if (!s) return;
+            d.wallpaperPlugin = plugin;
+            d.currentConfigGroup = ["Wallpaper", plugin, "General"];
+            for (var k in s) d.writeConfig(k, s[k]);
+            d.reloadConfig();
+        }});
+    """)
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args or "-n" in args
+    wait = "--wait" in args
+
+    def files(folder, exts):
+        if not folder.is_dir():
+            return []
+        return sorted(str(p) for p in folder.iterdir()
+                      if p.is_file() and p.suffix.lower() in exts)
+
+    pool, plugin = files(DYNAMIC, VIDEO_EXT), VIDEO_PLUGIN
+    if not pool:
+        pool, plugin = files(STATIC, IMAGE_EXT), IMAGE_PLUGIN
+        if pool:
+            print(f"no videos in {DYNAMIC} — using images from {STATIC}")
+    if not pool:
+        sys.exit(f"no wallpapers found in {DYNAMIC} or {STATIC}")
+
+    # At login (autostart) plasmashell may not be ready yet — with --wait,
+    # keep asking for up to 60 s instead of giving up right away.
+    tries = 30 if wait else 1
+    scr = []
+    for attempt in range(tries):
+        try:
+            scr = screens()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            scr = []
+        if scr:
+            break
+        if attempt + 1 < tries:
+            time.sleep(2)
+    if not scr:
+        sys.exit("plasmashell not reachable — is a Plasma session running?")
+
+    history = load_history()
+    current = {cur for _, cur in scr if cur}
+    chosen = pick(pool, 1, current, history)
+    assignment = {idx: chosen[0] for idx, _ in scr}
+
+    print(f"all {len(assignment)} screens: {Path(chosen[0]).name}")
+    if dry:
+        return
+
+    apply(assignment, plugin)
+    STATE.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text("\n".join((history + chosen)[-HISTORY_MAX:]))
+
+
+if __name__ == "__main__":
+    main()

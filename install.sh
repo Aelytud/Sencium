@@ -1,34 +1,33 @@
 #!/usr/bin/env bash
 # sencium — install / update script
 #
-# Ein Befehl für beides: Erstinstallation und Update. Jeder Schritt prüft
-# selbst, was schon da ist (Paket installiert? Symlink korrekt? Config
-# identisch?) und überspringt oder aktualisiert entsprechend.
+# One command for both: first install and update. Every step checks for
+# itself what is already there (package installed? symlink correct? config
+# identical?) and skips or updates accordingly.
 #
-#   ./install.sh              Setup — installiert bzw. aktualisiert alles
-#   ./install.sh save         Aktuellen System-Stand zurück ins Repo holen
-#   ./install.sh status       Zeigt, was auseinanderläuft (ändert nichts)
-#   ./install.sh help         Optionen
+#   ./install.sh              Setup — installs or updates everything
+#   ./install.sh save         Pull the current system state back into the repo
+#   ./install.sh status       Show what has drifted (changes nothing)
+#   ./install.sh help         Options
 #
-# Kein `set -e`: ein fehlgeschlagenes optionales Paket soll nicht den ganzen
-# Lauf abbrechen. Fehler werden pro Schritt behandelt und am Ende gesammelt.
+# No `set -e`: one failed optional package shouldn't abort the whole run.
+# Errors are handled per step and collected at the end.
 set -uo pipefail
 
 SENCIUM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sencium"
-BACKUP_DIR="$STATE_DIR/backup/$(date +%Y%m%d-%H%M%S)"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sencium"
 
-# --- Optionen ---------------------------------------------------------
-ASSUME_YES=0          # keine Rückfragen, Defaults nehmen
-# Alles, was das Script fragen könnte, steht als Dreiwert hier:
-# -1 = am Anfang fragen, 0 = nein, 1 = ja. Gefragt wird ausschließlich in
-# collect_answers(), damit der Rest des Laufs ohne Zuschauen durchgeht.
-UPDATE_WIDGETS=-1     # Widget-Quellen vorher von Upstream ziehen?
-SYS_UPDATE=-1         # vor dem Installieren paru -Syu?
-SET_LOGIN_SHELL=-1    # fish als Login-Shell setzen?
-RESTART_PLASMA=-1     # plasmashell beenden und neu starten dürfen?
-DO_REBOOT=-1          # am Ende neu starten?
+# --- Options ----------------------------------------------------------
+ASSUME_YES=0          # no prompts, take the defaults
+# Everything the script might ask about is a tri-state here:
+# -1 = ask at the start, 0 = no, 1 = yes. Questions are asked only in
+# collect_answers(), so the rest of the run can go through unattended.
+UPDATE_WIDGETS=-1     # pull widget sources from upstream first?
+SYS_UPDATE=-1         # paru -Syu before installing?
+SET_LOGIN_SHELL=-1    # make fish the login shell?
+RESTART_PLASMA=-1     # allowed to stop and restart plasmashell?
+DO_REBOOT=-1          # reboot at the end?
 SKIP_APPS=0
 SKIP_PACKAGES=0
 SKIP_CONFIGS=0
@@ -36,7 +35,7 @@ SKIP_WIDGETS=0
 DRY_RUN=0
 
 # ======================================================================
-# Ausgabe
+# Output
 # ======================================================================
 if [[ -t 1 ]]; then
     B=$'\e[1m'; DIM=$'\e[2m'; R=$'\e[0m'
@@ -46,12 +45,12 @@ else
 fi
 
 WARNINGS=()
-CHANGED=()          # was in diesem Lauf tatsächlich verändert wurde
-ERRORS=0            # echte Fehler -> Exitcode 1, damit man den Lauf scripten kann
+CHANGED=()          # what this run actually changed
+ERRORS=0            # real errors -> exit code 1, so the run can be scripted
 NEEDS_PLASMA_RESTART=0
-PLASMA_STOPPED=0    # plasmashell wurde fürs Schreiben beendet -> muss zurück
+PLASMA_STOPPED=0    # plasmashell was stopped for writing -> must come back
 NEEDS_RELOGIN=0
-NEEDS_REBOOT=0      # z.B. nach dem Wechsel des Login-Managers
+NEEDS_REBOOT=0      # e.g. after switching the login manager
 
 say()   { printf '%s\n' "$*"; }
 step()  { printf '\n%s==>%s %s%s%s\n' "$BLU" "$R" "$B" "$*" "$R"; }
@@ -63,7 +62,7 @@ err()   { printf '  %s✗%s %s\n' "$RED" "$R" "$*" >&2; WARNINGS+=("$*"); ((ERRO
 note()  { CHANGED+=("$*"); }
 
 ask() {
-    # ask "Frage?" default(y|n) -> 0 = ja, 1 = nein
+    # ask "Question?" default(y|n) -> 0 = yes, 1 = no
     local prompt="$1" default="${2:-n}" reply hint
     [[ "$default" == "y" ]] && hint="[Y/n]" || hint="[y/N]"
     if (( ASSUME_YES )) || [[ ! -t 0 ]]; then
@@ -74,7 +73,7 @@ ask() {
     [[ "${reply,,}" == y* ]]
 }
 
-# Erklärtext zu einer Rückfrage — entfällt, wenn ohnehin niemand gefragt wird.
+# Explanation for a question — dropped when nobody is going to be asked anyway.
 explain() {
     (( ASSUME_YES )) && return 0
     [[ -t 0 ]] || return 0
@@ -84,7 +83,7 @@ explain() {
 }
 
 banner() {
-    # figlet-Schrift "speed" in voller Breite (figlet -W -f speed SENCIUM).
+    # figlet font "speed" at full width (figlet -W -f speed SENCIUM).
     printf '\n%s' "$B"
     cat <<'EOF'
   _______________________   ________________________  ________  ___
@@ -98,47 +97,48 @@ EOF
 }
 
 # ======================================================================
-# Paketlisten
+# Package lists
 # ======================================================================
 
-# Werkzeuge, die dieses Setup selbst braucht (Terminal, Editor, Shell, Fonts,
-# und alles, was die mitgelieferten Configs voraussetzen).
+# Tools this setup needs itself (terminal, editor, shell, fonts, and
+# everything the shipped configs rely on). wl-clipboard: Claude Code reads
+# pasted images through wl-paste on Wayland.
 PKGS_CORE=(
     alacritty micro fastfetch fish konsole
-    eza bat hwinfo expac
+    eza bat hwinfo expac wl-clipboard
     git jq rsync ripgrep wget unzip openssh
     kde-gtk-config xsettingsd kdeplasma-addons
     ttf-meslo-nerd otf-geist noto-fonts noto-fonts-emoji ttf-liberation
     plasma-browser-integration kdeconnect spectacle
 )
 
-# Theming: Icons und Cursor kommen aus dem AUR statt als 100-MB-Blob ins Repo.
-# volantes-cursors fehlt hier bewusst: dessen AUR-Build rendert die Cursor mit
-# Inkscape und stirbt ohne D-Bus-Session an einem Gio::DBus::Error. Es ist
-# ausgerechnet der aktive Cursor, also liegt er fertig im Repo (2,8 MB).
-# plasma6-wallpapers-smart-video-wallpaper-reborn bringt Unterstützung für
-# Video-Wallpaper mit — aktiv genutzt wird aktuell keins (Wallpaper ist ein
-# Foto), aber die Option steht damit zur Verfügung.
+# Theming: icons and cursors come from the AUR instead of a 100 MB blob in the
+# repo. volantes-cursors is missing here on purpose: its AUR build renders the
+# cursors with Inkscape and dies without a D-Bus session on a
+# Gio::DBus::Error. It happens to be the active cursor, so it ships
+# pre-rendered in the repo (2.8 MB).
+# plasma6-wallpapers-smart-video-wallpaper-reborn plays the video wallpapers
+# that bin/sencium-wallpaper picks.
 PKGS_THEME=(
     tela-icon-theme
     miku-cursor-theme
     plasma6-wallpapers-smart-video-wallpaper-reborn
 )
 
-# Login-Screen: SDDM plus das, was SilentSDDM selbst als Abhängigkeiten
-# nennt (virtuelle Tastatur, Bildformate, Multimedia-Backend für den
-# Hintergrund). Plasma 6.7 bringt zwar plasma-login-manager mit, der kennt
-# aber keine SDDM-Themes — deshalb der Wechsel.
+# Login screen: SDDM plus what SilentSDDM itself lists as dependencies
+# (virtual keyboard, image formats, multimedia backend for the background).
+# Plasma 6.7 does ship plasma-login-manager, but that one knows no SDDM
+# themes — hence the switch.
 PKGS_LOGIN=(
     sddm
     qt6-svg qt6-virtualkeyboard qt6-multimedia qt6-multimedia-ffmpeg
     qt6-imageformats
 )
 
-# Verzeichnisname unter themes/sddm/ und Wert für Current= in der SDDM-Config.
+# Directory name under themes/sddm/ and value for Current= in the SDDM config.
 SDDM_THEME="silent"
 
-# Apps, die auf diesem Setup manuell dazuinstalliert wurden.
+# Apps installed by hand on top of this setup.
 PKGS_APPS=(
     firefox helium-browser-bin thunderbird
     vim zed visual-studio-code-electron-bin claude-code
@@ -146,36 +146,37 @@ PKGS_APPS=(
     obsidian onlyoffice-bin bitwarden
     discord element zapzap
     spotify audacity obs-studio krita
+    openrgb python-evdev      # RGB: OpenRGB server + key presses for sencium-rgbd
     steam modrinth-app
     nuvio-desktop-bin filezilla
     nordvpn-bin nordvpn-gui-bin
 )
 
 # ======================================================================
-# Config-Manifest — eine Quelle der Wahrheit für install *und* save
+# Config manifest — single source of truth for install *and* save
 # ======================================================================
 
-# App-Configs: Symlink Repo -> ~/.config. Änderungen landen dadurch direkt
-# im Repo und tauchen in `git status` auf.
-# Format: "<pfad-im-repo>|<ziel-relativ-zu-$HOME>"
-# Die Shell kommt als einzelne Datei statt als ganzes Verzeichnis: in
-# ~/.config/fish liegen auch fish_variables und alles, was fisher dort
-# installiert — ein Symlink auf das Repo-Verzeichnis würde das verschlucken.
+# App configs: symlink repo -> ~/.config. Changes land directly in the repo
+# and show up in `git status`.
+# Format: "<path-in-repo>|<target-relative-to-$HOME>"
+# The shell comes as a single file instead of the whole directory:
+# ~/.config/fish also holds fish_variables and everything fisher installs
+# there — a symlink to the repo directory would swallow all of that.
 LINKS=(
     "config/alacritty|.config/alacritty"
     "config/micro|.config/micro"
     "config/fastfetch|.config/fastfetch"
     "config/fish/config.fish|.config/fish/config.fish"
-    # Ganzes Verzeichnis statt settings.json allein: Zed speichert über
-    # temp+rename, ein Symlink auf die Datei wäre danach weg. Innerhalb eines
-    # verlinkten Verzeichnisses ist das egal — und keymap.json, tasks.json &
-    # Co. landen später automatisch mit im Repo.
+    # The whole directory instead of settings.json alone: Zed saves via
+    # temp+rename, so a symlink to the file would be gone afterwards. Inside a
+    # linked directory that doesn't matter — and keymap.json, tasks.json & co.
+    # end up in the repo automatically later.
     "config/zed|.config/zed"
 )
 
-# KDE- und GTK-Configs: kopieren, nicht linken. Plasma und kde-gtk-config
-# schreiben diese Dateien über temp+rename neu — ein Symlink wäre danach weg.
-# Rückweg: `./install.sh save`.
+# KDE and GTK configs: copy, don't link. Plasma and kde-gtk-config rewrite
+# these files via temp+rename — a symlink would be gone afterwards.
+# Way back: `./install.sh save`.
 COPIES=(
     "config/kde/kdeglobals|.config/kdeglobals"
     "config/kde/kdedefaults/kdeglobals|.config/kdedefaults/kdeglobals"
@@ -193,33 +194,45 @@ COPIES=(
     "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
     "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
     "config/environment.d/10-bitwarden-ssh-agent.conf|.config/environment.d/10-bitwarden-ssh-agent.conf"
-    # Autostart, kein Config im engeren Sinn: die Datei schreibt Bitwarden beim
-    # Umschalten des "beim Anmelden starten"-Schalters selbst neu — also kopieren
-    # wie die KDE-Dateien, damit `save` den Weg zurück hat.
+    # Autostart, not a config in the strict sense: Bitwarden rewrites this
+    # file itself when its "start on login" switch is toggled — so copy it
+    # like the KDE files, giving `save` a way back.
     "config/autostart/bitwarden.desktop|.config/autostart/bitwarden.desktop"
+    # Random wallpaper: launcher for the app menu/KRunner ("wp", "wallpaper")
+    # and autostart at login. Exec needs the absolute repo path —
+    # ~/.local/bin is not on the Plasma session's PATH.
+    "config/applications/sencium-wallpaper.desktop|.local/share/applications/sencium-wallpaper.desktop"
+    "config/autostart/sencium-wallpaper.desktop|.config/autostart/sencium-wallpaper.desktop"
+    # RGB presets for the app menu/KRunner ("rgb").
+    "config/applications/sencium-rgb-magma.desktop|.local/share/applications/sencium-rgb-magma.desktop"
+    "config/applications/sencium-rgb-off.desktop|.local/share/applications/sencium-rgb-off.desktop"
 )
 
-# Bitwarden Desktop bringt einen eigenen SSH-Agent mit. Der Socket-Pfad ist
-# fest, der Agent muss aber in der App eingeschaltet werden (GUI, siehe unten).
+# Bitwarden Desktop ships its own SSH agent. The socket path is fixed, but
+# the agent has to be switched on in the app (GUI, see below).
 BW_SSH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
 
-# Dateien, in denen der Repo-Pfad steckt (Wallpaper). Im Repo liegt dafür der
-# Platzhalter __SENCIUM_DIR__, beim Deployen wird er ersetzt — so funktioniert
-# das Repo auch unter einem anderen Pfad oder Benutzernamen.
+# Files that contain the repo path (wallpapers, launchers). The repo holds the
+# placeholder __SENCIUM_DIR__ instead, replaced on deploy — so the repo also
+# works under a different path or user name.
 TEMPLATED=(
     ".config/plasmarc"
     ".config/plasma-org.kde.plasma.desktop-appletsrc"
     ".config/kscreenlockerrc"
+    ".local/share/applications/sencium-wallpaper.desktop"
+    ".config/autostart/sencium-wallpaper.desktop"
+    ".local/share/applications/sencium-rgb-magma.desktop"
+    ".local/share/applications/sencium-rgb-off.desktop"
 )
 
-# Themes: Repo-Verzeichnis -> Ziel unter ~/.local/share
+# Themes: repo directory -> target under ~/.local/share
 THEME_ASSETS=(
     "themes/aurorae/MoeDark|.local/share/aurorae/themes/MoeDark"
     "themes/look-and-feel/quarkssplashdarkerp6|.local/share/plasma/look-and-feel/quarkssplashdarkerp6"
     "themes/cursors/volantes_light_cursors|.icons/volantes_light_cursors"
 )
 
-# Widget-Quellen: "<repo-verzeichnis>|<glob der plasmoid-ordner>"
+# Widget sources: "<repo-directory>|<glob of the plasmoid folders>"
 WIDGET_SOURCES=(
     "widgets/nothing-kde-widgets|packages/*"
     "widgets/plasmusic-toolbar|src"
@@ -227,7 +240,7 @@ WIDGET_SOURCES=(
 )
 
 # ======================================================================
-# Helfer
+# Helpers
 # ======================================================================
 
 is_templated() {
@@ -236,35 +249,81 @@ is_templated() {
     return 1
 }
 
-# Platzhalter ersetzen — bewusst mit Bash-Stringersetzung statt sed: der
-# Repo-Pfad ist beliebiger Text und würde als sed-Muster bzw. -Ersetzung an
-# Zeichen wie & . * [ | scheitern. Das `printf x`-Anhängsel schützt die
-# Zeilenenden, die $( ) sonst abschneidet.
+# Replace a placeholder — deliberately with bash string substitution instead
+# of sed: the repo path is arbitrary text and would break as a sed pattern or
+# replacement on characters like & . * [ |. The `printf x` suffix protects the
+# trailing newlines that $( ) would otherwise strip.
 substitute() {
     local file="$1" from="$2" to="$3" content
     content="$(cat "$file"; printf x)"; content="${content%x}"
     printf '%s' "${content//"$from"/$to}"
 }
 
-# Repo-Fassung einer Datei so ausgeben, wie sie im System landen soll.
+# The desktop containments in the appletsrc are tied to the ID of the active
+# Plasma activity. That ID is rolled anew on every install — a hard-coded ID
+# never matches on a fresh machine, Plasma then ignores the desktops from the
+# repo and creates empty new ones. So the repo holds __SENCIUM_ACTIVITY__,
+# and the real ID goes in on deploy.
+current_activity() {
+    local raw
+    raw="$(gdbus call --session --dest org.kde.ActivityManager \
+             --object-path /ActivityManager/Activities \
+             --method org.kde.ActivityManager.Activities.CurrentActivity 2>/dev/null)" || raw=""
+    raw="${raw#\(\'}"; raw="${raw%\',\)}"
+    # Without a running session: first activity from the config.
+    [[ -n "$raw" ]] || raw="$(sed -n '/^\[activities\]/,/^\[/{s/^\([0-9a-f-]\{36\}\)=.*/\1/p}' \
+                                  "$HOME/.config/kactivitymanagerdrc" 2>/dev/null | head -1)"
+    printf '%s' "$raw"
+}
+
+# No widgets from the repo belong on the desktop — what you put there is up to
+# each machine. So `save` leaves out every applet of the desktop containments
+# (plugin org.kde.plasma.folder or org.kde.desktop) and their positions; the
+# panel stays untouched.
+# Same for the desktops' wallpaper settings: which video is playing gets
+# rolled anew by bin/sencium-wallpaper at every login — in the repo it would
+# just be constant noise in the diff.
+# Two passes over the same input: first collect the desktop IDs, then filter.
+strip_desktop_state() {
+    local in; in="$(cat; printf x)"; in="${in%x}"
+    printf '%s' "$in" | awk -v src="$in" '
+        BEGIN {
+            n = split(src, lines, "\n")
+            for (i = 1; i <= n; i++) {
+                if (match(lines[i], /^\[Containments\]\[[0-9]+\]$/)) cur = lines[i]
+                else if (lines[i] ~ /^\[/) cur = ""
+                else if (cur != "" && lines[i] ~ /^plugin=org\.kde\.(plasma\.folder|desktop)$/) {
+                    id = cur; gsub(/[^0-9]/, "", id); desk[id] = 1
+                }
+            }
+        }
+        /^\[/ {
+            drop = 0; indesk = 0
+            if (match($0, /^\[Containments\]\[[0-9]+\]/)) {
+                id = substr($0, 1, RLENGTH); gsub(/[^0-9]/, "", id)
+                if (id in desk) {
+                    if ($0 ~ /^\[Containments\]\[[0-9]+\]\[(Applets|Wallpaper)\]/) drop = 1
+                    else if ($0 ~ /^\[Containments\]\[[0-9]+\]$/) indesk = 1
+                }
+            }
+        }
+        drop { next }
+        indesk && /^ItemGeometries/ { sub(/=.*/, "=") }
+        { print }
+    '
+}
+
+# Print the repo version of a file the way it should land on the system.
 rendered() {
-    local repo_file="$1" target="$2"
+    local repo_file="$1" target="$2" tmp activity
     if is_templated "$target"; then
-        substitute "$repo_file" "__SENCIUM_DIR__" "$SENCIUM_DIR"
+        activity="$(current_activity)"
+        tmp="$(substitute "$repo_file" "__SENCIUM_DIR__" "$SENCIUM_DIR"; printf x)"; tmp="${tmp%x}"
+        [[ -n "$activity" ]] && tmp="${tmp//__SENCIUM_ACTIVITY__/$activity}"
+        printf '%s' "$tmp"
     else
         cat "$repo_file"
     fi
-}
-
-backup_file() {
-    local path="$1" rel="$1"
-    [[ -e "$path" || -L "$path" ]] || return 0
-    (( DRY_RUN )) && return 0
-    # Pfade außerhalb von $HOME behalten ihre Struktur unter _root/
-    if [[ "$rel" == "$HOME"/* ]]; then rel="${rel#"$HOME"/}"; else rel="_root${rel}"; fi
-    mkdir -p "$BACKUP_DIR/$(dirname "$rel")" \
-        && cp -a "$path" "$BACKUP_DIR/$rel" \
-        || { err "Backup von $path fehlgeschlagen — überspringe die Datei"; return 1; }
 }
 
 widgets_dirty() {
@@ -273,7 +332,7 @@ widgets_dirty() {
 }
 
 login_shell_is_fish() {
-    command -v fish &>/dev/null || return 0   # ohne fish gibt es nichts zu setzen
+    command -v fish &>/dev/null || return 0   # without fish there is nothing to set
     [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" == *fish ]]
 }
 
@@ -281,26 +340,26 @@ plasmashell_running() {
     [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && pgrep -x plasmashell &>/dev/null
 }
 
-# plasmashell hält seine Panels im Speicher und schreibt sie beim Beenden
-# zurück. KConfig ersetzt die Datei dabei nicht, sondern mischt die eigenen
-# Einträge hinein — wer die appletsrc unter dem laufenden plasmashell
-# austauscht, hat hinterher das neue Panel *und* die alten daneben. Also
-# vorher beenden, dann schreiben, dann wieder starten (restart_plasma).
+# plasmashell keeps its panels in memory and writes them back on exit.
+# KConfig doesn't replace the file then, it merges its own entries in —
+# swap the appletsrc under a running plasmashell and you end up with the new
+# panel *and* the old ones next to it. So stop it first, then write, then
+# start it again (restart_plasma).
 stop_plasmashell() {
     (( PLASMA_STOPPED || DRY_RUN )) && return 0
     plasmashell_running || return 0
 
-    info "plasmashell beenden, bevor die Panel-Config geschrieben wird"
+    info "stopping plasmashell before writing the panel config"
     kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
-    # Erst wenn der Prozess weg ist, ist auch sein letzter Schreibvorgang
-    # durch — vorher zu schreiben hieße, dagegen anzuschreiben.
+    # Only once the process is gone is its last write done as well — writing
+    # earlier would mean writing against it.
     local i
     for i in {1..20}; do
         pgrep -x plasmashell &>/dev/null || break
         sleep 0.5
     done
     if pgrep -x plasmashell &>/dev/null; then
-        warn "plasmashell reagiert nicht auf kquitapp6 — wird hart beendet"
+        warn "plasmashell doesn't respond to kquitapp6 — killing it"
         killall -9 plasmashell &>/dev/null
         sleep 1
     fi
@@ -308,59 +367,59 @@ stop_plasmashell() {
 }
 
 start_plasmashell() {
-    # plasmashell vererbt seine Umgebung an alles, was aus Panel und Menü
-    # gestartet wird. Wird das Script aus einer fremden Shell heraus
-    # aufgerufen, bekämen sonst alle künftigen Terminals deren $SHELL statt
-    # der Login-Shell. Also explizit setzen.
+    # plasmashell passes its environment on to everything launched from the
+    # panel and menu. If the script is run from a different shell, all future
+    # terminals would otherwise get that shell's $SHELL instead of the login
+    # shell. So set it explicitly.
     local login_shell attempt
     login_shell="$(getent passwd "$(id -un)" | cut -d: -f7)"
     [[ -x "$login_shell" ]] || login_shell="$SHELL"
 
-    # Ohne Panels dazustehen ist der schlimmste Ausgang dieses Scripts, also
-    # nachsehen und notfalls ein zweites Mal starten.
+    # Being left without panels is the worst outcome of this script, so check
+    # and, if need be, start a second time.
     for attempt in 1 2; do
         (SHELL="$login_shell" setsid plasmashell &>/dev/null &)
         sleep 2
         if pgrep -x plasmashell &>/dev/null; then
             PLASMA_STOPPED=0
-            (( attempt == 1 )) && ok "plasmashell läuft wieder" \
-                               || ok "plasmashell läuft wieder (zweiter Anlauf)"
+            (( attempt == 1 )) && ok "plasmashell is running again" \
+                               || ok "plasmashell is running again (second attempt)"
             return 0
         fi
         sleep 3
     done
-    err "plasmashell läuft nicht — von Hand starten: plasmashell &"
+    err "plasmashell is not running — start it by hand: plasmashell &"
     return 1
 }
 
 # ======================================================================
-# Schritt 0 — Vorbedingungen
+# Step 0 — Preflight
 # ======================================================================
 preflight() {
-    step "Vorbedingungen"
+    step "Preflight"
 
     if [[ $EUID -eq 0 ]]; then
-        err "Nicht als root starten — das Script ruft sudo selbst auf, wo nötig."
+        err "Don't run as root — the script calls sudo itself where needed."
         exit 1
     fi
     if ! command -v pacman &>/dev/null; then
-        err "Kein pacman gefunden — das Script setzt Arch/CachyOS voraus."
+        err "No pacman found — the script requires Arch/CachyOS."
         exit 1
     fi
     grep -qi cachyos /etc/os-release 2>/dev/null \
-        || warn "CachyOS nicht erkannt — andere Arch-Derivate sind ungetestet."
-    ok "Arch-basiertes System, Repo unter $SENCIUM_DIR"
+        || warn "CachyOS not detected — other Arch derivatives are untested."
+    ok "Arch-based system, repo at $SENCIUM_DIR"
 
     if ! command -v paru &>/dev/null; then
-        info "paru fehlt — wird aus dem AUR gebaut"
-        if (( DRY_RUN )); then skip "dry-run: paru-Build übersprungen"; return; fi
-        sudo pacman -S --needed --noconfirm base-devel git || { err "base-devel/git fehlgeschlagen"; exit 1; }
+        info "paru missing — building it from the AUR"
+        if (( DRY_RUN )); then skip "dry-run: paru build skipped"; return; fi
+        sudo pacman -S --needed --noconfirm base-devel git || { err "base-devel/git failed"; exit 1; }
         local tmp; tmp="$(mktemp -d)"
         if git clone --depth 1 https://aur.archlinux.org/paru-bin.git "$tmp/paru-bin" \
            && (cd "$tmp/paru-bin" && makepkg -si --noconfirm); then
-            ok "paru installiert"; note "paru installiert"
+            ok "paru installed"; note "paru installed"
         else
-            err "paru-Installation fehlgeschlagen"; exit 1
+            err "paru installation failed"; exit 1
         fi
         rm -rf "$tmp"
     else
@@ -369,10 +428,10 @@ preflight() {
 }
 
 # ======================================================================
-# Schritt 1 — Pakete
+# Step 1 — Packages
 # ======================================================================
 install_packages() {
-    step "Pakete"
+    step "Packages"
 
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}")
     (( SKIP_APPS )) || wanted+=("${PKGS_APPS[@]}")
@@ -383,158 +442,173 @@ install_packages() {
         pacman -Qq "$p" &>/dev/null || missing+=("$p")
     done
 
-    # Zuerst updaten, dann installieren. Andersherum zieht pacman gegen eine
-    # veraltete lokale DB Dateiversionen an, die auf den Mirrors längst weg
-    # sind — das endet in 404 statt in einer Installation.
+    # Update first, then install. The other way round, pacman resolves against
+    # a stale local DB and asks for file versions that are long gone from the
+    # mirrors — which ends in a 404 instead of an install.
     if (( ${#missing[@]} && SYS_UPDATE && ! DRY_RUN )); then
-        paru -Syu --noconfirm && note "System aktualisiert"
+        paru -Syu --noconfirm && note "System updated"
     fi
 
     if (( ${#missing[@]} == 0 )); then
-        skip "alle ${#wanted[@]} Pakete bereits installiert"
+        skip "all ${#wanted[@]} packages already installed"
     elif (( DRY_RUN )); then
-        info "${#missing[@]} fehlend: ${missing[*]}"
-        skip "dry-run: keine Installation"
+        info "${#missing[@]} missing: ${missing[*]}"
+        skip "dry-run: no install"
     else
-        info "${#missing[@]} fehlend: ${missing[*]}"
+        info "${#missing[@]} missing: ${missing[*]}"
         if paru -S --needed --noconfirm "${missing[@]}"; then
-            ok "${#missing[@]} Pakete installiert"
-            note "${#missing[@]} Pakete installiert"
+            ok "${#missing[@]} packages installed"
+            note "${#missing[@]} packages installed"
         else
-            # Einzeln nachziehen, damit ein kaputtes AUR-Paket nicht den Rest blockiert.
-            warn "Sammel-Installation fehlgeschlagen — versuche es paketweise"
+            # One at a time, so a broken AUR package doesn't block the rest.
+            warn "batch install failed — trying package by package"
             local failed=()
             for p in "${missing[@]}"; do
                 paru -S --needed --noconfirm "$p" &>/dev/null || failed+=("$p")
             done
             if (( ${#failed[@]} )); then
-                warn "nicht installiert: ${failed[*]}"
-                warn "bei 404 beim Herunterladen: 'paru -Syu' und dann dieses Script erneut"
+                warn "not installed: ${failed[*]}"
+                warn "on a 404 while downloading: 'paru -Syu', then run this script again"
             else
-                ok "paketweise durchgelaufen"; note "${#missing[@]} Pakete installiert"
+                ok "package by package went through"; note "${#missing[@]} packages installed"
             fi
         fi
     fi
 
-    # Fish als Login-Shell — die Config im Repo setzt darauf auf.
-    # id -un statt $USER: die Variable ist nicht überall gesetzt, und mit
-    # `set -u` liefert sie dann still einen leeren Vergleich.
+    # fish as login shell — the config in the repo builds on it.
+    # id -un instead of $USER: the variable isn't set everywhere, and with
+    # `set -u` it then silently yields an empty comparison.
     if ! login_shell_is_fish; then
-        # chsh fragt selbst nach dem Passwort — über sudo läuft es mit dem
-        # Ticket von oben durch, sonst stünde hier doch wieder eine Rückfrage.
+        # chsh asks for the password itself — through sudo it goes through on
+        # the ticket from above, otherwise there would be a prompt here after all.
         if (( SET_LOGIN_SHELL && ! DRY_RUN )); then
             if sudo chsh -s "$(command -v fish)" "$(id -un)"; then
-                ok "Login-Shell = fish"; note "Login-Shell auf fish gesetzt"; NEEDS_RELOGIN=1
+                ok "login shell = fish"; note "Login shell set to fish"; NEEDS_RELOGIN=1
             else
-                warn "chsh fehlgeschlagen"
+                warn "chsh failed"
             fi
         fi
     else
-        skip "Login-Shell bereits fish"
+        skip "login shell already fish"
     fi
 }
 
 # ======================================================================
-# Schritt 1b — Bitwarden-Extension für Helium erzwingen
+# Step 1b — Force the Bitwarden extension in Helium
 # ======================================================================
-# Chromium-Bordmittel statt Handarbeit im Browser: Helium ist nicht
-# umgebrandet, was Policies angeht — es liest wie Chromium
-# /etc/chromium/policies/managed/*.json beim Start und installiert alles in
-# ExtensionInstallForcelist automatisch, ohne dass der Nutzer je den
-# Chrome Web Store aufrufen muss. Ein installiertes Chromium läse dieselbe
-# Datei mit, was hier nicht stört.
+# Chromium's own mechanism instead of manual clicking in the browser: Helium
+# isn't rebranded as far as policies go — like Chromium it reads
+# /etc/chromium/policies/managed/*.json on startup and installs everything in
+# ExtensionInstallForcelist automatically, without the user ever visiting
+# the Chrome Web Store. An installed Chromium would read the same file, which
+# doesn't hurt here.
+#
+# Catch: for privacy, Helium leaves out the prodversion parameter in its
+# update check against Google. Without it the server answers "noupdate" and
+# the extension never arrives (chrome://policy: failure_reason 25,
+# no_update_info). If prodversion is already in the base URL, Helium only
+# appends its own parameters and Google delivers. The value is Helium's
+# Chromium major version, so the extension's minimum_chrome_version fits —
+# after a major Helium update the next run rewrites the policy accordingly.
 BW_EXT_ID="nngceckbapebfimnlniiiahkandclblb"
 BW_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
 BW_POLICY="/etc/chromium/policies/managed/sencium-bitwarden.json"
 
+bw_policy_json() {
+    local major
+    major="$(helium-browser --version 2>/dev/null | sed -n 's/.*Chromium \([0-9]\+\)\..*/\1/p')"
+    printf '{"ExtensionInstallForcelist": ["%s;%s?prodversion=%s.0"]}' \
+        "$BW_EXT_ID" "$BW_EXT_UPDATE_URL" "${major:-156}"
+}
+
 install_helium_bitwarden_extension() {
-    step "Bitwarden-Extension (Helium)"
+    step "Bitwarden extension (Helium)"
 
     if ! command -v helium-browser &>/dev/null; then
-        skip "Helium nicht installiert"
+        skip "Helium not installed"
         return
     fi
 
-    local want; want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
+    local want; want="$(bw_policy_json)"
     if [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]]; then
-        skip "$BW_POLICY gesetzt"
+        skip "$BW_POLICY set"
     elif (( DRY_RUN )); then
-        info "dry-run: $BW_POLICY würde Bitwarden-Extension erzwingen"
+        info "dry-run: $BW_POLICY would force the Bitwarden extension"
     elif sudo mkdir -p "$(dirname "$BW_POLICY")" && printf '%s\n' "$want" | sudo tee "$BW_POLICY" >/dev/null; then
-        ok "$BW_POLICY"; note "Bitwarden-Extension für Helium erzwungen"
-        info "greift beim nächsten Start von Helium"
+        ok "$BW_POLICY"; note "Bitwarden extension forced for Helium"
+        info "takes effect the next time Helium starts"
     else
-        err "$BW_POLICY konnte nicht geschrieben werden"
+        err "$BW_POLICY could not be written"
     fi
 }
 
 # ======================================================================
-# Schritt 1c — Standardanwendungen (Browser, Mail)
+# Step 1c — Default applications (browser, mail)
 # ======================================================================
-# xdg-settings kennt nur den Browser; den Mail-Client (und den Browser ein
-# zweites Mal, für Programme, die an xdg-settings vorbei direkt die Mimetypes
-# aus mimeapps.list lesen) setzt xdg-mime.
+# xdg-settings only knows the browser; the mail client (and the browser a
+# second time, for programs that bypass xdg-settings and read the MIME types
+# from mimeapps.list directly) is set via xdg-mime.
 set_default_apps() {
-    step "Standardanwendungen"
+    step "Default applications"
 
     if command -v helium-browser &>/dev/null; then
         if [[ "$(xdg-settings get default-web-browser 2>/dev/null)" == "helium.desktop" ]]; then
-            skip "Helium ist schon Standardbrowser"
+            skip "Helium is already the default browser"
         elif (( DRY_RUN )); then
-            info "dry-run: Helium würde Standardbrowser werden"
+            info "dry-run: Helium would become the default browser"
         else
             xdg-settings set default-web-browser helium.desktop
             xdg-mime default helium.desktop text/html x-scheme-handler/http x-scheme-handler/https
-            ok "Helium als Standardbrowser gesetzt"; note "Helium als Standardbrowser gesetzt"
+            ok "Helium set as default browser"; note "Helium set as default browser"
         fi
     else
-        skip "Helium nicht installiert"
+        skip "Helium not installed"
     fi
 
     if command -v thunderbird &>/dev/null; then
         if [[ "$(xdg-mime query default x-scheme-handler/mailto 2>/dev/null)" == "thunderbird.desktop" ]]; then
-            skip "Thunderbird ist schon Standard-Mailclient"
+            skip "Thunderbird is already the default mail client"
         elif (( DRY_RUN )); then
-            info "dry-run: Thunderbird würde Standard-Mailclient werden"
+            info "dry-run: Thunderbird would become the default mail client"
         else
             xdg-mime default thunderbird.desktop x-scheme-handler/mailto message/rfc822
-            ok "Thunderbird als Standard-Mailclient gesetzt"; note "Thunderbird als Standard-Mailclient gesetzt"
+            ok "Thunderbird set as default mail client"; note "Thunderbird set as default mail client"
         fi
     else
-        skip "Thunderbird nicht installiert"
+        skip "Thunderbird not installed"
     fi
 }
 
 # ======================================================================
-# Schritt 2 — Widgets von Upstream aktualisieren (optional)
+# Step 2 — Update widgets from upstream (optional)
 # ======================================================================
 refresh_widgets_from_upstream() {
     local manifest="$SENCIUM_DIR/widgets/upstream.tsv"
-    [[ -f "$manifest" ]] || { warn "widgets/upstream.tsv fehlt — überspringe Upstream-Update"; return; }
+    [[ -f "$manifest" ]] || { warn "widgets/upstream.tsv missing — skipping upstream update"; return; }
 
-    step "Widgets von Upstream aktualisieren"
+    step "Update widgets from upstream"
 
     for t in git rsync; do
-        command -v "$t" &>/dev/null || { err "$t fehlt — Upstream-Update nicht möglich"; return; }
+        command -v "$t" &>/dev/null || { err "$t missing — upstream update not possible"; return; }
     done
-    mkdir -p "$CACHE_DIR" || { err "Cache-Verzeichnis nicht anlegbar: $CACHE_DIR"; return; }
+    mkdir -p "$CACHE_DIR" || { err "cannot create cache directory: $CACHE_DIR"; return; }
 
-    # Der Sync überschreibt die Quellen hart. Eigene Änderungen, die noch nicht
-    # committet sind, wären danach weg — deshalb vorher nachsehen.
-    # Doppelter Boden — abgefragt wird das in collect_answers, bevor der Lauf
-    # losgeht. Wer hier landet, hätte gleich Dateien verloren.
+    # The sync overwrites the sources hard. Your own uncommitted changes would
+    # be gone afterwards — so check first.
+    # Safety net — this is already asked in collect_answers before the run
+    # starts. Ending up here would mean files were about to be lost.
     if widgets_dirty; then
-        err "widgets/ hat uncommittete Änderungen — Sync abgebrochen"
+        err "widgets/ has uncommitted changes — sync aborted"
         return
     fi
 
     local name url dest
     while IFS=$'\t' read -r name url; do
         [[ -z "${name:-}" || "$name" == \#* ]] && continue
-        # Manifest ist zwar unsere eigene Datei, aber ein Tippfehler mit / oder
-        # .. würde rsync --delete außerhalb von widgets/ ansetzen.
+        # The manifest is our own file, but a typo with / or .. would point
+        # rsync --delete outside of widgets/.
         if [[ -z "${url:-}" || "$name" == */* || "$name" == *..* ]]; then
-            err "unbrauchbare Zeile in upstream.tsv: '$name'"
+            err "unusable line in upstream.tsv: '$name'"
             continue
         fi
         dest="$SENCIUM_DIR/widgets/$name"
@@ -543,57 +617,57 @@ refresh_widgets_from_upstream() {
 
         rm -rf "${CACHE_DIR:?}/$name"
         if ! git clone --depth 1 --quiet "$url" "$CACHE_DIR/$name"; then
-            err "Clone fehlgeschlagen: $url (behalte die Version im Repo)"
+            err "clone failed: $url (keeping the version in the repo)"
             continue
         fi
         rm -rf "$CACHE_DIR/$name/.git"
-        # --delete, damit im Upstream entfernte Dateien auch hier verschwinden.
+        # --delete, so files removed upstream disappear here too.
         if rsync -a --delete "$CACHE_DIR/$name/" "$dest/"; then
-            ok "$name auf Upstream-Stand"
-            note "Widget-Quellen aktualisiert: $name"
+            ok "$name at upstream state"
+            note "Widget sources updated: $name"
         else
-            err "rsync fehlgeschlagen: $name"
+            err "rsync failed: $name"
         fi
         rm -rf "${CACHE_DIR:?}/$name"
     done < "$manifest"
 
     say ""
-    info "Änderungen an den Widget-Quellen liegen jetzt im Working Tree —"
-    info "mit ${B}git status${R} prüfen und committen, wenn sie passen."
+    info "Changes to the widget sources are now in the working tree —"
+    info "check them with ${B}git status${R} and commit if they look right."
 }
 
 # ======================================================================
-# Schritt 3 — Plasmoids installieren
+# Step 3 — Install plasmoids
 # ======================================================================
 install_widgets() {
-    step "Plasma-Widgets"
+    step "Plasma widgets"
 
     local tool_missing=0
     for t in kpackagetool6 jq; do
-        command -v "$t" &>/dev/null || { warn "$t nicht gefunden — Widgets übersprungen"; tool_missing=1; }
+        command -v "$t" &>/dev/null || { warn "$t not found — widgets skipped"; tool_missing=1; }
     done
     (( tool_missing )) && return
 
     local entry dir glob pkg id action out installed count=0 found
     for entry in "${WIDGET_SOURCES[@]}"; do
         dir="${entry%%|*}"; glob="${entry##*|}"
-        [[ -d "$SENCIUM_DIR/$dir" ]] || { warn "$dir fehlt im Repo"; continue; }
+        [[ -d "$SENCIUM_DIR/$dir" ]] || { warn "$dir missing from the repo"; continue; }
         found=0
 
-        # shellcheck disable=SC2086  # $glob soll expandieren
+        # shellcheck disable=SC2086  # $glob is meant to expand
         for pkg in "$SENCIUM_DIR/$dir"/$glob; do
             [[ -f "$pkg/metadata.json" ]] || continue
             found=1
             id="$(jq -r '.KPlugin.Id // empty' "$pkg/metadata.json" 2>/dev/null)"
-            [[ -n "$id" ]] || { err "keine Plugin-Id in ${pkg#"$SENCIUM_DIR"/}/metadata.json"; continue; }
+            [[ -n "$id" ]] || { err "no plugin id in ${pkg#"$SENCIUM_DIR"/}/metadata.json"; continue; }
 
-            # kpackagetool6 kopiert das Paketverzeichnis unverändert. Ist es
-            # schon deckungsgleich, sparen wir uns den Aufruf — sonst würde
-            # jeder Lauf einen Plasma-Neustart anfordern, obwohl nichts neu ist.
+            # kpackagetool6 copies the package directory unchanged. If it's
+            # already identical, skip the call — otherwise every run would ask
+            # for a Plasma restart even though nothing is new.
             installed="$HOME/.local/share/plasma/plasmoids/$id"
             if [[ -d "$installed" ]]; then
                 if diff -rq "$pkg" "$installed" &>/dev/null; then
-                    skip "$id aktuell"
+                    skip "$id up to date"
                     continue
                 fi
                 action="-u"
@@ -602,153 +676,153 @@ install_widgets() {
             fi
 
             if (( DRY_RUN )); then
-                skip "dry-run: $id ($([[ $action == -i ]] && echo neu || echo update))"
+                skip "dry-run: $id ($([[ $action == -i ]] && echo new || echo update))"
                 continue
             fi
 
             if out="$(kpackagetool6 --type=Plasma/Applet "$action" "$pkg" 2>&1)"; then
                 if [[ "$action" == "-i" ]]; then
-                    ok "$id installiert"; note "Widget installiert: $id"
+                    ok "$id installed"; note "Widget installed: $id"
                 else
-                    ok "$id aktualisiert"
+                    ok "$id updated"
                 fi
                 NEEDS_PLASMA_RESTART=1
                 ((count++))
             else
-                # Meldung des Tools mitgeben, sonst rät man beim Debuggen.
-                err "$id fehlgeschlagen: $(printf '%s' "$out" | tail -1)"
+                # Pass on the tool's message, otherwise debugging is guesswork.
+                err "$id failed: $(printf '%s' "$out" | tail -1)"
             fi
         done
 
-        # Leeres Quellverzeichnis heißt meist: Vendor-Sync ist schiefgegangen.
-        (( found )) || err "$dir/$glob enthält keine Plasmoids — Quellen unvollständig?"
+        # An empty source directory usually means: the vendor sync went wrong.
+        (( found )) || err "$dir/$glob contains no plasmoids — sources incomplete?"
     done
-    (( count || DRY_RUN )) || skip "keine Widgets verarbeitet"
+    (( count || DRY_RUN )) || skip "no widgets processed"
 }
 
 # ======================================================================
-# Schritt 4 — Themes
+# Step 4 — Themes
 # ======================================================================
 install_themes() {
-    step "Themes (Fensterdeko, Splash, Farbschemata)"
+    step "Themes (window decoration, splash, colour schemes)"
 
     local entry src dst
     for entry in "${THEME_ASSETS[@]}"; do
         src="$SENCIUM_DIR/${entry%%|*}"; dst="$HOME/${entry##*|}"
-        [[ -d "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        [[ -d "$src" ]] || { warn "${entry%%|*} missing from the repo"; continue; }
         if [[ -d "$dst" ]] && diff -rq "$src" "$dst" &>/dev/null; then
-            skip "$(basename "$dst") aktuell"
+            skip "$(basename "$dst") up to date"
             continue
         fi
-        if (( DRY_RUN )); then info "dry-run: $(basename "$dst") würde aktualisiert"; continue; fi
+        if (( DRY_RUN )); then info "dry-run: $(basename "$dst") would be updated"; continue; fi
         mkdir -p "$(dirname "$dst")"
         if rsync -a --delete "$src/" "$dst/"; then
-            ok "$(basename "$dst")"; note "Theme aktualisiert: $(basename "$dst")"
+            ok "$(basename "$dst")"; note "Theme updated: $(basename "$dst")"
         else
-            err "$(basename "$dst") fehlgeschlagen"
+            err "$(basename "$dst") failed"
         fi
     done
 
-    # Farbschemata (Plasma) und Konsole-Schemata sind Einzeldateien.
+    # Colour schemes (Plasma) and Konsole schemes are single files.
     local f dstdir
     for f in "$SENCIUM_DIR"/themes/color-schemes/*.colors; do
         [[ -f "$f" ]] || continue
         dstdir="$HOME/.local/share/color-schemes"
-        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
+        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") up to date"; continue; fi
         (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
         mkdir -p "$dstdir"
         if cp -f "$f" "$dstdir/"; then
-            ok "$(basename "$f")"; note "Farbschema: $(basename "$f")"
+            ok "$(basename "$f")"; note "Colour scheme: $(basename "$f")"
         else
-            err "$(basename "$f") fehlgeschlagen"
+            err "$(basename "$f") failed"
         fi
     done
-    # Nicht nur *.colorscheme: ein Farbschema allein wird von Konsole nie
-    # angezeigt: es braucht ein Profil, das es auswählt (Sencium.profile), und
-    # konsolerc, das dieses Profil als Default setzt. Beide liegen hier.
+    # Not just *.colorscheme: Konsole never shows a colour scheme on its own:
+    # it needs a profile that selects it (Sencium.profile), and konsolerc
+    # setting that profile as default. Both live here.
     for f in "$SENCIUM_DIR"/themes/konsole/*; do
         [[ -f "$f" ]] || continue
         dstdir="$HOME/.local/share/konsole"
-        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") aktuell"; continue; fi
+        if cmp -s "$f" "$dstdir/$(basename "$f")"; then skip "$(basename "$f") up to date"; continue; fi
         (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
         mkdir -p "$dstdir"
         if cp -f "$f" "$dstdir/"; then
-            ok "$(basename "$f")"; note "Konsole-Schema: $(basename "$f")"
+            ok "$(basename "$f")"; note "Konsole scheme: $(basename "$f")"
         else
-            err "$(basename "$f") fehlgeschlagen"
+            err "$(basename "$f") failed"
         fi
     done
 }
 
 # ======================================================================
-# Schritt 5 — Configs deployen
+# Step 5 — Deploy configs
 # ======================================================================
 deploy_links() {
-    step "App-Configs (Symlinks ins Repo)"
+    step "App configs (symlinks into the repo)"
 
     local entry src dst
     for entry in "${LINKS[@]}"; do
         src="$SENCIUM_DIR/${entry%%|*}"; dst="$HOME/${entry##*|}"
-        [[ -e "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        [[ -e "$src" ]] || { warn "${entry%%|*} missing from the repo"; continue; }
 
         if [[ -L "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "$src")" ]]; then
-            skip "${entry##*|} bereits verlinkt"
+            skip "${entry##*|} already linked"
             continue
         fi
-        # Ein Symlink ersetzt das ganze Verzeichnis. Ist die Live-Fassung
-        # reicher als die im Repo, verschluckt das Verlinken Dateien — genau so
-        # sind hier einmal micros 146 syntax/-Dateien verschwunden. Also vorher
-        # nachzählen und Ross und Reiter nennen.
+        # A symlink replaces the whole directory. If the live version has
+        # files the repo doesn't, linking would delete them — that's exactly
+        # how micro's 146 syntax/ files once vanished here. So leave such a
+        # directory alone and name the files instead.
         if [[ -d "$dst" && ! -L "$dst" && -d "$src" ]]; then
             local rel; local -a extra=()
             while IFS= read -r rel; do
                 [[ -e "$src/$rel" ]] || extra+=("$rel")
             done < <(cd "$dst" && find . -type f -printf '%P\n' 2>/dev/null)
             if (( ${#extra[@]} )); then
-                warn "${entry##*|}: ${#extra[@]} Datei(en) nur im System, nicht im Repo"
-                warn "  z.B. ${extra[*]:0:3}"
-                warn "  → liegen im Backup; ins Repo übernehmen, sonst sind sie weg"
+                warn "${entry##*|} not linked: ${#extra[@]} file(s) only on the system, not in the repo"
+                warn "  e.g. ${extra[*]:0:3}"
+                warn "  → copy them into ${entry%%|*} (or delete them), then run again"
+                continue
             fi
         fi
 
-        if (( DRY_RUN )); then info "dry-run: ${entry##*|} → Symlink"; continue; fi
+        if (( DRY_RUN )); then info "dry-run: ${entry##*|} → symlink"; continue; fi
 
-        if [[ -e "$dst" || -L "$dst" ]]; then
-            # Ohne funktionierendes Backup wird hier nichts gelöscht.
-            backup_file "$dst" || continue
-            rm -rf "$dst"
-            info "vorhandene ${entry##*|} gesichert"
-        fi
+        [[ -e "$dst" || -L "$dst" ]] && rm -rf "$dst"
         mkdir -p "$(dirname "$dst")"
         if ln -s "$src" "$dst"; then
-            ok "${entry##*|} → ${entry%%|*}"; note "verlinkt: ${entry##*|}"
+            ok "${entry##*|} → ${entry%%|*}"; note "Linked: ${entry##*|}"
         else
-            err "Symlink fehlgeschlagen: $dst"
+            err "symlink failed: $dst"
         fi
     done
 }
 
 deploy_copies() {
-    step "KDE-/GTK-Configs (Kopie)"
+    step "KDE/GTK configs (copies)"
 
     local entry src dst target tmp
     for entry in "${COPIES[@]}"; do
         src="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; dst="$HOME/$target"
-        [[ -f "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        [[ -f "$src" ]] || { warn "${entry%%|*} missing from the repo"; continue; }
 
         tmp="$(mktemp)"
         rendered "$src" "$target" > "$tmp"
-
-        if cmp -s "$tmp" "$dst"; then
-            skip "$target identisch"
+        if grep -q __SENCIUM_ACTIVITY__ "$tmp"; then
+            warn "$target skipped — no Plasma activity found, run again from the desktop"
             rm -f "$tmp"; continue
         fi
-        # Diese drei gehören dem laufenden plasmashell — siehe stop_plasmashell.
+
+        if cmp -s "$tmp" "$dst"; then
+            skip "$target identical"
+            rm -f "$tmp"; continue
+        fi
+        # These three belong to the running plasmashell — see stop_plasmashell.
         case "$target" in
             .config/plasma-org.kde.plasma.desktop-appletsrc|.config/plasmashellrc|.config/plasmarc)
                 if (( ! RESTART_PLASMA )) && plasmashell_running; then
-                    warn "$target übersprungen — ohne Plasma-Neustart stünden"
-                    warn "  hinterher die alten Panels neben den neuen"
+                    warn "$target skipped — without a Plasma restart the old"
+                    warn "  panels would end up next to the new ones"
                     rm -f "$tmp"; continue
                 fi
                 NEEDS_PLASMA_RESTART=1
@@ -756,93 +830,91 @@ deploy_copies() {
         esac
 
         if (( DRY_RUN )); then
-            info "dry-run: $target würde überschrieben"
+            info "dry-run: $target would be overwritten"
             rm -f "$tmp"; continue
         fi
 
         local mode=600
         if [[ -f "$dst" ]]; then
-            backup_file "$dst" || { rm -f "$tmp"; continue; }
-            warn "$target weicht ab — Backup angelegt, wird überschrieben"
-            # Rechte der vorhandenen Datei behalten, statt sie umzubiegen.
+            # Keep the existing file's permissions instead of bending them.
             mode="$(stat -c '%a' "$dst" 2>/dev/null)" || mode=600
         fi
         mkdir -p "$(dirname "$dst")"
-        # Panel-Dateien explizit löschen statt nur überschreiben: plasmashell
-        # steht bereits (stop_plasmashell oben), das alte Panel soll wirklich
-        # weg sein und nicht bloß von install überschrieben werden.
+        # Delete the panel files explicitly instead of just overwriting:
+        # plasmashell is already stopped (stop_plasmashell above), the old
+        # panel should really be gone and not merely overwritten by install.
         case "$target" in
             .config/plasma-org.kde.plasma.desktop-appletsrc|.config/plasmashellrc|.config/plasmarc)
                 rm -f "$dst" ;;
         esac
         if install -m "$mode" "$tmp" "$dst"; then
-            ok "$target"; note "Config gesetzt: $target"
+            ok "$target"; note "Config set: $target"
             case "$(basename "$target")" in
                 kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
                 kglobalshortcutsrc)
-                    # kglobalaccel hält Shortcuts im Speicher wie plasmashell
-                    # die Panels — ohne Neustart bleibt z.B. Meta+V (Clipboard-
-                    # Verlauf) auf dem alten Stand. try-restart ist ein No-Op,
-                    # falls der Dienst gerade nicht läuft.
+                    # kglobalaccel keeps shortcuts in memory the way plasmashell
+                    # keeps panels — without a restart e.g. Meta+V (clipboard
+                    # history) stays on the old state. try-restart is a no-op
+                    # if the service isn't running.
                     systemctl --user try-restart plasma-kglobalaccel.service &>/dev/null
                     NEEDS_RELOGIN=1 ;;
             esac
         else
-            err "$target fehlgeschlagen"
+            err "$target failed"
         fi
         rm -f "$tmp"
     done
 }
 
 # ======================================================================
-# Schritt 5b — Login-Screen (SDDM)
+# Step 5b — Login screen (SDDM)
 # ======================================================================
-# Der einzige Schritt außerhalb von $HOME: Theme nach /usr/share/sddm/themes,
-# Auswahl nach /etc/sddm.conf.d, und der Wechsel weg von plasma-login-manager.
+# Steps outside $HOME: theme to /usr/share/sddm/themes, selection to
+# /etc/sddm.conf.d, and the switch away from plasma-login-manager.
 install_sddm_theme() {
-    step "Login-Screen (SDDM)"
+    step "Login screen (SDDM)"
 
     local src="$SENCIUM_DIR/themes/sddm/$SDDM_THEME"
-    [[ -d "$src" ]] || { warn "themes/sddm/$SDDM_THEME fehlt im Repo"; return; }
+    [[ -d "$src" ]] || { warn "themes/sddm/$SDDM_THEME missing from the repo"; return; }
 
     if ! command -v sddm &>/dev/null; then
-        warn "sddm nicht installiert — Login-Theme übersprungen"
+        warn "sddm not installed — login theme skipped"
         return
     fi
 
-    # --- Theme-Dateien ---
-    # Gelesen wird ohne sudo, sonst fragt schon ein dry-run nach dem Passwort.
+    # --- Theme files ---
+    # Read without sudo, otherwise even a dry-run would ask for the password.
     local dst="/usr/share/sddm/themes/$SDDM_THEME"
     if diff -rq "$src" "$dst" &>/dev/null; then
-        skip "$SDDM_THEME aktuell"
+        skip "$SDDM_THEME up to date"
     elif (( DRY_RUN )); then
         info "dry-run: $SDDM_THEME → $dst"
     elif sudo rsync -a --delete "$src/" "$dst/"; then
-        ok "$SDDM_THEME → $dst"; note "SDDM-Theme installiert: $SDDM_THEME"
+        ok "$SDDM_THEME → $dst"; note "SDDM theme installed: $SDDM_THEME"
     else
-        err "Kopieren nach $dst fehlgeschlagen"
+        err "copying to $dst failed"
         return
     fi
 
     # --- Fonts ---
-    # SilentSDDM lädt "RedHatDisplay" nicht relativ aus dem Theme-Ordner,
-    # sondern per Fontfamilie — die muss also systemweit installiert sein.
-    # SDDM läuft ohne Benutzer-Session, ~/.local/share/fonts erreicht es nicht.
+    # SilentSDDM doesn't load "RedHatDisplay" relative to the theme folder but
+    # by font family — so it has to be installed system-wide. SDDM runs
+    # without a user session and can't reach ~/.local/share/fonts.
     local fdst="/usr/share/fonts/sencium-sddm"
     if diff -rq "$src/fonts" "$fdst" &>/dev/null; then
-        skip "Schrift aktuell"
+        skip "font up to date"
     elif (( DRY_RUN )); then
-        info "dry-run: Schrift → $fdst"
+        info "dry-run: font → $fdst"
     elif sudo rsync -a --delete "$src/fonts/" "$fdst/" && sudo fc-cache -f "$fdst" &>/dev/null; then
-        ok "Schrift → $fdst"; note "SDDM-Schrift installiert"
+        ok "font → $fdst"; note "SDDM font installed"
     else
-        warn "Schrift-Installation fehlgeschlagen — Theme zeigt dann eine Fallback-Schrift"
+        warn "font install failed — the theme will show a fallback font"
     fi
 
-    # --- Theme auswählen ---
-    # InputMethod/GreeterEnvironment sind kein Nice-to-have: ohne sie findet
-    # Qt Virtual Keyboard seinen Stil unter components/ nicht, siehe
-    # SilentSDDMs eigenes install.sh (apply_theme).
+    # --- Select the theme ---
+    # InputMethod/GreeterEnvironment aren't a nice-to-have: without them Qt
+    # Virtual Keyboard can't find its style under components/, see
+    # SilentSDDM's own install.sh (apply_theme).
     local conf="/etc/sddm.conf.d/10-sencium.conf"
     local want="[Theme]
 Current=$SDDM_THEME
@@ -851,58 +923,131 @@ Current=$SDDM_THEME
 InputMethod=qtvirtualkeyboard
 GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeyboard"
     if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
-        skip "$conf gesetzt"
+        skip "$conf set"
     elif (( DRY_RUN )); then
-        info "dry-run: $conf würde auf $SDDM_THEME gesetzt"
+        info "dry-run: $conf would be set to $SDDM_THEME"
     elif sudo mkdir -p /etc/sddm.conf.d && printf '%s\n' "$want" | sudo tee "$conf" >/dev/null; then
-        ok "$conf"; note "SDDM-Theme aktiviert: $SDDM_THEME"
+        ok "$conf"; note "SDDM theme activated: $SDDM_THEME"
     else
-        err "$conf konnte nicht geschrieben werden"
+        err "$conf could not be written"
     fi
 
-    # --- Display-Manager umstellen ---
+    # --- Switch the display manager ---
     local current_dm=""
     [[ -L /etc/systemd/system/display-manager.service ]] \
         && current_dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
 
-    # Ohne SDDM als Login-Manager wäre das Theme wirkungslos — also ohne
-    # Rückfrage. Zurück geht es mit dem Befehl, der unten ausgegeben wird.
+    # Without SDDM as login manager the theme would have no effect — so no
+    # question asked. The way back is the command printed below.
     if [[ "$current_dm" == "sddm.service" ]]; then
-        skip "SDDM ist bereits der Login-Manager"
+        skip "SDDM is already the login manager"
     elif (( DRY_RUN )); then
-        info "dry-run: Wechsel von ${current_dm:-?} auf sddm.service"
+        info "dry-run: switch from ${current_dm:-?} to sddm.service"
     else
         sudo systemctl disable plasmalogin.service &>/dev/null
         if sudo systemctl enable sddm.service &>/dev/null; then
-            ok "SDDM aktiviert — greift beim nächsten Neustart"
-            info "zurück: sudo systemctl disable sddm && sudo systemctl enable plasmalogin"
-            note "Login-Manager auf SDDM umgestellt"
+            ok "SDDM enabled — takes effect on the next reboot"
+            info "way back: sudo systemctl disable sddm && sudo systemctl enable plasmalogin"
+            note "Login manager switched to SDDM"
             NEEDS_REBOOT=1
         else
-            # Lieber der alte Login-Screen als gar keiner.
-            err "SDDM ließ sich nicht aktivieren — stelle plasmalogin wieder her"
+            # Better the old login screen than none at all.
+            err "SDDM could not be enabled — restoring plasmalogin"
             sudo systemctl enable plasmalogin.service &>/dev/null
         fi
     fi
 }
 
 # ======================================================================
-# Schritt 5c — Zeigerbeschleunigung & Scrollrichtung
+# Step 5b' — RGB (OpenRGB + sencium-rgbd)
 # ======================================================================
-# Der Zeiger soll der Hand folgen, nicht der Geschwindigkeit: Profil "flat"
-# statt "adaptiv". Das Touchpad soll zusätzlich natürlich scrollen (Inhalt
-# folgt den Fingern, wie auf dem Handy). KDE kennt dafür keinen globalen
-# Schalter — die Einstellung hängt unter Wayland an Hersteller-ID, Produkt-ID
-# und Gerätenamen. Eine Geräteliste im Repo wäre also nur für genau diese
-# Maschine richtig, deshalb fragen wir KWin zur Laufzeit nach den tatsächlich
-# angeschlossenen Zeigern.
+# OpenRGB's own system service runs the SDK server as root and owns the
+# devices. On top of it, sencium-rgbd renders the effects (rgb/sencium-rgbd).
+# It runs from a root-owned copy under /usr/local/lib, not from the repo: the
+# service may read keyboards, so nothing in the user's home may be able to
+# change its code.
+RGB_LIB="/usr/local/lib/sencium/rgb"
+RGB_UNIT="/etc/systemd/system/sencium-rgbd.service"
+RGB_FILES=(sencium-rgbd openrgb_sdk.py)
+# See the comment in the rules file: keeps keystrokes away from the session.
+RGB_UDEV="/etc/udev/rules.d/72-sencium-keyboard-privacy.rules"
+
+install_rgb() {
+    step "RGB (OpenRGB + sencium-rgbd)"
+
+    if ! command -v openrgb &>/dev/null; then
+        skip "OpenRGB not installed"; return
+    fi
+
+    local f changed=0
+    for f in "${RGB_FILES[@]}"; do
+        cmp -s "$SENCIUM_DIR/rgb/$f" "$RGB_LIB/$f" && continue
+        if (( DRY_RUN )); then info "dry-run: $f → $RGB_LIB"; continue; fi
+        local mode=644; [[ "$f" == sencium-rgbd ]] && mode=755
+        if sudo install -D -m "$mode" -o root -g root "$SENCIUM_DIR/rgb/$f" "$RGB_LIB/$f"; then
+            ok "$f → $RGB_LIB"; changed=1
+        else
+            err "$f could not be installed"; return
+        fi
+    done
+    if ! cmp -s "$SENCIUM_DIR/rgb/sencium-rgbd.service" "$RGB_UNIT"; then
+        if (( DRY_RUN )); then
+            info "dry-run: sencium-rgbd.service → $RGB_UNIT"
+        elif sudo install -m 644 "$SENCIUM_DIR/rgb/sencium-rgbd.service" "$RGB_UNIT"; then
+            ok "sencium-rgbd.service"; changed=1
+            sudo systemctl daemon-reload
+        else
+            err "$RGB_UNIT could not be written"; return
+        fi
+    fi
+    if ! cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_UDEV")" "$RGB_UDEV"; then
+        if (( DRY_RUN )); then
+            info "dry-run: $(basename "$RGB_UDEV") → /etc/udev/rules.d"
+        elif sudo install -m 644 "$SENCIUM_DIR/rgb/$(basename "$RGB_UDEV")" "$RGB_UDEV"; then
+            sudo udevadm control --reload
+            sudo udevadm trigger --subsystem-match=input --action=change
+            ok "keyboards no longer readable from the desktop session"; changed=1
+        else
+            err "$RGB_UDEV could not be written"
+        fi
+    fi
+    (( changed )) && note "RGB effects installed"
+    (( DRY_RUN )) && return
+
+    local unit
+    for unit in openrgb.service sencium-rgbd.service; do
+        if systemctl is-enabled --quiet "$unit" && systemctl is-active --quiet "$unit"; then
+            continue
+        fi
+        if sudo systemctl enable --now "$unit" &>/dev/null; then
+            ok "$unit enabled"; note "Enabled $unit"
+        else
+            err "$unit could not be started — see: journalctl -u $unit"
+        fi
+    done
+    if (( changed )) && systemctl is-active --quiet sencium-rgbd.service; then
+        sudo systemctl restart sencium-rgbd.service && ok "sencium-rgbd restarted with the new version"
+    fi
+    systemctl is-active --quiet sencium-rgbd.service \
+        && skip "presets: type \"rgb\" in KRunner, or: bin/sencium-rgb magma|off"
+}
+
+# ======================================================================
+# Step 5c — Pointer acceleration & scroll direction
+# ======================================================================
+# The pointer should follow the hand, not the speed: profile "flat" instead
+# of "adaptive". The touchpad should also scroll naturally (content follows
+# the fingers, like on a phone). KDE has no global switch for this — on
+# Wayland the setting is tied to vendor ID, product ID and device name. A
+# device list in the repo would only be right for exactly this machine, so we
+# ask KWin at runtime for the pointers actually connected.
 #
-# Geschrieben wird bewusst doppelt: kwriteconfig6 für die Datei, D-Bus für die
-# laufende Sitzung. KWin schreibt zwar selbst nach kcminputrc, aber nur wenn
-# sich der Wert ändert — nach dem Deploy der Repo-Fassung kann der Eintrag also
-# fehlen, obwohl KWin ihn längst anwendet, und wäre nach dem Abmelden weg.
+# Written twice on purpose: kwriteconfig6 for the file, D-Bus for the running
+# session. KWin does write kcminputrc itself, but only when the value changes
+# — after deploying the repo version the entry can be missing even though KWin
+# already applies it, and it would be gone after logging out.
 kwin_input_prop() {
-    # <sysname> <property> -> nackter Wert, ohne die gdbus-Verpackung "(<x>,)"
+    # <sysname> <property> -> bare value, without gdbus' "(<x>,)" wrapping
     local raw
     raw="$(gdbus call --session --dest org.kde.KWin \
              --object-path "/org/kde/KWin/InputDevice/$1" \
@@ -914,51 +1059,51 @@ kwin_input_prop() {
 }
 
 apply_pointer_settings() {
-    step "Zeigerbeschleunigung & Scrollrichtung"
+    step "Pointer acceleration & scroll direction"
 
     if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-        skip "keine laufende Sitzung — greift beim nächsten Lauf im Desktop"
+        skip "no running session — applies on the next run from the desktop"
         return
     fi
     local t
     for t in gdbus kwriteconfig6; do
-        command -v "$t" &>/dev/null || { warn "$t nicht gefunden — Zeiger unverändert"; return; }
+        command -v "$t" &>/dev/null || { warn "$t not found — pointer unchanged"; return; }
     done
 
     local list
     list="$(gdbus call --session --dest org.kde.KWin \
               --object-path /org/kde/KWin/InputDevice \
               --method org.kde.KWin.InputDeviceManager.ListPointers 2>/dev/null)" \
-        || { warn "KWin nicht erreichbar — Zeigerbeschleunigung unverändert"; return; }
+        || { warn "KWin not reachable — pointer acceleration unchanged"; return; }
 
     local -a devs=()
     mapfile -t devs < <(printf '%s' "$list" | grep -o "'[^']*'" | tr -d "'")
-    (( ${#devs[@]} )) || { warn "KWin meldet keine Zeigergeräte"; return; }
+    (( ${#devs[@]} )) || { warn "KWin reports no pointer devices"; return; }
 
     local dev name vendor product touched=0 seen=0
     for dev in "${devs[@]}"; do
-        # Tastaturen und Consumer-Control-Geräte hängen mit an der Zeigerliste,
-        # können aber gar nicht beschleunigen.
+        # Keyboards and consumer-control devices are on the pointer list too,
+        # but can't accelerate at all.
         [[ "$(kwin_input_prop "$dev" supportsPointerAccelerationProfileFlat)" == true ]] || continue
         name="$(kwin_input_prop "$dev" name)"
         ((seen++))
 
-        # Nur fürs Touchpad — bei einer Maus liefe das Mausrad sonst verkehrt
-        # herum, das will hier niemand.
+        # Touchpad only — on a mouse the wheel would otherwise run backwards,
+        # nobody here wants that.
         local is_touchpad=0
         [[ "$name" == *[Tt]ouchpad* && "$(kwin_input_prop "$dev" supportsNaturalScroll)" == true ]] && is_touchpad=1
 
         if (( DRY_RUN )); then
             if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
-                skip "$name: schon ohne Beschleunigung"
+                skip "$name: already without acceleration"
             else
-                info "dry-run: $name → ohne Beschleunigung"
+                info "dry-run: $name → no acceleration"
             fi
             if (( is_touchpad )); then
                 if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
-                    skip "$name: scrollt schon natürlich"
+                    skip "$name: already scrolls naturally"
                 else
-                    info "dry-run: $name → natürliche Scrollrichtung"
+                    info "dry-run: $name → natural scrolling"
                 fi
             fi
             continue
@@ -971,16 +1116,16 @@ apply_pointer_settings() {
             --key PointerAccelerationProfile 1
 
         if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
-            skip "$name: schon ohne Beschleunigung"
+            skip "$name: already without acceleration"
         elif gdbus call --session --dest org.kde.KWin \
              --object-path "/org/kde/KWin/InputDevice/$dev" \
              --method org.freedesktop.DBus.Properties.Set \
              org.kde.KWin.InputDevice pointerAccelerationProfileFlat "<true>" &>/dev/null; then
-            ok "$name: Beschleunigung aus"
-            note "Zeigerbeschleunigung aus: $name"
+            ok "$name: acceleration off"
+            note "Pointer acceleration off: $name"
             ((touched++))
         else
-            err "$name: Beschleunigung ließ sich nicht abschalten"
+            err "$name: acceleration could not be turned off"
         fi
 
         (( is_touchpad )) || continue
@@ -988,51 +1133,81 @@ apply_pointer_settings() {
             --group Libinput --group "$vendor" --group "$product" --group "$name" \
             --key NaturalScroll true
         if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
-            skip "$name: scrollt schon natürlich"
+            skip "$name: already scrolls naturally"
         elif gdbus call --session --dest org.kde.KWin \
              --object-path "/org/kde/KWin/InputDevice/$dev" \
              --method org.freedesktop.DBus.Properties.Set \
              org.kde.KWin.InputDevice naturalScroll "<true>" &>/dev/null; then
-            ok "$name: natürliche Scrollrichtung"
-            note "Natürliche Scrollrichtung: $name"
+            ok "$name: natural scrolling"
+            note "Natural scrolling: $name"
             ((touched++))
         else
-            err "$name: Scrollrichtung ließ sich nicht umstellen"
+            err "$name: scroll direction could not be changed"
         fi
     done
 
-    (( seen )) || skip "kein Zeigergerät, das Beschleunigung kennt"
+    (( seen )) || skip "no pointer device that supports acceleration"
     if (( touched )); then
-        info "Die Geräteeinträge stehen jetzt in ~/.config/kcminputrc —"
-        info "  ./install.sh save holt sie ins Repo."
+        info "The device entries are now in ~/.config/kcminputrc —"
+        info "  ./install.sh save pulls them into the repo."
     fi
 }
 
 # ======================================================================
-# Schritt 5d — Plasma neu starten
+# Step 5c' — Dolphin side panels
+# ======================================================================
+# Without a saved state, Dolphin here opens all four docks at once — folder
+# tree, places, info and terminal. Only places is wanted. Which docks are open
+# is stored as a binary Qt blob (QMainWindow::saveState) in
+# ~/.local/state/dolphinstaterc, along with window sizes Dolphin keeps
+# rewriting. So no copying like the KDE configs, just a one-time default: if
+# there is no state yet, it comes from the repo. After that the file belongs
+# to Dolphin — show a dock and it stays.
+setup_dolphin_layout() {
+    step "Dolphin side panels"
+
+    local file="$HOME/.local/state/dolphinstaterc" blob
+    blob="$(sed -n 's/^State=//p' "$SENCIUM_DIR/config/kde/dolphinstaterc" 2>/dev/null)"
+    [[ -n "$blob" ]] || { warn "config/kde/dolphinstaterc missing from the repo"; return; }
+
+    if grep -q '^State=' "$file" 2>/dev/null; then
+        skip "Dolphin already has its own state"
+    elif (( DRY_RUN )); then
+        info "dry-run: default to the places panel only"
+    elif pgrep -x dolphin &>/dev/null; then
+        warn "Dolphin is running — side panels unchanged. Close Dolphin, then run ./install.sh again"
+    elif kwriteconfig6 --file "$file" --group State --key State "$blob"; then
+        ok "places panel only"; note "Dolphin: places panel only"
+    else
+        err "dolphinstaterc could not be written"
+    fi
+}
+
+# ======================================================================
+# Step 5d — Restart Plasma
 # ======================================================================
 restart_plasma() {
     (( PLASMA_STOPPED || NEEDS_PLASMA_RESTART )) || return 0
-    step "Plasma neu starten"
+    step "Restart Plasma"
 
     if (( DRY_RUN )); then
-        info "dry-run: plasmashell würde beendet, dann neu gestartet"
+        info "dry-run: plasmashell would be stopped, then started again"
         return
     fi
 
-    # Widgets bringen eigene Fonts mit (ndot, ntype82) — vor dem Start, sonst
-    # zeichnet die frische Shell noch mit dem alten Bestand.
-    command -v fc-cache &>/dev/null && fc-cache -f &>/dev/null && ok "Font-Cache aktualisiert"
+    # Widgets bring their own fonts (ndot, ntype82) — refresh before the start,
+    # otherwise the fresh shell still draws with the old set.
+    command -v fc-cache &>/dev/null && fc-cache -f &>/dev/null && ok "font cache refreshed"
 
-    # Wurde plasmashell fürs Schreiben der Panel-Config beendet, führt kein Weg
-    # daran vorbei: ohne Start bleibt der Desktop leer.
+    # If plasmashell was stopped to write the panel config, there's no way
+    # around it: without a start the desktop stays empty.
     if (( ! PLASMA_STOPPED )); then
         if ! plasmashell_running; then
-            skip "keine laufende Plasma-Sitzung"
+            skip "no running Plasma session"
             return
         fi
         if (( ! RESTART_PLASMA )); then
-            info "Neue Widgets greifen nach: kquitapp6 plasmashell && (plasmashell &)"
+            info "New widgets take effect after: kquitapp6 plasmashell && (plasmashell &)"
             return
         fi
         stop_plasmashell
@@ -1042,69 +1217,67 @@ restart_plasma() {
 }
 
 # ======================================================================
-# Schritt 6 — Wallpaper
+# Step 6 — Wallpaper
 # ======================================================================
 apply_wallpaper() {
     step "Wallpaper"
 
-    # Welches Bild aktiv sein soll, steht in der appletsrc im Repo.
-    local wp
-    wp="$(grep -m1 '^Image=' "$SENCIUM_DIR/config/kde/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null \
-          | sed -e 's/^Image=//' -e 's|^file://||' -e "s|__SENCIUM_DIR__|$SENCIUM_DIR|g")"
-
-    if [[ -z "$wp" || ! -f "$wp" ]]; then
-        skip "kein Wallpaper im Repo hinterlegt"
+    # Which wallpaper plays is deliberately not in the repo (see
+    # strip_desktop_state): bin/sencium-wallpaper picks a video from
+    # wallpapers/Dynamic/ for every screen, or an image from
+    # wallpapers/Static/ if there are no videos. At login the autostart does it.
+    local tool="$SENCIUM_DIR/bin/sencium-wallpaper" out line
+    [[ -x "$tool" ]] || { warn "bin/sencium-wallpaper missing from the repo"; return; }
+    if ! plasmashell_running; then
+        skip "no running Plasma session — happens at the next login (autostart)"
         return
     fi
-    if (( DRY_RUN )); then info "dry-run: $(basename "$wp")"; return; fi
-
-    if command -v plasma-apply-wallpaperimage &>/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-        if plasma-apply-wallpaperimage "$wp" &>/dev/null; then
-            ok "$(basename "$wp")"
-        else
-            warn "Wallpaper konnte nicht gesetzt werden — greift spätestens nach dem Plasma-Neustart"
-        fi
+    if (( DRY_RUN )); then
+        "$tool" --dry-run 2>&1 | while IFS= read -r out; do info "dry-run: $out"; done
+        return
+    fi
+    # --wait: plasmashell may still be starting up right after restart_plasma.
+    if out="$("$tool" --wait 2>&1)"; then
+        while IFS= read -r line; do ok "$line"; done <<< "$out"
     else
-        skip "keine laufende Plasma-Sitzung — Wallpaper kommt aus der appletsrc"
+        warn "wallpaper not set: $(printf '%s' "$out" | tail -1)"
     fi
 }
 
 # ======================================================================
-# Schritt 7 — SSH-Agent von Bitwarden
+# Step 7 — Bitwarden's SSH agent
 # ======================================================================
-# Zwei Stellen, weil keine davon allein reicht:
-#   config/environment.d/…  -> systemd-User-Session, also alle GUI-Programme
-#   ~/.ssh/config           -> greift auch dort, wo die Variable nicht ankommt
-# Die Shell selbst bleibt bewusst unangetastet; ssh liest den IdentityAgent
-# aus der Config, dafür braucht es SSH_AUTH_SOCK im Terminal nicht.
-# Der Agent selbst wird in der Bitwarden-App eingeschaltet, das geht nur per
-# GUI — data.json ist der verschlüsselte Tresor und wird hier nicht angefasst.
+# Two places, because neither is enough on its own:
+#   config/environment.d/…  -> systemd user session, i.e. all GUI programs
+#   ~/.ssh/config           -> also works where the variable doesn't arrive
+# The shell itself stays untouched on purpose; ssh reads IdentityAgent from
+# its config, so SSH_AUTH_SOCK isn't needed in the terminal.
+# The agent itself is switched on in the Bitwarden app, which only works via
+# the GUI — data.json is the encrypted vault and isn't touched here.
 setup_ssh_agent() {
-    step "SSH-Agent (Bitwarden)"
+    step "SSH agent (Bitwarden)"
 
     local cfg="$HOME/.ssh/config"
     local begin="# >>> sencium: bitwarden ssh agent >>>"
     local end="# <<< sencium: bitwarden ssh agent <<<"
     local block tmp
     block="$begin
-# SSH-Keys liegen im Bitwarden-Tresor. Der Block steht bewusst am Ende:
-# ssh nimmt pro Option den ersten Treffer, spezifischere Host-Einträge
-# weiter oben gewinnen also weiterhin.
+# SSH keys live in the Bitwarden vault. The block sits at the end on purpose:
+# ssh takes the first match per option, so more specific Host entries further
+# up still win.
 Host *
     IdentityAgent $BW_SSH_SOCK
 $end"
 
     if (( DRY_RUN )); then
-        info "dry-run: IdentityAgent-Block in ~/.ssh/config"
+        info "dry-run: IdentityAgent block in ~/.ssh/config"
     else
         mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-        # Eine Datei, die es vorher nicht gab, muss auch nicht gesichert werden.
-        local existed=1
-        [[ -f "$cfg" ]] || { : > "$cfg"; chmod 600 "$cfg"; existed=0; }
+        [[ -f "$cfg" ]] || { : > "$cfg"; chmod 600 "$cfg"; }
 
         if grep -qF "$begin" "$cfg"; then
-            # Block ist schon da — Inhalt zwischen den Markern erneuern,
-            # alles andere in der Datei bleibt unangetastet.
+            # The block is already there — renew the content between the
+            # markers, everything else in the file stays untouched.
             tmp="$(mktemp)"
             awk -v b="$begin" -v e="$end" -v blk="$block" '
                 $0 == b { inblk = 1; print blk; next }
@@ -1112,39 +1285,38 @@ $end"
                 !inblk  { print }
             ' "$cfg" > "$tmp"
             if cmp -s "$tmp" "$cfg"; then
-                skip "~/.ssh/config bereits eingerichtet"
+                skip "~/.ssh/config already set up"
             else
-                backup_file "$cfg"
                 cat "$tmp" > "$cfg"
-                ok "~/.ssh/config aktualisiert"; note "SSH-Agent in ~/.ssh/config"
+                ok "~/.ssh/config updated"; note "SSH agent in ~/.ssh/config"
             fi
             rm -f "$tmp"
         else
-            (( existed )) && { backup_file "$cfg" || return 1; }
             [[ -s "$cfg" ]] && printf '\n' >> "$cfg"
             printf '%s\n' "$block" >> "$cfg"
             chmod 600 "$cfg"
-            ok "IdentityAgent in ~/.ssh/config eingetragen"; note "SSH-Agent in ~/.ssh/config"
+            ok "IdentityAgent added to ~/.ssh/config"; note "SSH agent in ~/.ssh/config"
         fi
     fi
 
     if [[ -S "$BW_SSH_SOCK" ]]; then
-        ok "Agent-Socket erreichbar"
+        ok "agent socket reachable"
     else
-        warn "Kein Agent-Socket — in Bitwarden unter Einstellungen → SSH-Agent einschalten"
+        warn "No agent socket — enable it in Bitwarden under Settings → SSH agent"
         NEEDS_RELOGIN=1
     fi
 }
 
 # ======================================================================
-# Schritt 7b — Helium: Autofill-Shortcut & Hintergrund
+# Step 7b — Helium: autofill shortcut & background
 # ======================================================================
-# Beides lebt im Profil statt in einer Config-Datei. Helium schreibt
-# Preferences beim Beenden komplett neu — eine Änderung unter dem laufenden
-# Browser wäre gleich wieder weg, also nur bei geschlossenem Helium.
-# Bitwarden schlägt Ctrl+Shift+L für Autofill vor, Helium übernimmt den
-# Vorschlag aber nicht und lässt die Taste leer. Unter Linux schützt Chromium
-# diese Einträge nicht per MAC (Secure Preferences), direkt setzen geht also.
+# Both live in the profile rather than a config file. Helium rewrites
+# Preferences completely on exit — a change under the running browser would
+# be gone right away, so only while Helium is closed.
+# Bitwarden suggests Ctrl+Shift+L for autofill, but Helium doesn't take the
+# suggestion and leaves the key empty. On Linux Chromium doesn't protect
+# these entries with a MAC (Secure Preferences), so setting them directly
+# works.
 HELIUM_PROFILE="$HOME/.config/net.imput.helium/Default"
 HELIUM_BG="wallpapers/Static/cubes-teal-magenta.jpg"
 HELIUM_AUTOFILL_KEY="linux:Ctrl+Shift+L"
@@ -1157,8 +1329,8 @@ helium_prefs_ok() {
     ' "$HELIUM_PROFILE/Preferences" &>/dev/null
 }
 
-# Preferences so ausgeben, wie sie nach dem Schritt aussehen soll: eine
-# eventuell anders belegte Autofill-Taste fliegt raus, Ctrl+Shift+L kommt rein.
+# Print Preferences the way they should look after this step: a possibly
+# differently bound autofill key goes out, Ctrl+Shift+L goes in.
 helium_prefs_filter() {
     jq -c --arg id "$BW_EXT_ID" --arg key "$HELIUM_AUTOFILL_KEY" '
         .ntp.custom_background_local_to_device = true
@@ -1169,136 +1341,140 @@ helium_prefs_filter() {
 }
 
 setup_helium_profile() {
-    step "Helium (Autofill-Shortcut, Hintergrund)"
+    step "Helium (autofill shortcut, background)"
 
     if ! command -v helium-browser &>/dev/null; then
-        skip "Helium nicht installiert"; return
+        skip "Helium not installed"; return
     fi
     if [[ ! -f "$HELIUM_PROFILE/Preferences" ]]; then
-        skip "noch kein Helium-Profil — Helium einmal starten, dann ./install.sh erneut"
+        skip "no Helium profile yet — start Helium once, then run ./install.sh again"
         return
     fi
-    command -v jq &>/dev/null || { warn "jq fehlt — Helium-Profil unverändert"; return; }
+    command -v jq &>/dev/null || { warn "jq missing — Helium profile unchanged"; return; }
 
     local src="$SENCIUM_DIR/$HELIUM_BG" bg_ok=1 prefs_ok=1 tmp
-    [[ -f "$src" ]] || { warn "$HELIUM_BG fehlt im Repo"; return; }
+    [[ -f "$src" ]] || { warn "$HELIUM_BG missing from the repo"; return; }
     cmp -s "$src" "$HELIUM_PROFILE/background.jpg" || bg_ok=0
     helium_prefs_ok || prefs_ok=0
 
     if (( bg_ok && prefs_ok )); then
-        skip "Ctrl+Shift+L und Hintergrund bereits gesetzt"; return
+        skip "Ctrl+Shift+L and background already set"; return
     fi
     if (( DRY_RUN )); then
-        (( bg_ok ))    || info "dry-run: Hintergrund würde gesetzt"
-        (( prefs_ok )) || info "dry-run: Ctrl+Shift+L → Bitwarden-Autofill"
+        (( bg_ok ))    || info "dry-run: background would be set"
+        (( prefs_ok )) || info "dry-run: Ctrl+Shift+L → Bitwarden autofill"
         return
     fi
     if pgrep -x helium &>/dev/null; then
-        warn "Helium läuft — Profil unverändert. Helium schließen, dann ./install.sh erneut"
+        warn "Helium is running — profile unchanged. Close Helium, then run ./install.sh again"
         return
     fi
 
     if (( ! bg_ok )); then
-        backup_file "$HELIUM_PROFILE/background.jpg" || return
         if install -m 600 "$src" "$HELIUM_PROFILE/background.jpg"; then
-            ok "Hintergrund gesetzt"; note "Helium-Hintergrund gesetzt"
+            ok "background set"; note "Helium background set"
         else
-            err "Helium-Hintergrund konnte nicht kopiert werden"
+            err "Helium background could not be copied"
         fi
     fi
     if (( ! prefs_ok )); then
-        backup_file "$HELIUM_PROFILE/Preferences" || return
         tmp="$(mktemp)"
         if helium_prefs_filter > "$tmp" && [[ -s "$tmp" ]] \
            && install -m 600 "$tmp" "$HELIUM_PROFILE/Preferences"; then
-            ok "Ctrl+Shift+L → Bitwarden-Autofill"; note "Helium: Ctrl+Shift+L für Bitwarden-Autofill"
+            ok "Ctrl+Shift+L → Bitwarden autofill"; note "Helium: Ctrl+Shift+L for Bitwarden autofill"
         else
-            err "Helium-Preferences konnten nicht geschrieben werden"
+            err "Helium Preferences could not be written"
         fi
         rm -f "$tmp"
     fi
 }
 
 # ======================================================================
-# Schritt 8 — Nachbereitung
+# Step 8 — Wrap-up
 # ======================================================================
 finish() {
-    step "Nachbereitung"
+    step "Wrap-up"
 
-    # --- Zusammenfassung ---
-    printf '\n%s%s%s\n' "$B" "─── Zusammenfassung ───────────────────────────────" "$R"
+    # --- Summary ---
+    printf '\n%s%s%s\n' "$B" "─── Summary ───────────────────────────────────────" "$R"
     if (( ${#CHANGED[@]} == 0 )); then
-        ok "Nichts zu tun — System war schon auf dem Stand des Repos."
+        ok "Nothing to do — the system already matched the repo."
     else
-        say "Geändert (${#CHANGED[@]}):"
+        say "Changed (${#CHANGED[@]}):"
         local c
         for c in "${CHANGED[@]}"; do printf '  %s•%s %s\n' "$GRN" "$R" "$c"; done
     fi
 
     if (( ${#WARNINGS[@]} )); then
-        printf '\n%sWarnungen (%d):%s\n' "$YLW" "${#WARNINGS[@]}" "$R"
+        printf '\n%sWarnings (%d):%s\n' "$YLW" "${#WARNINGS[@]}" "$R"
         local w
         for w in "${WARNINGS[@]}"; do printf '  %s!%s %s\n' "$YLW" "$R" "$w"; done
     fi
 
-    [[ -d "$BACKUP_DIR" ]] && { printf '\n'; info "Backups überschriebener Dateien: $BACKUP_DIR"; }
-
     if (( NEEDS_RELOGIN )); then
         printf '\n'
-        info "Für Farbschema, Cursor und Fensterdeko einmal ab- und wieder anmelden."
+        info "Log out and back in once for colour scheme, cursor and window decoration."
     fi
     if (( NEEDS_REBOOT )); then
         printf '\n'
-        info "Der neue Login-Screen erscheint erst nach einem Neustart."
+        info "The new login screen only appears after a reboot."
     fi
 
     printf '\n'
-    say "${DIM}Lokale Änderungen zurück ins Repo holen: ./install.sh save${R}"
+    say "${DIM}Pull local changes back into the repo: ./install.sh save${R}"
 
     offer_reboot
 }
 
-# Ganz am Schluss, damit vorher alles ausgegeben ist. Gefragt wurde am Anfang
-# (collect_answers); hier läuft nur noch der Countdown, damit der Neustart
-# niemanden überfährt, der zwischendurch die Meinung geändert hat.
+# At the very end, so everything is printed first. The question was asked at
+# the start (collect_answers); here only the countdown runs, so the reboot
+# doesn't run over anyone who changed their mind in the meantime.
 offer_reboot() {
     (( DRY_RUN || ! DO_REBOOT )) && return
-    (( ${#CHANGED[@]} )) || { info "Nichts geändert — kein Neustart nötig."; return; }
+    (( ${#CHANGED[@]} )) || { info "Nothing changed — no reboot needed."; return; }
 
     printf '\n'
-    info "Neustart in 10s — Strg+C bricht ab."
+    info "Rebooting in 10s — Ctrl+C aborts."
     sleep 10
     systemctl reboot
 }
 
 # ======================================================================
-# Modus: save — System → Repo
+# Mode: save — system → repo
 # ======================================================================
 mode_save() {
     banner
-    step "Aktuellen System-Stand ins Repo holen"
+    step "Pull the current system state into the repo"
 
     local entry src dst target tmp f changed=0
 
-    # Kopierte Configs zurücklesen (Symlinks brauchen nichts — die zeigen
-    # ohnehin schon ins Repo).
+    # Read copied configs back (symlinks need nothing — they already point
+    # into the repo).
     for entry in "${COPIES[@]}"; do
         dst="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; src="$HOME/$target"
         if [[ ! -f "$src" ]]; then
-            skip "$target existiert im System nicht"
+            skip "$target doesn't exist on the system"
             continue
         fi
         tmp="$(mktemp)"
-        # Rückweg der Templates: absoluter Repo-Pfad -> Platzhalter.
+        # Way back for templates: absolute repo path -> placeholder.
         if is_templated "$target"; then
-            substitute "$src" "$SENCIUM_DIR" "__SENCIUM_DIR__" > "$tmp"
+            local activity content
+            activity="$(current_activity)"
+            content="$(substitute "$src" "$SENCIUM_DIR" "__SENCIUM_DIR__"; printf x)"; content="${content%x}"
+            [[ -n "$activity" ]] && content="${content//"$activity"/__SENCIUM_ACTIVITY__}"
+            if [[ "$target" == .config/plasma-org.kde.plasma.desktop-appletsrc ]]; then
+                printf '%s' "$content" | strip_desktop_state > "$tmp"
+            else
+                printf '%s' "$content" > "$tmp"
+            fi
         else
             cp "$src" "$tmp"
         fi
         if cmp -s "$tmp" "$dst"; then
-            skip "$target unverändert"
+            skip "$target unchanged"
         elif (( DRY_RUN )); then
-            info "dry-run: $target würde ins Repo übernommen"
+            info "dry-run: $target would be pulled into the repo"
         else
             mkdir -p "$(dirname "$dst")"
             install -m 644 "$tmp" "$dst" && { ok "$target"; ((changed++)); }
@@ -1306,25 +1482,25 @@ mode_save() {
         rm -f "$tmp"
     done
 
-    # Themes zurücklesen
+    # Read themes back
     for entry in "${THEME_ASSETS[@]}"; do
         dst="$SENCIUM_DIR/${entry%%|*}"; src="$HOME/${entry##*|}"
         [[ -d "$src" ]] || continue
         if diff -rq "$src" "$dst" &>/dev/null; then
-            skip "$(basename "$dst") unverändert"
+            skip "$(basename "$dst") unchanged"
         elif (( DRY_RUN )); then
-            info "dry-run: $(basename "$dst") würde übernommen"
+            info "dry-run: $(basename "$dst") would be pulled in"
         else
             rsync -a --delete "$src/" "$dst/" && { ok "$(basename "$dst")"; ((changed++)); }
         fi
     done
 
-    # Farb- und Konsole-Schemata: nur die pflegen, die das Repo schon kennt —
-    # sonst landet jedes ausprobierte Store-Theme ungefragt im Repo.
+    # Colour and Konsole schemes: only maintain the ones the repo already
+    # knows — otherwise every store theme you try out lands in the repo unasked.
     local pair
     for pair in "themes/color-schemes/*.colors|.local/share/color-schemes" \
                 "themes/konsole/*|.local/share/konsole"; do
-        # shellcheck disable=SC2086  # der Glob soll expandieren
+        # shellcheck disable=SC2086  # the glob is meant to expand
         for f in "$SENCIUM_DIR"/${pair%%|*}; do
             [[ -f "$f" ]] || continue
             src="$HOME/${pair##*|}/$(basename "$f")"
@@ -1335,44 +1511,44 @@ mode_save() {
         done
     done
 
-    # Helium-Hintergrund: liegt im Profil, nicht in einer Config-Datei.
+    # Helium background: lives in the profile, not in a config file.
     src="$HELIUM_PROFILE/background.jpg"; dst="$SENCIUM_DIR/$HELIUM_BG"
     if [[ -f "$src" ]] && ! cmp -s "$src" "$dst"; then
         if (( DRY_RUN )); then
-            info "dry-run: Helium-Hintergrund würde übernommen"
+            info "dry-run: Helium background would be pulled in"
         else
-            cp -f "$src" "$dst" && { ok "Helium-Hintergrund"; ((changed++)); }
+            cp -f "$src" "$dst" && { ok "Helium background"; ((changed++)); }
         fi
     fi
 
     printf '\n'
     if (( changed )); then
-        ok "$changed Dateien ins Repo übernommen."
-        info "Jetzt prüfen und committen: git -C $SENCIUM_DIR status"
+        ok "$changed file(s) pulled into the repo."
+        info "Now review and commit: git -C $SENCIUM_DIR status"
     else
-        ok "Repo war bereits auf dem Stand des Systems."
+        ok "The repo already matched the system."
     fi
     printf '\n'
-    say "${DIM}Hinweis: verlinkte Configs (alacritty, micro, fastfetch, fish, zed)"
-    say "liegen ohnehin im Repo und brauchen kein save.${R}"
+    say "${DIM}Note: linked configs (alacritty, micro, fastfetch, fish, zed)"
+    say "live in the repo anyway and need no save.${R}"
 }
 
 # ======================================================================
-# Modus: status
+# Mode: status
 # ======================================================================
 mode_status() {
     banner
     DRY_RUN=1
 
-    step "Pakete"
+    step "Packages"
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_APPS[@]}")
     local p entry src dst target tmp dir glob pkg id want
     local -a missing=()
     for p in "${wanted[@]}"; do pacman -Qq "$p" &>/dev/null || missing+=("$p"); done
     if (( ${#missing[@]} )); then
-        warn "fehlend (${#missing[@]}): ${missing[*]}"
+        warn "missing (${#missing[@]}): ${missing[*]}"
     else
-        ok "alle ${#wanted[@]} Pakete installiert"
+        ok "all ${#wanted[@]} packages installed"
     fi
 
     step "Symlinks"
@@ -1381,16 +1557,22 @@ mode_status() {
         if [[ -L "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "$src")" ]]; then
             ok "${entry##*|}"
         else
-            warn "${entry##*|} nicht verlinkt"
+            warn "${entry##*|} not linked"
         fi
     done
 
-    step "KDE-/GTK-Configs"
+    step "KDE/GTK configs"
     for entry in "${COPIES[@]}"; do
         src="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; dst="$HOME/$target"
-        [[ -f "$src" ]] || { warn "${entry%%|*} fehlt im Repo"; continue; }
+        [[ -f "$src" ]] || { warn "${entry%%|*} missing from the repo"; continue; }
         tmp="$(mktemp)"; rendered "$src" "$target" > "$tmp"
-        if cmp -s "$tmp" "$dst"; then ok "$target"; else warn "$target weicht ab"; fi
+        # Desktop widgets and wallpapers are machine-local (see
+        # strip_desktop_state) — compare with them filtered out, otherwise
+        # every login's freshly rolled wallpaper would show up as drift.
+        if [[ "$target" == .config/plasma-org.kde.plasma.desktop-appletsrc ]]; then
+            if cmp -s "$tmp" <(strip_desktop_state < "$dst" 2>/dev/null); then
+                ok "$target"; else warn "$target differs"; fi
+        elif cmp -s "$tmp" "$dst"; then ok "$target"; else warn "$target differs"; fi
         rm -f "$tmp"
     done
 
@@ -1401,9 +1583,9 @@ mode_status() {
         if [[ -d "$tdst" ]] && diff -rq "$tsrc" "$tdst" &>/dev/null; then
             ok "$(basename "$tdst")"
         elif [[ -d "$tdst" ]]; then
-            warn "$(basename "$tdst") weicht ab"
+            warn "$(basename "$tdst") differs"
         else
-            warn "$(basename "$tdst") nicht installiert"
+            warn "$(basename "$tdst") not installed"
         fi
     done
     for entry in "$SENCIUM_DIR"/themes/color-schemes/*.colors \
@@ -1413,12 +1595,12 @@ mode_status() {
             *.colors) tdst="$HOME/.local/share/color-schemes/$(basename "$entry")" ;;
             *)        tdst="$HOME/.local/share/konsole/$(basename "$entry")" ;;
         esac
-        cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") weicht ab / fehlt"
+        cmp -s "$entry" "$tdst" && ok "$(basename "$entry")" || warn "$(basename "$entry") differs / missing"
     done
 
-    step "Zeigerbeschleunigung"
+    step "Pointer acceleration"
     if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || ! command -v gdbus &>/dev/null; then
-        skip "keine laufende Sitzung — nicht prüfbar"
+        skip "no running session — can't check"
     else
         local -a devs=()
         mapfile -t devs < <(gdbus call --session --dest org.kde.KWin \
@@ -1433,61 +1615,78 @@ mode_status() {
             if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
                 ok "$name"
             else
-                warn "$name: Beschleunigung noch an"
+                warn "$name: acceleration still on"
             fi
         done
-        (( found )) || skip "kein Zeigergerät, das Beschleunigung kennt"
+        (( found )) || skip "no pointer device that supports acceleration"
     fi
 
-    step "Login-Screen (SDDM)"
+    step "Login screen (SDDM)"
     if ! command -v sddm &>/dev/null; then
-        warn "sddm nicht installiert"
+        warn "sddm not installed"
     else
         diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME" "/usr/share/sddm/themes/$SDDM_THEME" &>/dev/null \
-            && ok "Theme $SDDM_THEME installiert" || warn "Theme $SDDM_THEME fehlt / weicht ab"
+            && ok "theme $SDDM_THEME installed" || warn "theme $SDDM_THEME missing / differs"
         diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME/fonts" "/usr/share/fonts/sencium-sddm" &>/dev/null \
-            && ok "Schrift installiert" || warn "Schrift fehlt / weicht ab"
+            && ok "font installed" || warn "font missing / differs"
         grep -qx "Current=$SDDM_THEME" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
-            && ok "Theme ausgewählt" || warn "Theme nicht ausgewählt (Current=)"
+            && ok "theme selected" || warn "theme not selected (Current=)"
     fi
     if [[ -L /etc/systemd/system/display-manager.service ]] \
        && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == "sddm.service" ]]; then
-        ok "SDDM ist der Login-Manager"
+        ok "SDDM is the login manager"
     else
-        warn "Login-Manager ist nicht SDDM"
+        warn "login manager is not SDDM"
     fi
 
-    step "Bitwarden-Extension (Helium)"
+    step "Bitwarden extension (Helium)"
     if ! command -v helium-browser &>/dev/null; then
-        skip "Helium nicht installiert"
+        skip "Helium not installed"
     else
-        want="$(printf '{"ExtensionInstallForcelist": ["%s;%s"]}' "$BW_EXT_ID" "$BW_EXT_UPDATE_URL")"
+        want="$(bw_policy_json)"
         [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]] \
-            && ok "erzwungen" || warn "Policy fehlt / weicht ab"
+            && ok "forced" || warn "policy missing / differs"
+    fi
+
+    step "RGB"
+    if ! command -v openrgb &>/dev/null; then
+        skip "OpenRGB not installed"
+    else
+        local f
+        for f in "${RGB_FILES[@]}" ; do
+            cmp -s "$SENCIUM_DIR/rgb/$f" "$RGB_LIB/$f" && ok "$f installed" || warn "$f missing / differs in $RGB_LIB"
+        done
+        cmp -s "$SENCIUM_DIR/rgb/sencium-rgbd.service" "$RGB_UNIT" \
+            && ok "unit installed" || warn "sencium-rgbd.service missing / differs"
+        cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_UDEV")" "$RGB_UDEV" \
+            && ok "keyboard privacy rule installed" || warn "$(basename "$RGB_UDEV") missing / differs"
+        for f in openrgb.service sencium-rgbd.service; do
+            systemctl is-active --quiet "$f" && ok "$f running" || warn "$f not running"
+        done
     fi
 
     step "Helium"
     if ! command -v helium-browser &>/dev/null; then
-        skip "Helium nicht installiert"
+        skip "Helium not installed"
     elif [[ ! -f "$HELIUM_PROFILE/Preferences" ]]; then
-        warn "noch kein Helium-Profil"
+        warn "no Helium profile yet"
     else
-        helium_prefs_ok && ok "Ctrl+Shift+L → Bitwarden-Autofill" \
-            || warn "Ctrl+Shift+L nicht auf Bitwarden-Autofill"
+        helium_prefs_ok && ok "Ctrl+Shift+L → Bitwarden autofill" \
+            || warn "Ctrl+Shift+L not bound to Bitwarden autofill"
         cmp -s "$SENCIUM_DIR/$HELIUM_BG" "$HELIUM_PROFILE/background.jpg" \
-            && ok "Hintergrund wie im Repo" || warn "Hintergrund weicht ab"
+            && ok "background matches the repo" || warn "background differs"
     fi
 
-    step "SSH-Agent (Bitwarden)"
+    step "SSH agent (Bitwarden)"
     if grep -qF "IdentityAgent $BW_SSH_SOCK" "$HOME/.ssh/config" 2>/dev/null; then
-        ok "~/.ssh/config zeigt auf den Bitwarden-Agent"
+        ok "~/.ssh/config points to the Bitwarden agent"
     else
-        warn "~/.ssh/config ohne IdentityAgent-Eintrag"
+        warn "~/.ssh/config without IdentityAgent entry"
     fi
     if [[ -S "$BW_SSH_SOCK" ]]; then
-        ok "Agent-Socket erreichbar"
+        ok "agent socket reachable"
     else
-        warn "Agent-Socket fehlt — in Bitwarden unter Einstellungen → SSH-Agent einschalten"
+        warn "agent socket missing — enable it in Bitwarden under Settings → SSH agent"
     fi
 
     step "Widgets"
@@ -1497,32 +1696,32 @@ mode_status() {
         for pkg in "$SENCIUM_DIR/$dir"/$glob; do
             [[ -f "$pkg/metadata.json" ]] || continue
             id="$(jq -r '.KPlugin.Id // empty' "$pkg/metadata.json" 2>/dev/null)"
-            if [[ -d "$HOME/.local/share/plasma/plasmoids/$id" ]]; then ok "$id"; else warn "$id nicht installiert"; fi
+            if [[ -d "$HOME/.local/share/plasma/plasmoids/$id" ]]; then ok "$id"; else warn "$id not installed"; fi
         done
     done
 
     printf '\n'
     if (( ${#WARNINGS[@]} )); then
-        say "${YLW}${#WARNINGS[@]} Abweichung(en) — ./install.sh gleicht sie an,"
-        say "./install.sh save übernimmt stattdessen den System-Stand ins Repo.${R}"
-        # Wie `git diff --exit-code`: Abweichung -> Exitcode 1, damit man
-        # den Aufruf in eigene Scripte hängen kann.
+        say "${YLW}${#WARNINGS[@]} difference(s) — ./install.sh brings the system in line,"
+        say "./install.sh save pulls the system state into the repo instead.${R}"
+        # Like `git diff --exit-code`: difference -> exit code 1, so the call
+        # can be hooked into your own scripts.
         ERRORS=1
     else
-        say "${GRN}System und Repo sind deckungsgleich.${R}"
+        say "${GRN}System and repo match.${R}"
     fi
 }
 
 # ======================================================================
-# Modus: setup (Standard)
+# Mode: setup (default)
 # ======================================================================
-# Nur noch eine echte Rückfrage: ob am Ende neu gestartet wird. Alles andere
-# läuft mit sinnvollem Default durch, ohne zu fragen — per CLI-Flag lässt
-# sich jeder dieser Defaults weiterhin vorab überschreiben (siehe usage()).
+# Only one real question left: whether to reboot at the end. Everything else
+# runs with a sensible default without asking — each of these defaults can
+# still be overridden up front with a CLI flag (see usage()).
 collect_answers() {
     (( UPDATE_WIDGETS == -1 )) && UPDATE_WIDGETS=0
     if (( UPDATE_WIDGETS == 1 )) && widgets_dirty; then
-        warn "widgets/ hat uncommittete Änderungen — Upstream-Sync übersprungen"
+        warn "widgets/ has uncommitted changes — upstream sync skipped"
         UPDATE_WIDGETS=0
     fi
 
@@ -1541,9 +1740,9 @@ collect_answers() {
     (( RESTART_PLASMA == -1 )) && RESTART_PLASMA=1
 
     if (( DO_REBOOT == -1 )); then
-        explain "Login-Screen und eine geänderte Login-Shell greifen erst nach" \
-                "einem Neustart. Vor dem Neustart läuft ein Countdown."
-        if ask "Am Ende neu starten?" n; then
+        explain "The login screen and a changed login shell only take effect" \
+                "after a reboot. A countdown runs before rebooting."
+        if ask "Reboot at the end?" n; then
             DO_REBOOT=1
         else
             DO_REBOOT=0
@@ -1556,10 +1755,10 @@ mode_setup() {
     preflight
     collect_answers
 
-    # sudo-Ticket einmal vorne holen und für die Laufzeit warmhalten.
-    # Ohne Paketschritt wird gar kein root gebraucht — dann auch nicht fragen.
+    # Get the sudo ticket once up front and keep it warm for the run.
+    # Without the package step no root is needed at all — so don't ask then.
     if ! (( DRY_RUN || SKIP_PACKAGES )); then
-        sudo -v || { err "sudo wird gebraucht."; exit 1; }
+        sudo -v || { err "sudo is required."; exit 1; }
         while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
         SUDO_KEEPALIVE=$!
         trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
@@ -1575,14 +1774,16 @@ mode_setup() {
         deploy_links
         deploy_copies
         apply_pointer_settings
+        setup_dolphin_layout
     fi
-    # Muss vor allem stehen, was plasmashell braucht (das Wallpaper spricht
-    # ihn per D-Bus an): deploy_copies beendet ihn, wenn Panels im Spiel sind.
+    # Must come before everything that needs plasmashell (the wallpaper talks
+    # to it via D-Bus): deploy_copies stops it when panels are involved.
     restart_plasma
     if ! (( SKIP_CONFIGS )); then
-        # Einziger Schritt, der root braucht — ohne Paketschritt gibt es kein
-        # sudo-Ticket, dann bleibt auch der Login-Screen außen vor.
+        # The only step that needs root — without the package step there's no
+        # sudo ticket, so the login screen is left out too.
         (( SKIP_PACKAGES )) || install_sddm_theme
+        (( SKIP_PACKAGES || SKIP_APPS )) || install_rgb
         apply_wallpaper
         setup_ssh_agent
         setup_helium_profile
@@ -1594,48 +1795,48 @@ usage() {
     cat <<EOF
 sencium — install / update
 
-  ./install.sh                Installiert bzw. aktualisiert alles
-  ./install.sh save           Holt den System-Stand zurück ins Repo
-  ./install.sh status         Zeigt Abweichungen, ändert nichts
-  ./install.sh help           Diese Übersicht
+  ./install.sh                Installs or updates everything
+  ./install.sh save           Pulls the system state back into the repo
+  ./install.sh status         Shows differences, changes nothing
+  ./install.sh help           This overview
 
-Läuft ohne Zuschauen durch — einzige Rückfrage ist am Ende, ob neu
-gestartet wird. Jede der sonst automatisch gesetzten Defaults lässt sich
-vorab per Flag überschreiben:
+Runs unattended — the only question is whether to reboot at the end. Each
+of the defaults that are otherwise set automatically can be overridden up
+front with a flag:
 
-  -y, --yes                   Auch die Reboot-Frage nicht stellen (Default: nein)
-      --update-widgets        Widget-Quellen vorher von Upstream ziehen
-      --no-update-widgets     Repo-Stand verwenden (Default)
-      --sys-update            Vorher 'paru -Syu' (Default)
-      --no-sys-update         Ohne Systemupdate installieren
-      --login-shell           Fish als Login-Shell setzen (Default)
-      --no-login-shell        Login-Shell in Ruhe lassen
-      --restart-plasma        plasmashell im Lauf neu starten (Default)
-      --no-restart-plasma     plasmashell nicht anfassen; die Panel-Config
-                              bleibt dann außen vor
-      --reboot                Am Ende neu starten
-      --no-reboot             Nicht neu starten, ohne zu fragen
+  -y, --yes                   Don't ask the reboot question either (default: no)
+      --update-widgets        Pull widget sources from upstream first
+      --no-update-widgets     Use the repo state (default)
+      --sys-update            Run 'paru -Syu' first (default)
+      --no-sys-update         Install without a system update
+      --login-shell           Make fish the login shell (default)
+      --no-login-shell        Leave the login shell alone
+      --restart-plasma        Restart plasmashell during the run (default)
+      --no-restart-plasma     Don't touch plasmashell; the panel config is
+                              left out then
+      --reboot                Reboot at the end
+      --no-reboot             Don't reboot, without asking
 
-Weitere Optionen:
-      --skip-apps             Nur Core + Theming, keine Anwendungen
-      --skip-packages         Paketschritt aus; läuft dann ganz ohne sudo,
-                              lässt damit aber auch den Login-Screen aus
-      --skip-configs          Keine Configs/Themes deployen
-      --skip-widgets          Keine Plasmoids installieren
-  -n, --dry-run               Nur zeigen, was passieren würde
+More options:
+      --skip-apps             Core + theming only, no applications
+      --skip-packages         Skip the package step; then runs entirely
+                              without sudo, but also leaves out the login screen
+      --skip-configs          Don't deploy configs/themes
+      --skip-widgets          Don't install plasmoids
+  -n, --dry-run               Only show what would happen
 
-Ablauf beim Update: einfach 'git pull && ./install.sh'. Jeder Schritt ist
-idempotent — Pakete via --needed, Plasmoids via kpackagetool6 -u, Configs
-nur bei Unterschied. Überschriebene Dateien landen vorher unter
-~/.local/state/sencium/backup/<zeitstempel>/.
+Updating: just 'git pull && ./install.sh'. Every step is idempotent —
+packages via --needed, plasmoids via kpackagetool6 -u, configs only when
+different. No backups: the repo is the source of truth — './install.sh save'
+first if the system holds changes you want to keep.
 
-Exitcode: 0 wenn alles glattlief, 1 bei Fehlern. 'status' meldet 1, sobald
-Repo und System auseinanderlaufen — brauchbar für eigene Scripte.
+Exit code: 0 if everything went fine, 1 on errors. 'status' returns 1 as
+soon as repo and system differ — handy for your own scripts.
 EOF
 }
 
 # ======================================================================
-# Argumente
+# Arguments
 # ======================================================================
 MODE="setup"
 while (( $# )); do
@@ -1659,7 +1860,7 @@ while (( $# )); do
         --skip-configs)       SKIP_CONFIGS=1 ;;
         --skip-widgets)       SKIP_WIDGETS=1 ;;
         -n|--dry-run)         DRY_RUN=1 ;;
-        *) err "Unbekanntes Argument: $1"; say ""; usage; exit 1 ;;
+        *) err "Unknown argument: $1"; say ""; usage; exit 1 ;;
     esac
     shift
 done
@@ -1670,7 +1871,7 @@ case "$MODE" in
     *)      mode_setup ;;
 esac
 
-# Exitcode 1, wenn etwas schiefging (bei `status`: wenn Repo und System
-# auseinanderlaufen). Reine Warnungen zählen nicht.
+# Exit code 1 if something went wrong (for `status`: if repo and system
+# differ). Plain warnings don't count.
 (( ERRORS )) && exit 1
 exit 0

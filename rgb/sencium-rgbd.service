@@ -1,0 +1,41 @@
+[Unit]
+Description=sencium RGB effects on top of OpenRGB
+Documentation=file:///usr/local/lib/sencium/rgb/sencium-rgbd
+After=openrgb.service
+Wants=openrgb.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sencium/rgb/sencium-rgbd
+Restart=on-failure
+RestartSec=3
+
+# A throwaway user that may read keyboards (for the key-press ripples) and
+# nothing else. Key events stay on this machine: the service can only talk
+# to localhost (the OpenRGB server) and its own control socket.
+DynamicUser=yes
+SupplementaryGroups=input
+RuntimeDirectory=sencium-rgb
+RuntimeDirectoryMode=0755
+StateDirectory=sencium-rgb
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

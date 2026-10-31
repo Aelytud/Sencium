@@ -1,24 +1,51 @@
+// Full view — what you get when you type `fastfetch` yourself. Oranges match the RGB magma.
 {
     "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
     "logo": {
         "padding": {
             "top": 1,
             "right": 3
+        },
+        "color": {
+            "1": "38;2;255;110;20",
+            "2": "38;2;210;60;0",
+            "3": "38;2;120;55;20"
         }
     },
     "display": {
-          "separator": " ➜  ",
-          // Prozentwerte als nackte Zahl: Typ 9 (Default) faerbt sie nach
-          // Schwellwert gruen/gelb/rot ein, Typ 1 laesst die Farbe weg.
-          "percent": {
-              "type": 1
-          }
+        "separator": " ➜  ",
+        "color": {
+            "keys": "38;2;255;110;20",
+            "title": "38;2;255;150;40",
+            "separator": "38;2;120;55;20"
+        },
+        "percent": {
+            "type": [
+                "num"
+            ],
+            "color": {
+                "green": "38;2;255;110;20",
+                "yellow": "38;2;255;110;20",
+                "red": "38;2;255;110;20"
+            }
+        },
+        "size": {
+            "binaryPrefix": "iec",
+            "ndigits": 1
+        }
     },
     "modules": [
         "break",
-        "break",
-        "break",
-         {
+        {
+            "type": "title",
+            "format": "{user-name-colored}{at-symbol-colored}{host-name-colored}",
+            "key": " "
+        },
+        {
+            "type": "custom",
+            "format": "{#38;2;120;55;20}──────────────────────────────"
+        },
+        {
             "type": "os",
             "key": "OS  "
         },
@@ -32,20 +59,31 @@
             "key": " ├  "
         },
         {
+            "type": "uptime",
+            "key": " ├  ",
+            "format": "{?days}{days}d {?}{hours}h {minutes}m"
+        },
+        {
             "type": "shell",
-            "key": " └  "
+            "key": " └  "
         },
         "break",
         {
-            "type": "wm",
-            "key": "WM  "
+            "type": "de",
+            "key": "DE  "
         },
         {
-            "type": "wmtheme",
+            "type": "wm",
+            "key": " ├  "
+        },
+        {
+            "type": "theme",
+            "format": "{theme1}",
             "key": " ├  "
         },
         {
             "type": "icons",
+            "format": "{icons1}",
             "key": " ├  "
         },
         {
@@ -54,7 +92,7 @@
         },
         {
             "type": "terminal",
-            "key": " ├  "
+            "key": " ├  "
         },
         {
             "type": "terminalfont",
@@ -62,37 +100,38 @@
         },
         "break",
         {
-            "type": "host",
-            "format": "{vendor} {family} Type {name}",
-            "key": "PC  "
+            "type": "board",
+            "format": "{name}",
+            "key": "PC  "
         },
         {
             "type": "cpu",
             "format": "{name} ({cores-logical}) @ {freq-max}",
-            "key": " ├  "
-        },
-        {
-            "type": "gpu",
-            "format": "{vendor} {name} @ {frequency}",
-            "key": " ├  "
-        },
-        {
-            "type": "memory",
             "key": " ├  "
         },
         {
-            "type": "swap",
-            "key": " ├  "
+            "type": "gpu",
+            "format": "{name}",
+            "key": " ├  "
+        },
+        {
+            "type": "memory",
+            "key": " ├  "
         },
         {
             "type": "disk",
+            "folders": "/",
             "key": " ├  "
         },
         {
-            "type": "monitor",
+            "type": "display",
+            "compactType": "original-with-refresh-rate",
             "key": " └  "
         },
         "break",
-        "break",
+        {
+            "type": "custom",
+            "format": "{#38;2;110;0;0}● {#38;2;170;20;0}● {#38;2;220;45;0}● {#38;2;255;75;0}● {#38;2;255;110;20}● {#38;2;255;140;40}● {#38;2;255;170;70}●"
+        }
     ]
 }

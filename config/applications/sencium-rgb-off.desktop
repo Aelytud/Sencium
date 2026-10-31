@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Off
+Comment=Turn all RGB lighting off
+Exec=__SENCIUM_DIR__/bin/sencium-rgb off
+Icon=preferences-desktop-color
+Terminal=false
+Categories=Utility;
+Keywords=rgb;lighting;openrgb;off;

@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""sencium-rgbd — software RGB effects on top of the OpenRGB SDK server.
+
+Runs as a system service (see sencium-rgbd.service) and renders the active
+preset on every device OpenRGB knows, about 30 times a second. Presets:
+
+  magma   fine noise in orange tones — every LED its own shade, shifting
+          slowly in place; on the keyboard each key press glows up and
+          sends one soft warm ring out from the key
+  off     all LEDs dark
+
+Why a system service: the key-press ripple needs raw keyboard events
+(/dev/input). Only this service's throwaway user (DynamicUser) gets the
+input group, and it may talk to nothing but localhost — so key events never
+reach programs in the desktop session and can't leave the machine. It only
+uses *which* key went down, for the ripple's position; nothing is stored.
+
+Control: the user-side command `sencium-rgb` writes the preset name to the
+socket /run/sencium-rgb/control. The chosen preset survives reboots
+(/var/lib/sencium-rgb/preset).
+"""
+
+import math
+import random
+import os
+import selectors
+import signal
+import socket
+import sys
+import time
+from pathlib import Path
+
+# The service runs python with -I (isolated), so the script's own directory
+# isn't on sys.path. It is root-owned (/usr/local/lib/sencium/rgb), adding
+# it is safe.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import openrgb_sdk  # noqa: E402
+
+try:
+    import evdev
+    from evdev import ecodes
+except ImportError:            # no key ripples, the rest still works
+    evdev = None
+
+PRESETS = ("magma", "off")
+DEFAULT_PRESET = "magma"
+FPS = 30
+# DRAM, GPU and mainboard sit on SMBus/I²C or slow HID — shared with sensors.
+# They get every third frame; nobody can tell 10 fps on lava that slow.
+SLOW_EVERY = 3
+
+RUNTIME = Path(os.environ.get("RUNTIME_DIRECTORY", "/run/sencium-rgb"))
+STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/sencium-rgb"))
+CONTROL = RUNTIME / "control"
+PRESET_FILE = STATE / "preset"
+
+# OpenRGB device types (RGBController.h): 0 motherboard, 1 DRAM, 2 GPU,
+# 3 cooler, 4 LED strip, 5 keyboard, 6 mouse, ...
+TYPE_MOTHERBOARD, TYPE_DRAM, TYPE_GPU, TYPE_COOLER = 0, 1, 2, 3
+TYPE_KEYBOARD = 5
+SLOW_TYPES = {TYPE_MOTHERBOARD, TYPE_DRAM, TYPE_GPU}
+
+# Corsair Commander Core fan headers can't tell what's plugged in, so their
+# zones start at 0 LEDs. Size them to the maximum (34, a QL fan): a fan with
+# fewer LEDs just uses the first ones, an empty header ignores the data.
+RESIZE_TO_MAX = ("Corsair Fan Header",)
+
+UNMAPPED = 0xFFFFFFFF
+
+# evdev key -> OpenRGB key name (positional, so the layout doesn't matter;
+# names as the K60 reports them).
+KEY_NAMES = {
+    "KEY_ESC": "Escape", "KEY_GRAVE": "`", "KEY_MINUS": "-", "KEY_EQUAL": "=",
+    "KEY_BACKSPACE": "Backspace", "KEY_TAB": "Tab", "KEY_LEFTBRACE": "[",
+    "KEY_RIGHTBRACE": "]", "KEY_CAPSLOCK": "Caps Lock", "KEY_SEMICOLON": ";",
+    "KEY_APOSTROPHE": "'", "KEY_BACKSLASH": "#", "KEY_ENTER": "Enter",
+    "KEY_LEFTSHIFT": "Left Shift", "KEY_102ND": "\\ (ISO)", "KEY_COMMA": ",",
+    "KEY_DOT": ".", "KEY_SLASH": "/", "KEY_RIGHTSHIFT": "Right Shift",
+    "KEY_LEFTCTRL": "Left Control", "KEY_LEFTMETA": "Left Windows",
+    "KEY_LEFTALT": "Left Alt", "KEY_SPACE": "Space", "KEY_RIGHTALT": "Right Alt",
+    "KEY_COMPOSE": "Menu", "KEY_RIGHTCTRL": "Right Control",
+    "KEY_SYSRQ": "Print Screen", "KEY_SCROLLLOCK": "Scroll Lock",
+    "KEY_PAUSE": "Pause/Break", "KEY_INSERT": "Insert", "KEY_HOME": "Home",
+    "KEY_PAGEUP": "Page Up", "KEY_DELETE": "Delete", "KEY_END": "End",
+    "KEY_PAGEDOWN": "Page Down", "KEY_UP": "Up Arrow", "KEY_LEFT": "Left Arrow",
+    "KEY_DOWN": "Down Arrow", "KEY_RIGHT": "Right Arrow",
+    "KEY_NUMLOCK": "Num Lock", "KEY_KPSLASH": "Number Pad /",
+    "KEY_KPASTERISK": "Number Pad *", "KEY_KPMINUS": "Number Pad -",
+    "KEY_KPPLUS": "Number Pad +", "KEY_KPENTER": "Number Pad Enter",
+    "KEY_KPDOT": "Number Pad .",
+}
+KEY_NAMES.update({f"KEY_F{i}": f"F{i}" for i in range(1, 13)})
+KEY_NAMES.update({f"KEY_{i}": str(i) for i in range(10)})
+KEY_NAMES.update({f"KEY_KP{i}": f"Number Pad {i}" for i in range(10)})
+KEY_NAMES.update({f"KEY_{c}": c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+# ----------------------------------------------------------------------
+# Colours
+# ----------------------------------------------------------------------
+# These LEDs run strong on green — what reads as orange on a screen comes
+# out yellow on them. So every orange here carries far less green than usual.
+# Magma: every LED sits somewhere between a deep and a bright orange. The
+# green stays low throughout — above ~70 these LEDs already read as yellow.
+TONES = [
+    (0.00, (130, 4, 0)),
+    (0.35, (218, 18, 0)),
+    (0.65, (255, 38, 0)),
+    (1.00, (255, 56, 0)),
+]
+# Key presses glow up in a brighter orange — still orange, not yellow. Each
+# press draws one of these tones; most sit near the magma's own orange, only
+# a few lean yellower (the list is weighted by repetition).
+KEY_GLOWS = [
+    (255, 50, 0), (255, 50, 0),
+    (255, 58, 0), (255, 58, 0),
+    (255, 66, 1), (255, 66, 1),
+    (255, 74, 2),
+    (255, 84, 3),
+]
+
+
+# ----------------------------------------------------------------------
+# Noise — smooth 3D value noise
+# ----------------------------------------------------------------------
+def _hash(x, y, z):
+    h = (x * 374761393 + y * 668265263 + z * 2147483647) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return (h ^ (h >> 16)) / 0xFFFFFFFF
+
+
+def noise(x, y, z):
+    xi, yi, zi = math.floor(x), math.floor(y), math.floor(z)
+    xf, yf, zf = (f * f * (3 - 2 * f) for f in (x - xi, y - yi, z - zi))
+
+    def lerp(a, b, t):
+        return a + (b - a) * t
+
+    c = [[[_hash(xi + dx, yi + dy, zi + dz) for dz in (0, 1)] for dy in (0, 1)] for dx in (0, 1)]
+    return lerp(lerp(lerp(c[0][0][0], c[1][0][0], xf), lerp(c[0][1][0], c[1][1][0], xf), yf),
+                lerp(lerp(c[0][0][1], c[1][0][1], xf), lerp(c[0][1][1], c[1][1][1], xf), yf), zf)
+
+
+def palette(stops, v):
+    v = min(stops[-1][0], max(stops[0][0], v))
+    for (p0, c0), (p1, c1) in zip(stops, stops[1:]):
+        if v <= p1:
+            t = (v - p0) / (p1 - p0)
+            return tuple(a + (b - a) * t for a, b in zip(c0, c1))
+    return stops[-1][1]
+
+
+# ----------------------------------------------------------------------
+# Devices
+# ----------------------------------------------------------------------
+# All devices share one canvas, CANVAS_W x CANVAS_H. Each device is stretched
+# across all of it, the way SignalRGB lays a device over its effect canvas —
+# so the keyboard, the fans and the RAM all show the same drifting heat.
+CANVAS_W, CANVAS_H = 24.0, 8.0
+
+
+class Device:
+    """One OpenRGB controller with a canvas position for every LED."""
+
+    def __init__(self, ctrl):
+        self.index = ctrl.index
+        self.name = ctrl.name
+        self.type = ctrl.type
+        self.count = len(ctrl.leds)
+        self.slow = ctrl.type in SLOW_TYPES
+        raw = [(0.0, 0.0)] * self.count
+        self.key_pos = {}           # OpenRGB key name -> (col, row), keyboards only
+        self.grid = {}              # LED index -> (col, row), keyboards only
+        start, zone_x = 0, 0.0
+        for zone in ctrl.zones:
+            n = zone.leds_count
+            if zone.matrix:
+                for row, cells in enumerate(zone.matrix):
+                    for col, led in enumerate(cells):
+                        if led != UNMAPPED and led < n:
+                            raw[start + led] = (zone_x + col, row)
+                            if ctrl.type == TYPE_KEYBOARD:
+                                self.grid[start + led] = (col, row)
+                                name = ctrl.leds[start + led].removeprefix("Key: ")
+                                self.key_pos[name] = (col, row)
+                zone_x += len(zone.matrix[0]) + 1
+            elif zone.name.startswith(RESIZE_TO_MAX):
+                for i in range(n):                  # fans: LEDs on a ring
+                    a = 2 * math.pi * i / max(n, 1)
+                    raw[start + i] = (zone_x + 3 + 3 * math.cos(a), 3 + 3 * math.sin(a))
+                zone_x += 7
+            else:
+                for i in range(n):                  # strips and single LEDs: a line
+                    raw[start + i] = (zone_x + i, 0.0)
+                zone_x += n + 1
+            start += n
+        xs, ys = [x for x, _ in raw], [y for _, y in raw]
+        x0, y0 = min(xs, default=0), min(ys, default=0)
+        w, h = max(xs, default=0) - x0, max(ys, default=0) - y0
+        self.pos = [((x - x0) / w * CANVAS_W if w else CANVAS_W / 2,
+                     (y - y0) / h * CANVAS_H if h else CANVAS_H / 2) for x, y in raw]
+
+
+def connect():
+    """Connect, prepare all controllers, return (client, devices, controller count)."""
+    client = openrgb_sdk.Client(name="sencium-rgbd",
+                                port=int(os.environ.get("OPENRGB_PORT", "6742")))
+    ctrls = client.controllers()
+    resized = False
+    for c in ctrls:
+        for zi, zone in enumerate(c.zones):
+            if zone.name.startswith(RESIZE_TO_MAX) and zone.leds_count != zone.leds_max:
+                client.resize_zone(c.index, zi, zone.leds_max)
+                resized = True
+    if resized:
+        time.sleep(0.5)
+        ctrls = client.controllers()
+    if not ctrls:
+        # Right after boot the server is up before it has detected anything.
+        client.close()
+        raise OSError("OpenRGB has no devices yet")
+    devices = []
+    for c in ctrls:
+        if not c.leds:
+            continue
+        client.set_custom_mode(c.index)
+        devices.append(Device(c))
+        log(f"device {c.index}: {c.name} ({len(c.leds)} LEDs)")
+    return client, devices, len(ctrls)
+
+
+# ----------------------------------------------------------------------
+# Keyboard input
+# ----------------------------------------------------------------------
+class Keys:
+    """Watches every keyboard for key-down events."""
+
+    def __init__(self, selector):
+        self.sel = selector
+        self.devices = {}
+        self.next_scan = 0.0
+
+    def scan(self, now):
+        if evdev is None or now < self.next_scan:
+            return
+        self.next_scan = now + 5        # hot-plug: look again every 5 s
+        for path in evdev.list_devices():
+            if path in self.devices:
+                continue
+            try:
+                dev = evdev.InputDevice(path)
+                keys = dev.capabilities().get(ecodes.EV_KEY, [])
+                if ecodes.KEY_A not in keys or ecodes.KEY_SPACE not in keys:
+                    dev.close()
+                    continue
+            except OSError:
+                continue
+            self.devices[path] = dev
+            self.sel.register(dev, selectors.EVENT_READ, self)
+            log(f"listening for key presses on {dev.name}")
+
+    def read(self, dev):
+        """Yield OpenRGB key names of keys that just went down."""
+        try:
+            for ev in dev.read():
+                if ev.type == ecodes.EV_KEY and ev.value == 1:
+                    name = ecodes.KEY.get(ev.code)
+                    if isinstance(name, list):
+                        name = name[0]
+                    if name in KEY_NAMES:
+                        yield KEY_NAMES[name]
+        except OSError:                 # unplugged
+            self.sel.unregister(dev)
+            self.devices.pop(dev.path, None)
+            dev.close()
+
+
+# ----------------------------------------------------------------------
+# Rendering
+# ----------------------------------------------------------------------
+# Magma: fine noise in orange tones. Each LED has its own tone, neighbours
+# differ, and the tones shift slowly in place — nothing flows or travels.
+NOISE_SCALE = 1.5       # per canvas unit — finer than one tone per key
+NOISE_SPEED = 0.75      # how fast the tones shift
+
+# Key press: the key glows up and one soft warm ring runs out from it.
+RIPPLE_SPEED = 13.0     # keys per second
+RIPPLE_WIDTH = 1.3      # keys
+RIPPLE_LIFE = 1.0       # seconds until the ring has faded
+RIPPLE_GLOW = 1.0       # how much warmer the ring makes a key
+FLASH_LIFE = 0.8        # the pressed key itself
+
+
+def ease_out(x):
+    """1 at the start, sliding smoothly down to 0 at x = 1."""
+    x = min(max(x, 0.0), 1.0)
+    return (1 - x) ** 2
+
+
+def render_magma(dev, t, presses):
+    colors = []
+    z = t * NOISE_SPEED
+    for i, (x, y) in enumerate(dev.pos):
+        # Value noise runs on a time grid: without an offset every LED would
+        # reach the next grid step at the same moment and the whole board
+        # would switch at once. A fixed per-LED offset staggers them.
+        ph = _hash(round(x * 16), round(y * 16), 7)
+        v = 0.45 * noise(x * NOISE_SCALE, y * NOISE_SCALE, z + ph) \
+            + 0.55 * noise(x * NOISE_SCALE * 2.5 + 17, y * NOISE_SCALE * 2.5, z * 2.2 + 5 + ph * 3.1)
+        v = (v - 0.27) / 0.46                   # stretch: use the whole range of tones
+        color = palette(TONES, v)
+        if presses and i in dev.grid:
+            col, row = dev.grid[i]
+            glow, tint = 0.0, None
+            for (kc, kr), t0, press_tint in presses:
+                age = t - t0
+                d = math.hypot(col - kc, (row - kr) * 1.15)
+                g = ease_out(age / FLASH_LIFE) if d < 0.5 else 0.0
+                ring = math.exp(-((d - age * RIPPLE_SPEED) ** 2) / (2 * RIPPLE_WIDTH ** 2))
+                g = max(g, RIPPLE_GLOW * ring * ease_out(age / RIPPLE_LIFE))
+                if g > glow:                    # the strongest press nearby sets the tone
+                    glow, tint = g, press_tint
+            if glow > 0:
+                k = min(glow, 1.0)
+                color = tuple(c + (h - c) * k for c, h in zip(color, tint))
+        colors.append(tuple(int(c) for c in color))
+    return colors
+
+
+# ----------------------------------------------------------------------
+# Main loop
+# ----------------------------------------------------------------------
+def load_preset():
+    try:
+        p = PRESET_FILE.read_text().strip()
+        return p if p in PRESETS else DEFAULT_PRESET
+    except OSError:
+        return DEFAULT_PRESET
+
+
+def save_preset(p):
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        PRESET_FILE.write_text(p + "\n")
+    except OSError as e:
+        log(f"could not save preset: {e}")
+
+
+def open_control(sel):
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    try:
+        CONTROL.unlink()
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(CONTROL))
+    # Anyone on this machine may switch the lighting — that's all it does.
+    os.chmod(CONTROL, 0o666)
+    srv.listen(4)
+    srv.setblocking(False)
+    sel.register(srv, selectors.EVENT_READ, "control")
+    return srv
+
+
+def handle_control(srv, state):
+    conn, _ = srv.accept()
+    with conn:
+        conn.settimeout(1)
+        try:
+            cmd = conn.recv(64).decode(errors="replace").strip()
+        except OSError:
+            return
+        if cmd in PRESETS:
+            state["preset"] = cmd
+            state["dirty"] = True
+            save_preset(cmd)
+            log(f"preset: {cmd}")
+            reply = f"ok {cmd}\n"
+        elif cmd in ("", "status"):
+            reply = f"{state['preset']}\n"
+        elif cmd == "list":
+            reply = " ".join(PRESETS) + "\n"
+        else:
+            reply = f"unknown preset '{cmd}' — known: {' '.join(PRESETS)}\n"
+        try:
+            conn.sendall(reply.encode())
+        except OSError:
+            pass
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sel = selectors.DefaultSelector()
+    open_control(sel)
+    keys = Keys(sel)
+    state = {"preset": load_preset(), "dirty": True}
+    log(f"preset: {state['preset']}")
+
+    client, devices, known = None, [], 0
+    presses = {}            # keyboard device index -> list of ((col, row), t0)
+    frame = 0
+    next_frame = time.monotonic()
+    retry_at = 0.0
+    recheck_at = 0.0
+    start = time.monotonic()
+
+    while True:
+        now = time.monotonic()
+        keys.scan(now)
+
+        if client is None and now >= retry_at:
+            try:
+                client, devices, known = connect()
+                state["dirty"] = True
+            except OSError as e:
+                log(f"OpenRGB not reachable ({e}) — retrying in 5 s")
+                client, retry_at = None, now + 5
+
+        # OpenRGB may still be detecting devices when we connect: look again
+        # now and then and start over if the list has grown.
+        if client is not None and now >= recheck_at:
+            recheck_at = now + 15
+            try:
+                if client.controller_count() != known:
+                    log("device list changed — reconnecting")
+                    client.close()
+                    client, devices, retry_at = None, [], now
+                    continue
+            except OSError:
+                client, devices, retry_at = None, [], now + 2
+                continue
+
+        timeout = max(0.0, next_frame - time.monotonic())
+        for key, _ in sel.select(timeout):
+            if key.data == "control":
+                handle_control(key.fileobj, state)
+            elif isinstance(key.data, Keys):
+                for name in key.data.read(key.fileobj):
+                    if state["preset"] != "magma":
+                        continue
+                    for d in devices:
+                        if name in d.key_pos:
+                            presses.setdefault(d.index, []).append(
+                                (d.key_pos[name], time.monotonic() - start,
+                                 random.choice(KEY_GLOWS)))
+
+        if time.monotonic() < next_frame:
+            continue
+        next_frame += 1 / FPS
+        if next_frame < time.monotonic():       # fell behind: don't try to catch up
+            next_frame = time.monotonic() + 1 / FPS
+        frame += 1
+        if client is None:
+            continue
+
+        t = time.monotonic() - start
+        try:
+            if state["preset"] == "off":
+                if state["dirty"]:
+                    for d in devices:
+                        client.update_leds(d.index, [(0, 0, 0)] * d.count)
+                    state["dirty"] = False
+                continue
+            for d in devices:
+                if d.slow and frame % SLOW_EVERY and not state["dirty"]:
+                    continue
+                live = [p for p in presses.get(d.index, []) if t - p[1] < RIPPLE_LIFE]
+                presses[d.index] = live
+                client.update_leds(d.index, render_magma(d, t, live))
+            state["dirty"] = False
+        except OSError as e:
+            log(f"lost OpenRGB ({e}) — reconnecting")
+            try:
+                client.close()
+            except OSError:
+                pass
+            client, devices, retry_at = None, [], time.monotonic() + 2
+
+
+if __name__ == "__main__":
+    main()

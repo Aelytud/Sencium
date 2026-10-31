@@ -1,48 +1,49 @@
 # sencium — fish
 #
-# Inhaltlich die CachyOS-Shellconfig (/usr/share/cachyos-fish-config/
-# cachyos-config.fish), hier aber als Kopie statt als `source`. Zwei Gründe:
-# die Original-Aliasse erzwingen Farbe (--color=always) auch dort, wo die
-# Ausgabe in eine Pipe geht, und der Rest der Datei ist über die Jahre
-# gewachsen. Was hier steht, ist die aufgeräumte Fassung.
+# Content-wise the CachyOS shell config (/usr/share/cachyos-fish-config/
+# cachyos-config.fish), but as a copy instead of a `source`. Two reasons:
+# the original aliases force colour (--color=always) even where the output
+# goes into a pipe, and the rest of the file has grown over the years. What's
+# here is the cleaned-up version.
 
 # ======================================================================
-# done — Benachrichtigung, wenn ein langer Befehl fertig ist
+# done — notification when a long-running command finishes
 # ======================================================================
-# https://github.com/franciscolourenco/done, liegt bei CachyOS neben der
-# Shellconfig statt in einem conf.d, das fish von sich aus liest.
+# https://github.com/franciscolourenco/done — CachyOS ships it next to the
+# shell config rather than in a conf.d that fish reads on its own.
 if test -f /usr/share/cachyos-fish-config/conf.d/done.fish
     source /usr/share/cachyos-fish-config/conf.d/done.fish
 end
-# Global statt universell (`set -U` im Original): universelle Variablen liegen
-# in fish_variables und bleiben liegen, auch wenn diese Datei längst weg ist.
+# Global instead of universal (`set -U` in the original): universal variables
+# live in fish_variables and stick around long after this file is gone.
 set -g done_min_cmd_duration 10000
 set -g done_notification_urgency_level low
 
 # ======================================================================
-# Umgebung
+# Environment
 # ======================================================================
+# The short greeting (four lines); plain `fastfetch` shows the full view.
 function fish_greeting
-    fastfetch
+    fastfetch --config ~/.config/fastfetch/compact.jsonc
 end
 
-# man-Pages durch bat.
+# man pages through bat.
 set -x MANROFFOPT -c
 set -x MANPAGER "sh -c 'col -bx | bat -l man -p'"
 
-# Fish-kompatibles Gegenstück zu ~/.profile.
+# Fish-compatible counterpart to ~/.profile.
 if test -f ~/.fish_profile
     source ~/.fish_profile
 end
 
-# fish_add_path ist idempotent und stellt voran, doppelte Einträge gibt es
-# also auch nach dem hundertsten Shellstart nicht.
+# fish_add_path is idempotent and prepends, so there are no duplicate entries
+# even after the hundredth shell start.
 fish_add_path ~/.local/bin ~/.cargo/bin ~/.lmstudio/bin
 
 # ======================================================================
-# Funktionen
+# Functions
 # ======================================================================
-# !! und !$ wie in bash — nachgebaut nach
+# !! and !$ like in bash — modelled after
 # https://github.com/oh-my-fish/plugin-bang-bang
 function history_previous_command
     switch (commandline -t)
@@ -64,8 +65,8 @@ function history_previous_command_arguments
     end
 end
 
-# bind gibt es nur in der interaktiven Shell — ohne die Abfrage meckert jedes
-# `fish -c ...` beim Start.
+# bind only exists in the interactive shell — without this check every
+# `fish -c ...` complains on startup.
 if status is-interactive
     if test "$fish_key_bindings" = fish_vi_key_bindings
         bind -M insert ! history_previous_command
@@ -76,7 +77,7 @@ if status is-interactive
     end
 end
 
-# Verlauf mit Zeitstempel.
+# History with timestamps.
 function history
     builtin history --show-time='%F %T ' $argv
 end
@@ -85,7 +86,7 @@ function backup --argument filename
     cp $filename $filename.bak
 end
 
-# `copy DIR1 DIR2` kopiert rekursiv, sonst verhält sich copy wie cp.
+# `copy DIR1 DIR2` copies recursively, otherwise copy behaves like cp.
 function copy
     if test (count $argv) -eq 2; and test -d "$argv[1]"
         command cp -r (string trim --right --chars=/ $argv[1]) $argv[2]
@@ -95,18 +96,18 @@ function copy
 end
 
 # ======================================================================
-# Aliasse
+# Aliases
 # ======================================================================
-# ls über eza. Ohne --color=always/--icons=always: das Original erzwingt beides
-# auch in Pipes und Dateien, wo es nur als Escape-Müll ankommt. Die Vorgabe
-# (auto) färbt am Terminal genauso und hält sich sonst zurück.
+# ls via eza. Without --color=always/--icons=always: the original forces both
+# even into pipes and files, where they only arrive as escape garbage. The
+# default (auto) colours the terminal just the same and stays quiet otherwise.
 alias ls='eza -al --group-directories-first --icons=auto'
 alias la='eza -a --group-directories-first --icons=auto'
 alias ll='eza -l --group-directories-first --icons=auto'
 alias lt='eza -aT --group-directories-first --icons=auto'
 alias l.='eza -ad --icons=auto .*'
 
-# Pacman und Systempflege
+# Pacman and system maintenance
 alias update='sudo cachyos-rate-mirrors && sudo pacman -Syu'
 alias mirror='sudo cachyos-rate-mirrors'
 alias grubup='sudo grub-mkconfig -o /boot/grub/grub.cfg'
@@ -116,7 +117,7 @@ alias big="expac -H M '%m\t%n' | sort -h | nl"
 alias gitpkg='pacman -Q | grep -i "-git" | wc -l'
 alias rip="expac --timefmt='%Y-%m-%d %T' '%l\t%n %v' | sort | tail -200 | nl"
 
-# Kleinkram
+# Odds and ends
 alias tarnow='tar -acf '
 alias untar='tar -zxvf '
 alias wget='wget -c '
@@ -129,8 +130,7 @@ alias .....='cd ../../../..'
 alias hw='hwinfo --short'
 alias jctl='journalctl -p 3 -xb'
 
-# --color=auto bleibt: das ist die Vorgabe der Werkzeuge und schaltet sich in
-# Pipes von selbst ab.
+# --color=auto stays: it's the tools' default and turns itself off in pipes.
 alias grep='grep --color=auto'
 alias egrep='grep -E --color=auto'
 alias fgrep='grep -F --color=auto'

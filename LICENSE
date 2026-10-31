@@ -1,33 +1,33 @@
 GPL-3.0
 
-install.sh und die Configs in diesem Repo stehen unter GPL-3.0, passend zu
-den referenzierten Upstream-Projekten.
+install.sh and the configs in this repo are licensed under GPL-3.0, matching
+the referenced upstream projects.
 
-Nicht davon abgedeckt:
+Not covered by this:
 
-- Die Widgets unter widgets/ sind vendored Kopien fremder Repos und behalten
-  ihre eigenen Lizenzen (siehe die jeweiligen LICENSE-Dateien und
+- The widgets under widgets/ are vendored copies of third-party repos and
+  keep their own licenses (see the respective LICENSE files and
   widgets/upstream.tsv):
     nothing-kde-widgets       — jaxparrow07
     plasmusic-toolbar         — ccatterina
     poor-nothing-kde-widgets  — Letaryat
 
-- Die Schriften NDot und NType82, die in diesen Widget-Kopien mitliegen,
-  sind Marken der Nothing Technology Limited und laut deren Lizenz nur für
-  private, nicht-kommerzielle Nutzung freigegeben.
+- The fonts NDot and NType82 bundled in those widget copies are trademarks
+  of Nothing Technology Limited and, per their license, only cleared for
+  private, non-commercial use.
 
-- Die Themes unter themes/ und die Wallpaper unter wallpapers/ stammen von
-  ihren jeweiligen Urhebern.
+- The themes under themes/ and the wallpapers under wallpapers/ belong to
+  their respective authors.
 
-- themes/cursors/volantes_light_cursors stammt von varlesh (GPL-2.0,
-  https://github.com/varlesh/volantes-cursors) und liegt hier fertig
-  gerendert, weil der AUR-Build ohne D-Bus-Session fehlschlägt.
+- themes/cursors/volantes_light_cursors is by varlesh (GPL-2.0,
+  https://github.com/varlesh/volantes-cursors) and is shipped pre-rendered,
+  because the AUR build fails without a D-Bus session.
 
-- themes/sddm/silent ist eine getrimmte Kopie von SilentSDDM
+- themes/sddm/silent is a trimmed copy of SilentSDDM
   (https://github.com/uiriansan/SilentSDDM, GPL-3.0-or-later, uiriansan) —
-  nur das Preset "default", siehe README. Eigene LICENSE-Datei liegt bei.
-  Die mitgelieferte Schrift Red Hat Display (fonts/) steht unter der SIL
-  Open Font License 1.1 (siehe fonts/OFL.txt), Copyright The Red Hat
+  only the "default" preset, see README. Its own LICENSE file is included.
+  The bundled font Red Hat Display (fonts/) is licensed under the SIL
+  Open Font License 1.1 (see fonts/OFL.txt), Copyright The Red Hat
   Project Authors.
 
-Dieses Projekt steht in keiner Verbindung zur Nothing Technology Limited.
+This project is not affiliated with Nothing Technology Limited.

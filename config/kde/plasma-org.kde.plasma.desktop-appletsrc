@@ -6,9 +6,10 @@ RightButton;NoModifier=org.kde.contextmenu
 RightButton;NoModifier=org.kde.contextmenu
 
 [Containments][159]
-ItemGeometries-2048x1280=Applet-160:736,112,560,304,0;
-ItemGeometriesHorizontal=Applet-160:736,112,560,304,0;
-activityId=56b2af54-974f-4329-a1c6-72e10991498c
+ItemGeometries-1920x1200=
+ItemGeometries-2048x1280=
+ItemGeometriesHorizontal=
+activityId=__SENCIUM_ACTIVITY__
 formfactor=0
 immutability=1
 lastScreen=0
@@ -16,26 +17,27 @@ location=0
 plugin=org.kde.plasma.folder
 wallpaperplugin=luisbocanegra.smart.video.wallpaper.reborn
 
-[Containments][159][Applets][160]
+[Containments][162]
+ItemGeometries-1920x1080=
+ItemGeometriesHorizontal=
+activityId=__SENCIUM_ACTIVITY__
+formfactor=0
 immutability=1
-plugin=com.jaxparrow07.nothingkdewidgets.digitalclocklarge
+lastScreen=1
+location=0
+plugin=org.kde.plasma.folder
+wallpaperplugin=luisbocanegra.smart.video.wallpaper.reborn
 
-[Containments][159][Applets][160][Configuration][Appearance]
-fontStyle=2
-
-[Containments][159][Applets][160][Configuration][ConfigDialog]
-DialogHeight=630
-DialogWidth=810
-
-[Containments][159][Wallpaper][luisbocanegra.smart.video.wallpaper.reborn][General]
-ChangeWallpaperMode=2
-ChangeWallpaperTimerSeconds=1
-RandomMode=true
-VideoUrls=[{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/black-sand-beach.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/first-fall-day-in-forest.1920x1080.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/fog-bound-mountains.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/ghosts-of-utopia.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/girl-on-grass.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/hatsune-miku-silent-smile.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/minecraft-northern-light.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/mist-over-the-pines.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/night-railway.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/night-sky.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/nikaido-hiro.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/post-apocalyptic-survival-desktop-wallpaperwaifu-com.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/purple-forest.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/rain-drops-on-window.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/raining.1920x1080.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/rainy-forest.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/rainy-night-city-view.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/rainy-night.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/ryo-yamada-shooting-star-bocchi-the-rock-moewalls-com.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/silhouette-under-a-starry-blue-night-sky-moewalls-com.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/snowfall-in-forest.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/snowlight-horizon.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/starry-sunset.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/stormlight-over-fields.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/takatsuki-ritsu-virtual-youtuber-wallpaperwaifu-com.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/torii-at-sunset.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/waiting-with-stars.3840x2160.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false},{"filename":"file://__SENCIUM_DIR__/wallpapers/Dynamic/winter-and-cat-moewalls-com.mp4","enabled":true,"duration":0,"customDuration":0,"playbackRate":0,"alternativePlaybackRate":0,"loop":false}]
-
-[Containments][159][Wallpaper][org.kde.image][General]
-Image=file://__SENCIUM_DIR__/wallpapers/crashed-spaceship-dark.jpeg
-SlidePaths=/usr/share/wallpapers/
+[Containments][163]
+ItemGeometries-1920x1200=
+ItemGeometriesHorizontal=
+activityId=__SENCIUM_ACTIVITY__
+formfactor=0
+immutability=1
+lastScreen=2
+location=0
+plugin=org.kde.plasma.folder
+wallpaperplugin=luisbocanegra.smart.video.wallpaper.reborn
 
 [Containments][46]
 activityId=
@@ -54,7 +56,7 @@ plugin=org.kde.plasma.panelspacer
 activityId=
 formfactor=0
 immutability=1
-lastScreen=-1
+lastScreen=0
 location=0
 plugin=org.kde.plasma.systemtray
 popupHeight=432
@@ -112,13 +114,21 @@ plugin=org.kde.plasma.mediacontroller
 immutability=1
 plugin=org.kde.plasma.bluetooth
 
+[Containments][46][Applets][135][Applets][161]
+immutability=1
+plugin=org.kde.plasma.clipboard
+
+[Containments][46][Applets][135][Applets][164]
+immutability=1
+plugin=org.kde.plasma.dwellclicker
+
 [Containments][46][Applets][135][ConfigDialog]
 DialogHeight=630
 DialogWidth=810
 
 [Containments][46][Applets][135][General]
-extraItems=org.kde.kdeconnect,org.kde.plasma.cameraindicator,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.kscreen,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.bluetooth,org.kde.plasma.battery
-knownItems=org.kde.kdeconnect,org.kde.plasma.bluetooth,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.plasma.weather,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.brightness,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume
+extraItems=org.kde.kdeconnect,org.kde.plasma.clipboard,org.kde.plasma.cameraindicator,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.kscreen,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.bluetooth,org.kde.plasma.battery,org.kde.plasma.dwellclicker
+knownItems=org.kde.kdeconnect,org.kde.plasma.bluetooth,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.plasma.weather,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.brightness,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.dwellclicker
 shownItems=org.kde.plasma.bluetooth,org.kde.plasma.battery
 
 [Containments][46][Applets][153]
@@ -142,8 +152,15 @@ immutability=1
 plugin=org.kde.plasma.digitalclock
 
 [Containments][46][Applets][158][Configuration]
-popupHeight=400
+popupHeight=451
 popupWidth=560
+
+[Containments][46][Applets][158][Configuration][Appearance]
+use24hFormat=2
+
+[Containments][46][Applets][158][Configuration][ConfigDialog]
+DialogHeight=630
+DialogWidth=810
 
 [Containments][46][Applets][47]
 immutability=1
@@ -171,7 +188,7 @@ DialogHeight=630
 DialogWidth=810
 
 [Containments][46][Applets][49][Configuration][General]
-launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:bitwarden.desktop,applications:discord.desktop,applications:helium.desktop,applications:dev.zed.Zed.desktop
+launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:dev.zed.Zed.desktop,applications:bitwarden.desktop,applications:steam.desktop,applications:discord.desktop,applications:helium.desktop,applications:spotify.desktop
 
 [Containments][46][General]
 AppletOrder=47;49;134;155;153;135;158

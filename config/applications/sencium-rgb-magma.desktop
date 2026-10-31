@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Magma
+Comment=Orange magma glow, key presses ripple across the keyboard
+Exec=__SENCIUM_DIR__/bin/sencium-rgb magma
+Icon=preferences-desktop-color
+Terminal=false
+Categories=Utility;
+Keywords=rgb;lighting;openrgb;magma;

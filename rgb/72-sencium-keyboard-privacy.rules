@@ -1,0 +1,6 @@
+# OpenRGB's rules (60-openrgb.rules) tag whole USB devices with "uaccess" —
+# including the keyboard's input event nodes, which lets every program of the
+# logged-in user read keystrokes. Here OpenRGB runs as a root service and
+# doesn't need that, so take it back for keyboards. Sorted before
+# 73-seat-late.rules, which turns the tag into an ACL.
+SUBSYSTEM=="input", ENV{ID_INPUT_KEYBOARD}=="1", TAG-="uaccess"

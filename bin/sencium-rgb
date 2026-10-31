@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""sencium-rgb — switch the RGB preset of sencium-rgbd.
+
+Usage: sencium-rgb magma     orange magma, key presses ripple on the keyboard
+       sencium-rgb off       all LEDs dark
+       sencium-rgb status    show the active preset
+       sencium-rgb list      show all presets
+
+The effects themselves run in the system service sencium-rgbd; this command
+only tells it which preset to show.
+"""
+
+import socket
+import sys
+
+CONTROL = "/run/sencium-rgb/control"
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2)
+            s.connect(CONTROL)
+            s.sendall(args[0].encode())
+            reply = s.recv(256).decode(errors="replace").strip()
+    except OSError:
+        sys.exit("sencium-rgbd is not running — ./install.sh sets it up "
+                 "(check with: systemctl status sencium-rgbd)")
+    print(reply)
+    if reply.startswith("unknown"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

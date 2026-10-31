@@ -1,6 +1,6 @@
 # sencium
 
-Dotfiles für CachyOS + KDE Plasma 6 — Nothing-inspiriertes, monochromes Setup.
+Dotfiles for CachyOS + KDE Plasma 6 — a Nothing-inspired, monochrome setup.
 
 ```bash
 git clone https://git.na-network.com/elia/sencium.git ~/sencium
@@ -8,89 +8,95 @@ cd ~/sencium
 ./install.sh
 ```
 
-Der gleiche Befehl macht Erstinstallation **und** Update. Bei einer neuen
-Dotfiles-Version reicht:
+The same command does the first install **and** updates. For a new version
+of the dotfiles, this is enough:
 
 ```bash
 git pull && ./install.sh
 ```
 
-Jeder Schritt prüft selbst, was schon da ist — Pakete via `--needed`,
-Plasmoids via `kpackagetool6 -u`, Configs nur bei tatsächlichem Unterschied.
-Ein Lauf ohne Änderungen meldet einfach „nichts zu tun".
+Every step checks for itself what is already there — packages via
+`--needed`, plasmoids via `kpackagetool6 -u`, configs only when they actually
+differ. A run with no changes simply reports "nothing to do".
 
-## Befehle
+## Commands
 
-| Befehl | Wirkung |
+| Command | Effect |
 | --- | --- |
-| `./install.sh` | Installiert bzw. aktualisiert alles |
-| `./install.sh status` | Zeigt Abweichungen zwischen Repo und System, ändert nichts |
-| `./install.sh save` | Holt den aktuellen System-Stand zurück ins Repo |
-| `./install.sh help` | Alle Optionen |
+| `./install.sh` | Installs or updates everything |
+| `./install.sh status` | Shows differences between repo and system, changes nothing |
+| `./install.sh save` | Pulls the current system state back into the repo |
+| `./install.sh help` | All options |
 
-Läuft ohne Zuschauen durch, keine Rückfragen — bis auf eine: ob am Ende neu
-gestartet wird (Default: nein). Alles andere läuft mit sinnvollem Default
-(Systemupdate vorweg, fish als Login-Shell, plasmashell-Neustart, Repo-Stand
-der Widgets statt Upstream-Sync), lässt sich aber weiterhin vorab per Flag
-umbiegen (`--sys-update`/`--no-sys-update`,
-`--restart-plasma`/`--no-restart-plasma`, `--reboot`/`--no-reboot`,
-`--login-shell`/`--no-login-shell`, `--update-widgets`). `-y` nimmt auch bei
-der Reboot-Frage den Default. `./install.sh help` zeigt alles.
+Runs unattended, no questions — except one: whether to reboot at the end
+(default: no). Everything else runs with a sensible default (system update
+first, fish as login shell, plasmashell restart, repo state of the widgets
+instead of an upstream sync), but can still be changed up front with a flag
+(`--sys-update`/`--no-sys-update`, `--restart-plasma`/`--no-restart-plasma`,
+`--reboot`/`--no-reboot`, `--login-shell`/`--no-login-shell`,
+`--update-widgets`). `-y` takes the default for the reboot question too.
+`./install.sh help` shows everything.
 
-Nützliche Flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (läuft
-dann ganz ohne sudo), `--skip-widgets`, `--skip-configs`.
+Useful flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (then runs
+entirely without sudo), `--skip-widgets`, `--skip-configs`.
 
-Exitcode 0 wenn alles glattlief, 1 bei Fehlern. `status` meldet 1, sobald
-Repo und System auseinanderlaufen — wie `git diff --exit-code`.
+Exit code 0 if everything went fine, 1 on errors. `status` returns 1 as soon
+as repo and system differ — like `git diff --exit-code`.
 
-## Was installiert wird
+## What gets installed
 
-**Pakete** (`paru`) — Core-Werkzeuge (alacritty, micro, fastfetch, fish,
-Nerd-Font, [Geist][5] …), Theming (`tela-icon-theme`, `volantes-cursors`,
-`miku-cursor-theme`, Video-Wallpaper-Unterstützung) und die Anwendungen:
-Firefox, [Helium][6], Thunderbird, VS Code, Zed, Antigravity, Claude Code,
-Obsidian, OnlyOffice, Bitwarden, Discord, Element, ZapZap, Spotify,
-Audacity, OBS, Krita, Steam, Modrinth, Nuvio, FileZilla, NordVPN.
+**Packages** (`paru`) — core tools (alacritty, micro, fastfetch, fish, Nerd
+Font, [Geist][5], `wl-clipboard` for pasting images into Claude Code …),
+theming (`tela-icon-theme`, `volantes-cursors`, `miku-cursor-theme`, video
+wallpaper support) and the applications: Firefox, [Helium][6], Thunderbird,
+VS Code, Zed, Antigravity, Claude Code, Obsidian, OnlyOffice, Bitwarden,
+Discord, Element, ZapZap, Spotify, Audacity, OBS, Krita, OpenRGB (see RGB
+below), Steam, Modrinth, Nuvio, FileZilla, NordVPN.
 
-In Helium installiert sich die Bitwarden-Extension von selbst — über die
-Chromium-Policy `ExtensionInstallForcelist`. Helium liest Policies wie
-Chromium aus `/etc/chromium/policies/managed/`, kein manueller Store-Besuch
-nötig. Helium wird außerdem Standardbrowser (`xdg-settings`/`xdg-mime`,
-`BrowserApplication` in `kdeglobals`) und Thunderbird
-Standard-Mailclient (`xdg-mime`, `x-scheme-handler/mailto` +
+In Helium the Bitwarden extension installs itself — via the Chromium policy
+`ExtensionInstallForcelist`. Like Chromium, Helium reads policies from
+`/etc/chromium/policies/managed/`, no manual store visit needed. The update
+URL in the policy carries `prodversion` itself: Helium leaves the parameter
+out of its update check, and without it Google answers "noupdate" and the
+extension would never arrive. Helium also becomes the default browser
+(`xdg-settings`/`xdg-mime`, `BrowserApplication` in `kdeglobals`) and
+Thunderbird the default mail client (`xdg-mime`, `x-scheme-handler/mailto` +
 `message/rfc822`).
 
-**Plasma-Widgets** aus `widgets/` — [nothing-kde-widgets][1] (Uhren,
-Batterie, Datum, Media, Foto, Wetter), [plasmusic-toolbar][2] und
-[poor-nothing-kde-widgets][3] (Audio, Kalender, CPU, RAM, Notizen).
+**Plasma widgets** from `widgets/` — [nothing-kde-widgets][1] (clocks,
+battery, date, media, photo, weather), [plasmusic-toolbar][2] and
+[poor-nothing-kde-widgets][3] (audio, calendar, CPU, RAM, notes). They are
+only installed — the script puts none on the desktop. `save` deliberately
+leaves desktop widgets out, so none ends up on every machine through the repo
+after all; the ones used in the panel (plasmusic-toolbar) of course stay.
 
-**Themes** aus `themes/` — Aurorae-Fensterdeko *MoeDark*, Splash-Screen
-*quarkssplashdarkerp6*, Farbschemata *BlackGlass* und *Mulberry*. Aktiv ist
-*BlackGlass* in Plasma; Konsole nutzt das mitgelieferte Profil *Sencium* nur
-noch wegen der Schrift (MesloLGS Nerd Font), ohne eigenes Farbschema.
-*Mulberry* liegt als Plasma-Schema bei, ausgewählt ist es dort nicht.
-*MoeDark* liegt ebenso bei und wird installiert, aktive Fensterdeko ist aber
-Breeze (`kwinrc`) — wer *MoeDark* will, wählt es manuell in den
-Systemeinstellungen unter Fensterdekorationen.
+**Themes** from `themes/` — Aurorae window decoration *MoeDark*, splash
+screen *quarkssplashdarkerp6*, colour schemes *BlackGlass* and *Mulberry*.
+*BlackGlass* is active in Plasma; Konsole only uses the bundled *Sencium*
+profile for the font (MesloLGS Nerd Font), without a colour scheme of its
+own. *Mulberry* ships as a Plasma scheme but isn't selected. *MoeDark* ships
+and is installed too, but the active window decoration is Breeze (`kwinrc`)
+— if you want *MoeDark*, pick it by hand in System Settings under Window
+Decorations.
 
-**Schrift** — allgemeine UI-Schrift ist [Geist][5], die Systemschrift von
-Nothing OS 5 (`kdeglobals`: `font`, `menuFont`, `toolBarFont`,
-`smallestReadableFont`). Fest bleibt MesloLGS Nerd Font (`fixed`) und die
-Terminal-Configs — nur die Nerd-Font-Glyphen (Kickoff, Prompt, fastfetch)
-brauchen die Icon-Patches, die Geist nicht hat.
+**Font** — the general UI font is [Geist][5], the system font of Nothing OS 5
+(`kdeglobals`: `font`, `menuFont`, `toolBarFont`, `smallestReadableFont`).
+MesloLGS Nerd Font stays for `fixed` and the terminal configs — only the
+Nerd Font glyphs (Kickoff, prompt, fastfetch) need the icon patches Geist
+doesn't have.
 
-**Shell** — fish mit dem Pure-Prompt. `config/fish/config.fish` ist die
-aufgeräumte Fassung der CachyOS-Shellconfig (Aliasse, `!!`/`!$`, fastfetch
-als Begrüßung). Wird verlinkt, sonst käme auf einer frischen Maschine die
-Standardconfig von CachyOS.
+**Shell** — fish with the Pure prompt. `config/fish/config.fish` is the
+cleaned-up version of the CachyOS shell config (aliases, `!!`/`!$`,
+fastfetch as greeting). It gets linked, otherwise a fresh machine would get
+CachyOS's default config.
 
-**Zeigerbeschleunigung** — aus. KDE speichert das pro Gerät, einen globalen
-Schalter gibt es unter Wayland nicht; `install.sh` fragt deshalb KWin nach
-den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
+**Pointer acceleration** — off. KDE stores it per device, there's no global
+switch on Wayland; so `install.sh` asks KWin for the connected pointers and
+sets each one to the *flat* profile.
 
-**Login-Screen** — SDDM mit dem Theme `silent` ([SilentSDDM][4]), siehe unten.
+**Login screen** — SDDM with the theme `silent` ([SilentSDDM][4]), see below.
 
-**Configs** — siehe unten.
+**Configs** — see below.
 
 [1]: https://github.com/jaxparrow07/nothing-kde-widgets
 [2]: https://github.com/ccatterina/plasmusic-toolbar
@@ -99,218 +105,288 @@ den angeschlossenen Zeigern und stellt jeden auf das Profil *flat*.
 [5]: https://vercel.com/font
 [6]: https://helium.computer
 
-## Wie Configs deployed werden
+## How configs are deployed
 
-Zwei Wege, weil KDE sich nicht wie ein normales Programm verhält:
+Two ways, because KDE doesn't behave like a normal program:
 
-**Symlink** (`~/.config/X` → Repo) für App-Configs: `alacritty`, `micro`,
-`fastfetch` und `zed`. Änderungen daran landen sofort im Repo und tauchen in
-`git status` auf — kein Zurückkopieren nötig.
+**Symlink** (`~/.config/X` → repo) for app configs: `alacritty`, `micro`,
+`fastfetch` and `zed`. Changes to them land in the repo immediately and show
+up in `git status` — no copying back needed.
 
-Vom Helium-Profil (`~/.config/net.imput.helium`) liegt bewusst nichts im
-Repo: dort stecken Cookies, Verlauf und Logins. Was Helium an Einrichtung
-braucht — Bitwarden-Extension, Standardbrowser, Platz in der Taskleiste —
-setzt `install.sh` bzw. die KDE-Configs.
+Nothing from the Helium profile (`~/.config/net.imput.helium`) is in the repo
+on purpose: it holds cookies, history and logins. What Helium needs in terms
+of setup — Bitwarden extension, default browser, a spot in the taskbar — is
+set by `install.sh` or the KDE configs.
 
-Zwei Dinge aus dem Profil setzt `install.sh` trotzdem gezielt: den
-Neuer-Tab-Hintergrund (`wallpapers/Static/cubes-teal-magenta.jpg` →
-`background.jpg`) und `Ctrl+Shift+L` für Bitwardens Autofill. Bitwarden
-schlägt die Taste zwar vor, Helium lässt sie aber leer. Weil Helium seine
-`Preferences` beim Beenden neu schreibt, passiert das nur bei geschlossenem
-Browser — sonst gibt es eine Warnung und der nächste Lauf holt es nach.
-`save` holt einen geänderten Hintergrund zurück ins Repo.
+`install.sh` still sets two things in the profile specifically: the new-tab
+background (`wallpapers/Static/cubes-teal-magenta.jpg` → `background.jpg`)
+and `Ctrl+Shift+L` for Bitwarden's autofill. Bitwarden suggests the key, but
+Helium leaves it empty. Because Helium rewrites its `Preferences` on exit,
+this only happens while the browser is closed — otherwise there's a warning
+and the next run catches up. `save` pulls a changed background back into the
+repo.
 
-Ein Symlink ersetzt das ganze Verzeichnis. Hat die Live-Fassung Dateien, die
-im Repo fehlen, wären die danach weg — das Script zählt sie deshalb vorher
-und nennt sie beim Namen, bevor es etwas anfasst.
+A symlink replaces the whole directory. If the live version has files that
+are missing from the repo, they'd be gone afterwards — so the script leaves
+such a directory alone and names the files instead.
 
-Die Shell kommt aus demselben Grund als einzelne Datei statt als
-Verzeichnis: in `~/.config/fish` liegen auch `fish_variables` und alles, was
-`fisher` dort installiert. Verlinkt wird nur `config.fish`.
+For the same reason the shell comes as a single file instead of a directory:
+`~/.config/fish` also holds `fish_variables` and everything `fisher` installs
+there. Only `config.fish` gets linked.
 
-Die fastfetch-Config nutzt das Distributions-Logo, das fastfetch selbst
-erkennt, in dessen normalen Farben — angepasst ist nur das Layout der Module
-rechts daneben (Baumstruktur, Reihenfolge, Format-Strings). Die Icons darin
-sind bewusst klassische Font-Awesome-Symbole statt Material-Design-Icons:
-Letztere liegen seit Nerd Fonts v3 in einem eigenen Codepoint-Bereich und
-rendern in vielen Terminals doppelbreit bzw. gar nicht — die alten Symbole
-gibt es seit Nerd Fonts v1 und sitzen zuverlässig in einer Zelle.
+fastfetch comes in two sizes, both in the oranges of the RGB magma. Every
+new shell greets with `compact.jsonc`: a small braille shark (`shark.txt`,
+shaded from the dark tail to the bright head) next to seven labelled lines —
+user@host, CPU, kernel, uptime, packages, RAM and main disk. Typing
+`fastfetch` shows the full view from `config.jsonc`: the CachyOS logo in
+orange next to a tree of modules — system, desktop, hardware, all monitors in
+one line. The icons in both
+are deliberately classic Font Awesome symbols instead of Material Design
+icons: since Nerd Fonts v3 the latter live in their own codepoint range and
+render double-width or not at all in many terminals — the old symbols have
+existed since Nerd Fonts v1 and reliably fit in one cell.
 
-**Kopie** für KDE- und GTK-Dateien: `kdeglobals`, `kwinrc`, `plasmarc`,
-`plasmashellrc`, `ksplashrc`, `kcminputrc`, die Panel-Layout-Datei
+**Copy** for KDE and GTK files: `kdeglobals`, `kwinrc`, `plasmarc`,
+`plasmashellrc`, `ksplashrc`, `kcminputrc`, the panel layout file
 `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`,
 `kglobalshortcutsrc`, `kscreenlockerrc`, `gtk-3.0`/`gtk-4.0/settings.ini`,
-`xsettingsd.conf` und `autostart/bitwarden.desktop`.
-Plasma und `kde-gtk-config` schreiben diese Dateien beim Beenden über
-temp+rename neu — ein Symlink wäre danach kaputt. Der Rückweg ist deshalb
-explizit:
+`xsettingsd.conf`, `autostart/bitwarden.desktop` and the wallpaper launchers.
+Plasma and `kde-gtk-config` rewrite these files on exit via temp+rename — a
+symlink would be broken afterwards. So the way back is explicit:
 
 ```bash
-./install.sh save   # System → Repo
-git diff            # prüfen
+./install.sh save   # system → repo
+git diff            # review
 git commit -am "…"
 ```
 
-Bevor eine abweichende Datei überschrieben wird, landet sie unter
-`~/.local/state/sencium/backup/<zeitstempel>/`.
+Special case Dolphin: which side panels are open is stored as a binary blob
+in `~/.local/state/dolphinstaterc`, along with window sizes Dolphin keeps
+rewriting. Without a default, Dolphin here opens all four docks (folder tree,
+places, info, terminal). So `install.sh` sets the state from
+`config/kde/dolphinstaterc` (places only) once, as long as Dolphin hasn't
+saved its own. After that the file belongs to Dolphin.
+
+There are no backups: the repo is the source of truth, and `install.sh`
+overwrites what differs. If the system holds changes you want to keep, run
+`./install.sh save` first. The one exception is a linked directory with files
+the repo doesn't have — it's left alone and the files are named.
 
 ### Panels
 
-Die Panel-Config wird nicht unter dem laufenden `plasmashell` ausgetauscht.
-Der hält seine Panels im Speicher und schreibt sie beim Beenden zurück —
-KConfig ersetzt die Datei dabei nicht, sondern mischt die eigenen Einträge
-hinein. Ergebnis wäre das neue Panel *und* die alten daneben. `install.sh`
-beendet `plasmashell` deshalb, bevor es
-`plasma-org.kde.plasma.desktop-appletsrc`, `plasmashellrc` oder `plasmarc`
-schreibt, und startet ihn direkt danach wieder. Die alten Panels sind damit
-weg, die aus dem Repo stehen da.
+The panel config isn't swapped under a running `plasmashell`. It keeps its
+panels in memory and writes them back on exit — KConfig doesn't replace the
+file then, it merges its own entries in. The result would be the new panel
+*and* the old ones next to it. So `install.sh` stops `plasmashell` before it
+writes `plasma-org.kde.plasma.desktop-appletsrc`, `plasmashellrc` or
+`plasmarc`, and starts it again right after. The old panels are gone, the
+ones from the repo are there.
 
-Ob `plasmashell` angefasst werden darf, ist standardmäßig ja
-(`--no-restart-plasma` schaltet es ab). Ein Nein heißt: Panel-Config bleibt
-außen vor — schreiben ohne Neustart würde genau den Zustand herstellen, den
-der Umweg verhindern soll.
+Whether `plasmashell` may be touched defaults to yes (`--no-restart-plasma`
+turns it off). A no means: the panel config is left out — writing without a
+restart would produce exactly the state the detour is meant to prevent.
 
-Im Repo steht ein Panel unten (Kickoff, Icon-Tasks, plasmusic-toolbar,
-Systray, Uhr — angepinnt sind Systemeinstellungen, Konsole, Dolphin,
-Bitwarden, Discord, Helium und Zed) und für jeden Desktop das Wallpaper
-`wallpapers/crashed-spaceship-dark.jpeg`. Aktuellen Stand vom System ins Repo holen:
+The repo has one panel at the bottom (Kickoff, icon tasks, plasmusic-toolbar,
+system tray with clipboard, clock in 24h format — pinned are System
+Settings, Konsole, Dolphin, Zed, Bitwarden, Steam, Discord, Helium and
+Spotify). Pull the current state from the system into the repo:
 `./install.sh save`.
 
-### Globale Tastenkürzel
+### Random wallpaper
 
-`kglobalshortcutsrc` gehört `kglobalaccel` — genau wie `plasmashell` bei den
-Panels hält der Dienst die Kürzel im Speicher, ein reines Überschreiben der
-Datei reicht also nicht (z.B. blieb `Meta+V` für den Clipboard-Verlauf sonst
-auf dem alten Stand hängen). `install.sh` startet `plasma-kglobalaccel`
-deshalb nach dem Schreiben per `systemctl --user try-restart` neu; klappt
-das nicht, hilft nur Ab- und Anmelden — deshalb auch hier `NEEDS_RELOGIN`.
+Which wallpaper plays is not in the repo — `bin/sencium-wallpaper` rolls it
+anew at every login (autostart): one video from `wallpapers/Dynamic/` via
+*Smart Video Wallpaper Reborn*, looping, the same on every screen.
 
-### Pfad-Platzhalter
+* Whatever is playing right now doesn't come up again straight away.
+* The pick is drawn from the half of the videos that have gone longest
+  without a turn (history in `~/.local/state/sencium/wallpaper-history`) —
+  so every video comes round in turn, without the order becoming predictable.
 
-In `plasmarc` und der Panel-Config stecken Wallpaper-Pfade. Im Repo steht
-dafür `__SENCIUM_DIR__`; beim Deployen wird der echte Repo-Pfad eingesetzt,
-bei `save` wieder zurückersetzt. Dadurch funktioniert das Repo auch unter
-einem anderen Pfad oder Benutzernamen.
+If the folder holds no videos, it uses random images from
+`wallpapers/Static/`. To shuffle by hand: "Shuffle Wallpaper" in the app
+menu or KRunner (also found via `wp`), or `bin/sencium-wallpaper` in the
+terminal (`-n` only shows what it would pick).
 
-## Login-Screen
+`wallpapers/Dynamic/` is not in the repo (`.gitignore`) — the videos are too
+big for git and have to be copied there by hand on a new machine. `save`
+leaves out the desktops' wallpaper settings, otherwise every login would put
+a different video into the diff.
 
-`themes/sddm/silent` ist [SilentSDDM][4], Preset *default*, aus dem
-Upstream-Repo vendored — aber getrimmt auf genau das eine Preset: von den 16
-mitgelieferten Farbvarianten liegt nur `configs/default.conf` bei, von den
-Hintergründen nur `smoky.jpg` (+ `default.jpg` als Fallback, falls das erste
-Bild nicht lädt), keine der drei Video-Presets (`ken.mp4`, `rei.mp4`,
-`silvia.mp4`). Macht aus 42 MB Upstream-Repo 2,9 MB im Repo. `components/`,
-`icons/` und `fonts/` (Red Hat Display) liegen komplett bei, die braucht das
-Theme unabhängig vom gewählten Preset.
+### RGB
 
-Anders als das vorherige Theme lädt SilentSDDM seine Schrift nicht aus dem
-eigenen Ordner, sondern über den Fontnamen `RedHatDisplay` — SDDM läuft ohne
-Benutzer-Session, `~/.local/share/fonts` erreicht es nicht. `install.sh`
-kopiert `themes/sddm/silent/fonts/` deshalb zusätzlich nach
-`/usr/share/fonts/sencium-sddm/` und baut den Font-Cache neu.
+OpenRGB's own system service (`openrgb.service`, runs as root) owns the
+devices — RAM, GPU, mainboard, the Commander Core with pump and fans, the
+K60 keyboard and the Kone Aimo mouse. On top of it `rgb/sencium-rgbd` renders
+the effects, about 30 frames a second:
 
-Ein anderes Preset nehmen: `metadata.desktop` im Theme-Ordner anpassen
-(`ConfigFile=configs/…`) und das gewünschte `.conf` aus dem
-[Upstream-Repo][4] nach `themes/sddm/silent/configs/` legen — Hintergrund
-und Fonts sind ja schon da.
+* **RGB Magma** — fine, lively noise in orange tones: every LED its own
+  shade between deep and bright orange, shifting in place. Every key press
+  glows up and sends one soft ring out from the key, each press in a slightly
+  different orange.
+* **RGB Off** — everything dark.
 
-**Achtung, das ist ein Systemeingriff.** Plasma 6.7 bringt
-`plasma-login-manager` mit, der keine SDDM-Themes kennt. `install.sh`
-installiert deshalb SDDM, legt Theme und Fonts unter `/usr/share/` ab,
-schreibt `/etc/sddm.conf.d/10-sencium.conf` (Theme-Auswahl plus
-`InputMethod=qtvirtualkeyboard`, ohne das findet die virtuelle Tastatur des
-Themes ihren Stil nicht) und stellt den Login-Manager ohne Rückfrage um —
-ohne den Wechsel wäre das Theme wirkungslos. Zusammen mit der
-Bitwarden-Extension-Policy (siehe oben) sind das die einzigen Schritte
-außerhalb von `$HOME`; beide brauchen root und bleiben mit
-`--skip-packages` aus. Lässt sich SDDM nicht aktivieren, wird `plasmalogin`
-sofort wiederhergestellt.
+Switch presets by typing `rgb` in KRunner, or with `bin/sencium-rgb magma|off`.
+The choice survives reboots.
 
-Der Lock-Screen (Sperren/Ruhezustand, ein anderes QML-System als der
-SDDM-Greeter) zeigt denselben Hintergrund wie der Login-Screen —
-`config/kde/kscreenlockerrc` zeigt auf `smoky.jpg` aus dem Theme, damit
-beide zusammenpassen. Die restliche Optik (Uhr, Passwortfeld) bleibt
-Plasma-Standard, das müsste man in Plasmas eigenem Look-and-Feel-Format
-nachbauen — das QML des SDDM-Themes lässt sich nicht direkt wiederverwenden.
+The key-press rings need raw keyboard events. That's why `sencium-rgbd` is a
+system service with a throwaway user (`DynamicUser`) in the `input` group —
+your own user stays out of it, so programs in the desktop session can't read
+keystrokes. OpenRGB's udev rules would hand the K60's keystrokes to the
+logged-in user anyway (they tag the whole USB device); `install.sh` takes
+that back for keyboards with `rgb/72-sencium-keyboard-privacy.rules` — OpenRGB
+runs as root and doesn't need it. The service may only talk to localhost, uses nothing but the
+key's position and stores nothing. It runs from a root-owned copy under
+`/usr/local/lib/sencium/rgb`, so nothing in your home can change its code;
+`install.sh` updates that copy when the repo changes.
 
-Vorher anschauen, ohne irgendwas umzustellen:
+The Commander Core can't tell which fans are attached, so the effect sets all
+six fan headers to the maximum of 34 LEDs: fans with fewer LEDs just use the
+first ones, empty headers ignore the data. These LEDs run strong on green, so
+the oranges carry far less green than on a screen.
+
+### Global shortcuts
+
+`kglobalshortcutsrc` belongs to `kglobalaccel` — just like `plasmashell` with
+the panels, the service keeps the shortcuts in memory, so simply overwriting
+the file isn't enough (e.g. `Meta+V` for the clipboard history otherwise
+stayed stuck on the old state). So `install.sh` restarts
+`plasma-kglobalaccel` after writing via `systemctl --user try-restart`; if
+that doesn't work, only logging out and in helps — hence `NEEDS_RELOGIN`
+here too.
+
+`Meta+V` additionally needs the clipboard applet in the system tray: in
+Plasma 6 it provides the clipboard history, without it the shortcut has
+nothing to open.
+
+### Path placeholders
+
+`plasmarc`, the panel config and the wallpaper launchers contain repo paths.
+The repo holds `__SENCIUM_DIR__` instead; on deploy the real repo path goes
+in, on `save` it's replaced back. That way the repo also works under a
+different path or user name.
+
+Likewise the panel config holds `__SENCIUM_ACTIVITY__` instead of the
+activity ID. Plasma rolls the ID anew on every install; a hard-coded ID never
+matches on a fresh machine, and Plasma then creates empty desktops instead of
+the ones from the repo.
+
+## Login screen
+
+`themes/sddm/silent` is [SilentSDDM][4], preset *default*, vendored from the
+upstream repo — but trimmed to exactly that one preset: of the 16 bundled
+colour variants only `configs/default.conf` is included, of the backgrounds
+only `smoky.jpg` (+ `default.jpg` as fallback in case the first image doesn't
+load), none of the three video presets (`ken.mp4`, `rei.mp4`, `silvia.mp4`).
+That turns 42 MB of upstream repo into 2.9 MB in the repo. `components/`,
+`icons/` and `fonts/` (Red Hat Display) are included in full, the theme needs
+them regardless of the chosen preset.
+
+Unlike the previous theme, SilentSDDM doesn't load its font from its own
+folder but by the font name `RedHatDisplay` — SDDM runs without a user
+session and can't reach `~/.local/share/fonts`. So `install.sh` additionally
+copies `themes/sddm/silent/fonts/` to `/usr/share/fonts/sencium-sddm/` and
+rebuilds the font cache.
+
+To use a different preset: adjust `metadata.desktop` in the theme folder
+(`ConfigFile=configs/…`) and put the desired `.conf` from the
+[upstream repo][4] into `themes/sddm/silent/configs/` — background and fonts
+are already there.
+
+**Careful, this is a system change.** Plasma 6.7 ships `plasma-login-manager`,
+which knows no SDDM themes. So `install.sh` installs SDDM, puts theme and
+fonts under `/usr/share/`, writes `/etc/sddm.conf.d/10-sencium.conf` (theme
+selection plus `InputMethod=qtvirtualkeyboard`, without which the theme's
+virtual keyboard can't find its style) and switches the login manager without
+asking — without the switch the theme would have no effect. Together with the
+Bitwarden extension policy (see above) these are the only steps outside
+`$HOME`; both need root and stay off with `--skip-packages`. If SDDM can't be
+enabled, `plasmalogin` is restored immediately.
+
+The lock screen (lock/sleep, a different QML system than the SDDM greeter)
+shows the same background as the login screen — `config/kde/kscreenlockerrc`
+points to `smoky.jpg` from the theme so both match. The rest of the look
+(clock, password field) stays Plasma default; that would have to be rebuilt in
+Plasma's own look-and-feel format — the SDDM theme's QML can't be reused
+directly.
+
+Preview it without switching anything:
 
 ```bash
 sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/silent
 ```
 
-Zurück auf den KDE-Greeter:
+Back to the KDE greeter:
 
 ```bash
 sudo systemctl disable sddm && sudo systemctl enable plasmalogin
 ```
 
-Wenn nach einem Neustart gar kein Login-Screen kommt: mit `Strg+Alt+F2` auf
-eine TTY wechseln und obigen Befehl absetzen.
+If no login screen appears at all after a reboot: switch to a TTY with
+`Ctrl+Alt+F2` and run the command above.
 
-## SSH-Keys aus Bitwarden
+## SSH keys from Bitwarden
 
-Der SSH-Agent kommt vom Bitwarden-Desktop, es liegen also keine privaten
-Keys auf der Platte. Das Script verdrahtet den Socket
-`~/.bitwarden-ssh-agent.sock` an zwei Stellen:
+The SSH agent comes from Bitwarden Desktop, so there are no private keys on
+disk. The script wires up the socket `~/.bitwarden-ssh-agent.sock` in these
+places:
 
-| Stelle | deckt ab |
+| Place | covers |
 | --- | --- |
-| `config/environment.d/10-bitwarden-ssh-agent.conf` | systemd-User-Session → alle GUI-Programme, IDEs, Git-Tools |
-| `~/.ssh/config` → `IdentityAgent` | ssh und git, unabhängig von Umgebungsvariablen |
-| `config/autostart/bitwarden.desktop` | startet Bitwarden beim Anmelden — ohne laufende App gibt es den Socket gar nicht |
+| `config/environment.d/10-bitwarden-ssh-agent.conf` | systemd user session → all GUI programs, IDEs, git tools |
+| `~/.ssh/config` → `IdentityAgent` | ssh and git, independent of environment variables |
+| `config/autostart/bitwarden.desktop` | starts Bitwarden at login — without the running app there's no socket at all |
 
-Die Shell bleibt dabei unangetastet — `ssh` liest den `IdentityAgent` aus
-seiner Config, ein `SSH_AUTH_SOCK` im Terminal braucht es dafür nicht.
+The shell stays untouched — `ssh` reads `IdentityAgent` from its config, no
+`SSH_AUTH_SOCK` is needed in the terminal for that.
 
-Der `~/.ssh/config`-Eintrag steht in einem Marker-Block am Dateiende; eigene
-`Host`-Einträge darüber bleiben unangetastet und gewinnen weiterhin, weil ssh
-pro Option den ersten Treffer nimmt.
+The `~/.ssh/config` entry sits in a marker block at the end of the file; your
+own `Host` entries above stay untouched and still win, because ssh takes the
+first match per option.
 
-**Einmalig manuell** (geht nur per GUI, `data.json` ist der verschlüsselte
-Tresor und wird vom Script nicht angefasst):
+**Once, by hand** (only possible via the GUI; `data.json` is the encrypted
+vault and isn't touched by the script):
 
-1. Bitwarden → Einstellungen → **SSH-Agent aktivieren**
-2. SSH-Key als Eintrag vom Typ *SSH-Key* im Tresor anlegen bzw. importieren
+1. Bitwarden → Settings → **Enable SSH agent**
+2. Create or import the SSH key as an item of type *SSH key* in the vault
 
-Den Autostart setzt das Script; der Schalter *beim Anmelden starten* in
-Bitwarden schreibt dieselbe Datei und darf angehakt bleiben.
+The script sets up the autostart; Bitwarden's *start on login* switch writes
+the same file and can stay checked.
 
-Danach prüfen: `ssh-add -l` muss die Keys aus dem Tresor zeigen.
-`./install.sh status` meldet, ob Socket und Config-Eintrag stehen.
+Then check: `ssh-add -l` must show the keys from the vault.
+`./install.sh status` reports whether socket and config entry are in place.
 
-## Fremde Widgets aktualisieren
+## Updating third-party widgets
 
-Die drei Widget-Repos liegen **vendored** in `widgets/` — also als normale
-Dateien ohne eigenes `.git`, damit ein einfacher Clone alles enthält. Die
-Upstream-URLs stehen in `widgets/upstream.tsv`.
+The three widget repos are **vendored** in `widgets/` — i.e. as normal files
+without their own `.git`, so a plain clone contains everything. The upstream
+URLs are in `widgets/upstream.tsv`.
 
-Beim Start fragt das Script, ob es frische Stände von Upstream ziehen soll
-(Default: nein). Mit `--update-widgets` gleich ohne Rückfrage. Die neuen
-Dateien landen im Working Tree — also danach `git status` prüfen und
-committen, wenn es passt.
+`--update-widgets` pulls fresh states from upstream before installing
+(default: off). The new files land in the working tree — so check
+`git status` afterwards and commit if it looks right.
 
-## Nicht im Repo
+## Not in the repo
 
-* **Icon-Themes** (Tela-black ~107 MB, Flat-Remix ~1.8 GB) kommen aus dem
-  AUR statt als Blob ins Repo. Flat-Remix ist aktuell nicht in Benutzung und
-  wird nicht mitinstalliert.
-* **Miku-Cursor** via AUR (`miku-cursor-theme`).
+* **Icon themes** (Tela-black ~107 MB, Flat-Remix ~1.8 GB) come from the AUR
+  instead of a blob in the repo. Flat-Remix is currently not in use and isn't
+  installed.
+* **Miku cursor** via AUR (`miku-cursor-theme`).
+* **Wallpaper videos** (`wallpapers/Dynamic/`) — too big for git.
+* Everything machine-specific: Wi-Fi profiles, accounts, caches, `kwalletrc`.
 
-Der aktive Cursor `volantes_light_cursors` liegt dagegen fertig im Repo
-(2,8 MB): dessen AUR-Build rendert die Cursor mit Inkscape und stirbt ohne
-D-Bus-Session an einem `Gio::DBus::Error`.
-* Alles Maschinenspezifische: WLAN-Profile, Konten, Caches, `kwalletrc`.
+The active cursor `volantes_light_cursors`, on the other hand, ships
+pre-rendered in the repo (2.8 MB): its AUR build renders the cursors with
+Inkscape and dies without a D-Bus session on a `Gio::DBus::Error`.
 
-## Geplant
+## Planned
 
-Wallpaper-/Config-/Theme-Switcher mit [Quickshell](https://quickshell.outfoxxed.me/).
-Noch offen, deshalb bisher keine Struktur im Repo dafür — nur als Merkposten
-hier.
+Wallpaper/config/theme switcher with [Quickshell](https://quickshell.outfoxxed.me/).
+Still open, so no structure for it in the repo yet — just a reminder here.
 
-## Manuell nach dem ersten Lauf
+## By hand after the first run
 
-* Einmal ab- und wieder anmelden — Farbschema, Cursor und Fensterdeko
-  greifen erst dann vollständig.
-* Wetter-Widget: Standort in den Widget-Einstellungen setzen.
-* NordVPN, Bitwarden, Spotify & Co. wollen einen Login.
+* Log out and back in once — colour scheme, cursor and window decoration
+  only fully apply then.
+* Weather widget: set the location in the widget settings.
+* NordVPN, Bitwarden, Spotify & co. want a login.

@@ -1,0 +1,80 @@
+// Short greeting for every new shell (config.fish) — a shark next to seven lines of system info.
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+    "logo": {
+        "type": "file",
+        "source": "~/.config/fastfetch/shark.txt",
+        "color": {
+            "1": "38;2;170;35;0",
+            "2": "38;2;220;65;0",
+            "3": "38;2;255;100;15",
+            "4": "38;2;255;140;45"
+        },
+        "padding": {
+            "left": 1,
+            "right": 3
+        }
+    },
+    "display": {
+        "separator": "",
+        "color": {
+            "keys": "38;2;255;110;20",
+            "title": "38;2;255;150;40"
+        },
+        "percent": {
+            "type": [
+                "num"
+            ],
+            "color": {
+                "green": "38;2;255;110;20",
+                "yellow": "38;2;255;110;20",
+                "red": "38;2;255;110;20"
+            }
+        },
+        "size": {
+            "binaryPrefix": "iec",
+            "ndigits": 1
+        },
+        "key": {
+            "width": 11
+        }
+    },
+    "modules": [
+        {
+            "type": "title",
+            "format": "{user-name-colored}{at-symbol-colored}{host-name-colored}",
+            "key": " user"
+        },
+        {
+            "type": "cpu",
+            "format": "{name} {#38;2;140;70;30}·{#} {cores-logical} threads",
+            "key": " cpu"
+        },
+        {
+            "type": "kernel",
+            "format": "{release}",
+            "key": " kernel"
+        },
+        {
+            "type": "uptime",
+            "format": "{?days}{days}d {?}{hours}h {minutes}m",
+            "key": " uptime"
+        },
+        {
+            "type": "packages",
+            "format": "{pacman} {#38;2;140;70;30}pacman",
+            "key": " pkgs"
+        },
+        {
+            "type": "memory",
+            "format": "{used} {#38;2;140;70;30}/{#} {total} {#38;2;140;70;30}·{#} {percentage}",
+            "key": " ram"
+        },
+        {
+            "type": "disk",
+            "folders": "/",
+            "format": "{size-used} {#38;2;140;70;30}/{#} {size-total} {#38;2;140;70;30}·{#} {size-percentage}",
+            "key": " disk"
+        }
+    ]
+}
