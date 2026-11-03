@@ -206,6 +206,10 @@ COPIES=(
     # RGB presets for the app menu/KRunner ("rgb").
     "config/applications/sencium-rgb-magma.desktop|.local/share/applications/sencium-rgb-magma.desktop"
     "config/applications/sencium-rgb-off.desktop|.local/share/applications/sencium-rgb-off.desktop"
+    # Helium's own icon fills the whole 256 px, the Tela icons around it in the
+    # panel only about 208 — this copy has the same margin. Tela has no Helium
+    # icon, so the lookup falls through to hicolor, and ~/.local comes first.
+    "icons/helium-browser.png|.local/share/icons/hicolor/256x256/apps/helium-browser.png"
 )
 
 # Bitwarden Desktop ships its own SSH agent. The socket path is fixed, but
@@ -280,9 +284,9 @@ current_activity() {
 # each machine. So `save` leaves out every applet of the desktop containments
 # (plugin org.kde.plasma.folder or org.kde.desktop) and their positions; the
 # panel stays untouched.
-# Same for the desktops' wallpaper settings: which video is playing gets
-# rolled anew by bin/sencium-wallpaper at every login — in the repo it would
-# just be constant noise in the diff.
+# Same for the desktops' wallpaper settings: which video is playing is picked
+# by hand with bin/sencium-wallpaper — in the repo it would just be noise in
+# the diff.
 # Two passes over the same input: first collect the desktop IDs, then filter.
 strip_desktop_state() {
     local in; in="$(cat; printf x)"; in="${in%x}"
@@ -851,6 +855,10 @@ deploy_copies() {
             ok "$target"; note "Config set: $target"
             case "$(basename "$target")" in
                 kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
+                helium-browser.png)
+                    # Plasma would keep drawing the old one from its icon cache.
+                    rm -f "$HOME/.cache/icon-cache.kcache"
+                    NEEDS_PLASMA_RESTART=1 ;;
                 kglobalshortcutsrc)
                     # kglobalaccel keeps shortcuts in memory the way plasmashell
                     # keeps panels — without a restart e.g. Meta+V (clipboard
@@ -920,6 +928,7 @@ install_sddm_theme() {
 Current=$SDDM_THEME
 
 [General]
+Numlock=on
 InputMethod=qtvirtualkeyboard
 GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeyboard"
     if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
@@ -930,6 +939,23 @@ GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeybo
         ok "$conf"; note "SDDM theme activated: $SDDM_THEME"
     else
         err "$conf could not be written"
+    fi
+
+    # --- NumLock on the login screen ---
+    # Numlock=on above only reaches an X11 greeter. Here the greeter runs on
+    # kwin_wayland (cachyos-kde-settings), and KWin takes NumLock from the
+    # kcminputrc of whoever runs it — for the greeter that's the sddm user.
+    local numrc="/var/lib/sddm/.config/kcminputrc"
+    if (( DRY_RUN )); then
+        info "dry-run: NumLock on at the login screen"
+    elif sudo grep -qx "NumLock=0" "$numrc" 2>/dev/null; then
+        skip "NumLock at the login screen already on"
+    elif sudo install -d -o sddm -g sddm "$(dirname "$numrc")" \
+         && sudo kwriteconfig6 --file "$numrc" --group Keyboard --key NumLock 0 \
+         && sudo chown sddm:sddm "$numrc"; then
+        ok "NumLock on at the login screen"; note "NumLock on at the login screen"
+    else
+        warn "NumLock at the login screen could not be set"
     fi
 
     # --- Switch the display manager ---
@@ -971,6 +997,8 @@ RGB_UNIT="/etc/systemd/system/sencium-rgbd.service"
 RGB_FILES=(sencium-rgbd openrgb_sdk.py)
 # See the comment in the rules file: keeps keystrokes away from the session.
 RGB_UDEV="/etc/udev/rules.d/72-sencium-keyboard-privacy.rules"
+# See the comment in the unit: sets the devices up again after suspend.
+RGB_RESUME_UNIT="/etc/systemd/system/sencium-rgb-resume.service"
 
 install_rgb() {
     step "RGB (OpenRGB + sencium-rgbd)"
@@ -1000,6 +1028,16 @@ install_rgb() {
             err "$RGB_UNIT could not be written"; return
         fi
     fi
+    if ! cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_RESUME_UNIT")" "$RGB_RESUME_UNIT"; then
+        if (( DRY_RUN )); then
+            info "dry-run: $(basename "$RGB_RESUME_UNIT") → $RGB_RESUME_UNIT"
+        elif sudo install -m 644 "$SENCIUM_DIR/rgb/$(basename "$RGB_RESUME_UNIT")" "$RGB_RESUME_UNIT"; then
+            ok "$(basename "$RGB_RESUME_UNIT")"; changed=1
+            sudo systemctl daemon-reload
+        else
+            err "$RGB_RESUME_UNIT could not be written"; return
+        fi
+    fi
     if ! cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_UDEV")" "$RGB_UDEV"; then
         if (( DRY_RUN )); then
             info "dry-run: $(basename "$RGB_UDEV") → /etc/udev/rules.d"
@@ -1025,6 +1063,14 @@ install_rgb() {
             err "$unit could not be started — see: journalctl -u $unit"
         fi
     done
+    # Only enable, no --now: starting it would just restart OpenRGB right away.
+    if ! systemctl is-enabled --quiet sencium-rgb-resume.service; then
+        if sudo systemctl enable sencium-rgb-resume.service &>/dev/null; then
+            ok "sencium-rgb-resume.service enabled"; note "Enabled sencium-rgb-resume.service"
+        else
+            err "sencium-rgb-resume.service could not be enabled"
+        fi
+    fi
     if (( changed )) && systemctl is-active --quiet sencium-rgbd.service; then
         sudo systemctl restart sencium-rgbd.service && ok "sencium-rgbd restarted with the new version"
     fi
@@ -1225,7 +1271,9 @@ apply_wallpaper() {
     # Which wallpaper plays is deliberately not in the repo (see
     # strip_desktop_state): bin/sencium-wallpaper picks a video from
     # wallpapers/Dynamic/ for every screen, or an image from
-    # wallpapers/Static/ if there are no videos. At login the autostart does it.
+    # wallpapers/Static/ if there are no videos. Here and in the autostart
+    # --keep only sets something if the desktops have nothing, so only
+    # "Shuffle Wallpaper" ever changes what is playing.
     local tool="$SENCIUM_DIR/bin/sencium-wallpaper" out line
     [[ -x "$tool" ]] || { warn "bin/sencium-wallpaper missing from the repo"; return; }
     if ! plasmashell_running; then
@@ -1233,11 +1281,11 @@ apply_wallpaper() {
         return
     fi
     if (( DRY_RUN )); then
-        "$tool" --dry-run 2>&1 | while IFS= read -r out; do info "dry-run: $out"; done
+        "$tool" --keep --dry-run 2>&1 | while IFS= read -r out; do info "dry-run: $out"; done
         return
     fi
     # --wait: plasmashell may still be starting up right after restart_plasma.
-    if out="$("$tool" --wait 2>&1)"; then
+    if out="$("$tool" --keep --wait 2>&1)"; then
         while IFS= read -r line; do ok "$line"; done <<< "$out"
     else
         warn "wallpaper not set: $(printf '%s' "$out" | tail -1)"
@@ -1568,7 +1616,7 @@ mode_status() {
         tmp="$(mktemp)"; rendered "$src" "$target" > "$tmp"
         # Desktop widgets and wallpapers are machine-local (see
         # strip_desktop_state) — compare with them filtered out, otherwise
-        # every login's freshly rolled wallpaper would show up as drift.
+        # every shuffled wallpaper would show up as drift.
         if [[ "$target" == .config/plasma-org.kde.plasma.desktop-appletsrc ]]; then
             if cmp -s "$tmp" <(strip_desktop_state < "$dst" 2>/dev/null); then
                 ok "$target"; else warn "$target differs"; fi
@@ -1631,6 +1679,8 @@ mode_status() {
             && ok "font installed" || warn "font missing / differs"
         grep -qx "Current=$SDDM_THEME" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
             && ok "theme selected" || warn "theme not selected (Current=)"
+        grep -qx "Numlock=on" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
+            && ok "NumLock on" || warn "NumLock not set (Numlock=)"
     fi
     if [[ -L /etc/systemd/system/display-manager.service ]] \
        && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == "sddm.service" ]]; then
@@ -1660,6 +1710,9 @@ mode_status() {
             && ok "unit installed" || warn "sencium-rgbd.service missing / differs"
         cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_UDEV")" "$RGB_UDEV" \
             && ok "keyboard privacy rule installed" || warn "$(basename "$RGB_UDEV") missing / differs"
+        cmp -s "$SENCIUM_DIR/rgb/$(basename "$RGB_RESUME_UNIT")" "$RGB_RESUME_UNIT" \
+            && systemctl is-enabled --quiet sencium-rgb-resume.service \
+            && ok "restart after suspend set up" || warn "sencium-rgb-resume.service missing / not enabled"
         for f in openrgb.service sencium-rgbd.service; do
             systemctl is-active --quiet "$f" && ok "$f running" || warn "$f not running"
         done

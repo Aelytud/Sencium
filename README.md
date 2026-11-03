@@ -194,9 +194,11 @@ Spotify). Pull the current state from the system into the repo:
 
 ### Random wallpaper
 
-Which wallpaper plays is not in the repo — `bin/sencium-wallpaper` rolls it
-anew at every login (autostart): one video from `wallpapers/Dynamic/` via
-*Smart Video Wallpaper Reborn*, looping, the same on every screen.
+Which wallpaper plays is not in the repo — `bin/sencium-wallpaper` picks it:
+one video from `wallpapers/Dynamic/` via *Smart Video Wallpaper Reborn*,
+looping, the same on every screen. It only changes by hand. Reboots, logins and
+`install.sh` keep it; they only set one if a screen has none of the videos
+(`--keep`), for example on a fresh install.
 
 * Whatever is playing right now doesn't come up again straight away.
 * The pick is drawn from the half of the videos that have gone longest
@@ -210,8 +212,17 @@ terminal (`-n` only shows what it would pick).
 
 `wallpapers/Dynamic/` is not in the repo (`.gitignore`) — the videos are too
 big for git and have to be copied there by hand on a new machine. `save`
-leaves out the desktops' wallpaper settings, otherwise every login would put
+leaves out the desktops' wallpaper settings, otherwise every shuffle would put
 a different video into the diff.
+
+### NumLock
+
+NumLock is on from the login screen onwards. The session takes it from
+`kcminputrc` (`[Keyboard] NumLock=0`). The login screen is a separate KWin
+running as the `sddm` user, so `install.sh` sets the same key in
+`/var/lib/sddm/.config/kcminputrc`, plus `Numlock=on` in the SDDM config for an
+X11 greeter. A running session doesn't pick up a change to the key: it takes
+effect at the next login.
 
 ### RGB
 
@@ -239,6 +250,13 @@ runs as root and doesn't need it. The service may only talk to localhost, uses n
 key's position and stores nothing. It runs from a root-owned copy under
 `/usr/local/lib/sencium/rgb`, so nothing in your home can change its code;
 `install.sh` updates that copy when the repo changes.
+
+Suspend resets the USB devices, and they drop out of direct mode while OpenRGB
+keeps sending them colours. So `rgb/sencium-rgb-resume.service` restarts OpenRGB
+after every wake-up — the lights are back after the same 10 to 20 seconds of
+device detection as at boot. In OpenRGB's log, `recv_select failed receiving
+magic` is harmless: it only means a client disconnected, as `sencium-rgbd` does
+while the device list is still growing.
 
 The Commander Core can't tell which fans are attached, so the effect sets all
 six fan headers to the maximum of 34 LEDs: fans with fewer LEDs just use the

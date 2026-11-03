@@ -1,0 +1,13 @@
+[Unit]
+Description=Restart OpenRGB after suspend, so every RGB device is set up again
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+# Suspend resets the USB devices and they drop out of direct mode, while
+# OpenRGB and sencium-rgbd keep sending colours nobody listens to. A restart
+# runs the same setup as at boot; sencium-rgbd notices and reconnects.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart openrgb.service
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

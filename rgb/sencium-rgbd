@@ -423,7 +423,7 @@ def main():
         # OpenRGB may still be detecting devices when we connect: look again
         # now and then and start over if the list has grown.
         if client is not None and now >= recheck_at:
-            recheck_at = now + 15
+            recheck_at = now + 5
             try:
                 if client.controller_count() != known:
                     log("device list changed — reconnecting")

@@ -19,6 +19,9 @@ Not covered by this:
 - The themes under themes/ and the wallpapers under wallpapers/ belong to
   their respective authors.
 
+- icons/helium-browser.png is the logo of the Helium browser
+  (https://helium.computer), only given a wider margin.
+
 - themes/cursors/volantes_light_cursors is by varlesh (GPL-2.0,
   https://github.com/varlesh/volantes-cursors) and is shipped pre-rendered,
   because the AUR build fails without a D-Bus session.

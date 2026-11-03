@@ -14,9 +14,14 @@ Smart Video Wallpaper Reborn plugin — the one video on every screen, looping.
 If the folder holds no videos, random images from wallpapers/Static/ are used
 instead (Plasma's image plugin).
 
+The video only changes when asked to, by running this without --keep ("Shuffle
+Wallpaper" in the app menu). Boots, logins and install.sh all use --keep.
+
 Usage: sencium-wallpaper            shuffle
        sencium-wallpaper --dry-run  only show the pick
-       sencium-wallpaper --wait     at login: wait for plasmashell
+       sencium-wallpaper --wait     wait for plasmashell
+       sencium-wallpaper --keep     keep what is playing; only sets something
+                                    if a screen has none of the videos
 """
 
 import json
@@ -143,6 +148,7 @@ def main():
     args = sys.argv[1:]
     dry = "--dry-run" in args or "-n" in args
     wait = "--wait" in args
+    keep = "--keep" in args
 
     def files(folder, exts):
         if not folder.is_dir():
@@ -175,8 +181,15 @@ def main():
         sys.exit("plasmashell not reachable — is a Plasma session running?")
 
     history = load_history()
-    current = {cur for _, cur in scr if cur}
-    chosen = pick(pool, 1, current, history)
+    playing = {cur for _, cur in scr}
+    if keep and len(playing) == 1 and playing <= set(pool):
+        print(f"all {len(scr)} screens: keeping {Path(next(iter(playing))).name}")
+        return
+
+    # --keep but nothing usable on the screens (install.sh replaced the panel
+    # config, a new screen): back to the last pick instead of a new one.
+    last = [p for p in history if p in pool][-1:] if keep else []
+    chosen = last or pick(pool, 1, playing - {""}, history)
     assignment = {idx: chosen[0] for idx, _ in scr}
 
     print(f"all {len(assignment)} screens: {Path(chosen[0]).name}")

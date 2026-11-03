@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Shuffle Wallpaper
-Comment=Pick a new random wallpaper for every screen at login
-Exec=__SENCIUM_DIR__/bin/sencium-wallpaper --wait
+Name=Restore Wallpaper
+Comment=Set a wallpaper on screens that have none, keep everything else
+Exec=__SENCIUM_DIR__/bin/sencium-wallpaper --wait --keep
 Icon=preferences-desktop-wallpaper
 Terminal=false
 NoDisplay=true

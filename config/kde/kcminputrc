@@ -1,3 +1,6 @@
+[Keyboard]
+NumLock=0
+
 [Libinput][10248][262][ASUF1205:00 2808:0106 Mouse]
 PointerAccelerationProfile=1
 
