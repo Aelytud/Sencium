@@ -54,6 +54,26 @@ ShellRoot {
     property string searchQuery: ""
     property bool searchFocused: false
     property bool privateMode: Quickshell.env("SENCIUM_WALLPAPER_PRIVATE") === "1"
+
+    // Apply animations (shaders/*.frag). Each apply picks one at random, never
+    // the one used last time; the last one is remembered across launches.
+    readonly property var applyAnimations: ["slantreveal", "ripple", "dots", "scan", "tiles"]
+    property string applyAnimation: "slantreveal"
+    readonly property string lastAnimFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
+                                           + "/sencium/last-apply-animation"
+
+    FileView {
+        id: lastAnim
+        path: root.lastAnimFile
+        printErrors: false
+    }
+
+    function pickApplyAnimation() {
+        const last = lastAnim.loaded ? lastAnim.text().trim() : ""
+        const pool = applyAnimations.filter(a => a !== last)
+        applyAnimation = pool[Math.floor(Math.random() * pool.length)]
+        lastAnim.setText(applyAnimation + "\n")
+    }
     property bool launchWindowOpen: true
     property bool loaded: false
     property bool closing: false
@@ -291,6 +311,7 @@ ShellRoot {
             return
         }
 
+        pickApplyAnimation()
         applying = true
         applySequence.start()
     }
@@ -419,7 +440,7 @@ ShellRoot {
 
     // Apply:
     // 1) start the backend right away while the tiles part and the scrim goes
-    // 2) the new wallpaper opens in slanted strips (shaders/slantreveal.frag)
+    // 2) the new wallpaper is revealed by a random apply animation (shaders/)
     // 3) our cover fades into the real wallpaper underneath
     SequentialAnimation {
         id: applySequence
@@ -525,7 +546,7 @@ ShellRoot {
             property real aspect: width / Math.max(1, height)
             property real time: root.applyPhase
 
-            fragmentShader: Qt.resolvedUrl("shaders/slantreveal.frag.qsb")
+            fragmentShader: Qt.resolvedUrl("shaders/" + root.applyAnimation + ".frag.qsb")
         }
     }
 

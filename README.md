@@ -240,6 +240,9 @@ is marked *Current*.
   screen, *Both* means all three. The choice is remembered as the default
   (`~/.local/state/sencium/switcher-target`) and can be changed any time.
 * Click selects, **double-click applies and closes**.
+* Applying plays one of five reveal animations (`shaders/`: slanted strips,
+  ripple, dot matrix, scan line, tiles), picked at random and never the same
+  twice in a row.
 
 | Key | Effect |
 | --- | --- |
