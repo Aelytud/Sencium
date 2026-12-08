@@ -52,6 +52,7 @@ CHANGED=()          # what this run actually changed
 ERRORS=0            # real errors -> exit code 1, so the run can be scripted
 NEEDS_PLASMA_RESTART=0
 PLASMA_STOPPED=0    # plasmashell was stopped for writing -> must come back
+PREV_WALLPAPER=""   # desktop wallpaper before that stop, restored afterwards
 NEEDS_RELOGIN=0
 NEEDS_REBOOT=0      # e.g. after switching the login manager
 STEP_NUM=0
@@ -536,6 +537,9 @@ stop_plasmashell() {
     (( PLASMA_STOPPED || DRY_RUN )) && return 0
     plasmashell_running || return 0
 
+    # The new appletsrc carries no wallpaper (strip_desktop_state), so remember
+    # what is playing now; apply_wallpaper puts it back afterwards.
+    PREV_WALLPAPER="$("$SENCIUM_DIR/bin/sencium-wallpaper" current 2>/dev/null)" || PREV_WALLPAPER=""
     info "stopping plasmashell before writing the panel config"
     kquitapp6 plasmashell &>/dev/null || killall plasmashell &>/dev/null
     # Only once the process is gone is its last write done as well — writing
@@ -1467,6 +1471,12 @@ install_rgb() {
         skip "OpenRGB not installed"; return
     fi
 
+    # With --skip-packages there is no sudo ticket yet; sudo can still ask,
+    # but only with a terminal to ask on.
+    if ! (( DRY_RUN )) && ! sudo -n true 2>/dev/null && ! [[ -t 0 ]]; then
+        warn "RGB needs sudo — run ./install.sh from a terminal"; return
+    fi
+
     local f changed=0
     for f in "${RGB_FILES[@]}"; do
         cmp -s "$SENCIUM_DIR/rgb/$f" "$RGB_LIB/$f" && continue
@@ -1814,6 +1824,22 @@ apply_wallpaper() {
         "$tool" --keep --dry-run 2>&1 | while IFS= read -r out; do info "dry-run: $out"; done
         return
     fi
+    # Put back what was playing before plasmashell was stopped for the panel
+    # config — otherwise --keep below would find empty desktops and pick one.
+    if [[ -n "${PREV_WALLPAPER:-}" && -f "$PREV_WALLPAPER" ]]; then
+        local try restored=0
+        for try in {1..20}; do
+            "$tool" set "$PREV_WALLPAPER" --desktop &>/dev/null && { restored=1; break; }
+            sleep 0.5
+        done
+        if (( restored )); then
+            ok "desktop: kept $(basename "$PREV_WALLPAPER")"
+            PREV_WALLPAPER=""
+        else
+            warn "could not restore $(basename "$PREV_WALLPAPER")"
+        fi
+    fi
+
     # --wait: plasmashell may still be starting up right after restart_plasma.
     if out="$("$tool" --keep --wait 2>&1)"; then
         while IFS= read -r line; do ok "$line"; done <<< "$out"
@@ -2417,10 +2443,10 @@ mode_setup() {
     # to it via D-Bus): deploy_copies stops it when panels are involved.
     restart_plasma
     if ! (( SKIP_CONFIGS )); then
-        # The only step that needs root — without the package step there's no
-        # sudo ticket, so the login screen is left out too.
+        # These need root. Without the package step there's no sudo ticket:
+        # the login screen is left out then, RGB asks for the password itself.
         (( SKIP_PACKAGES )) || install_login_screen
-        (( SKIP_PACKAGES )) || install_rgb
+        install_rgb
         apply_wallpaper
         setup_ssh_agent
         setup_helium_profile
