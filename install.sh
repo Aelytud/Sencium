@@ -430,6 +430,11 @@ rendered() {
         tmp="$(substitute "$repo_file" "__SENCIUM_DIR__" "$SENCIUM_DIR"; printf x)"; tmp="${tmp%x}"
         [[ -n "$activity" ]] && tmp="${tmp//__SENCIUM_ACTIVITY__/$activity}"
     else
+        # Binary files (icons) can't pass through a variable — bash drops NUL bytes.
+        case "$target" in
+            .config/plasma-org.kde.plasma.desktop-appletsrc|.config/plasmashellrc|.config/kglobalshortcutsrc) ;;
+            *) cat "$repo_file"; return ;;
+        esac
         tmp="$(cat "$repo_file"; printf x)"; tmp="${tmp%x}"
     fi
     shortcut="$(setting ai_shortcut)"
