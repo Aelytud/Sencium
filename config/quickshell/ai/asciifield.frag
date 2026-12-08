@@ -65,7 +65,7 @@ void main() {
     vec2 dv = (cuv - ubuf.center) * vec2(aspect, 1.0);
     float d = length(dv * vec2(0.8, 1.6));
     float mask = smoothstep(0.18, 0.42, d) * (1.0 - smoothstep(0.9, 1.6, d));
-    v *= mask * (0.55 + 0.45 * ubuf.energy);
+    v *= mask * (0.5 + 0.3 * ubuf.energy);
 
     // Answer landed: a ring of dense glyphs runs outwards
     float r = ubuf.pulse * 1.7;
@@ -81,8 +81,8 @@ void main() {
     float on = glyph(glyphFor(v), local);
 
     // A few cells flicker in the accent colour
-    float flick = step(0.993 - ubuf.energy * 0.012, hash(cell + floor(ubuf.time * 6.0)));
+    float flick = step(0.996 - ubuf.energy * 0.004, hash(cell + floor(ubuf.time * 6.0)));
     vec3 col = mix(ubuf.fg.rgb, ubuf.accent.rgb, max(flick, ring * 0.6));
-    float alpha = on * clamp(0.25 + v * 0.75, 0.0, 1.0) * (0.35 + 0.65 * max(flick, ring));
+    float alpha = on * clamp(0.2 + v * 0.6, 0.0, 1.0) * (0.3 + 0.7 * max(flick, ring));
     fragColor = vec4(col * alpha, alpha) * ubuf.qt_Opacity;
 }

@@ -5,8 +5,8 @@
 //
 // The screen behind it turns into a field of ASCII glyphs (asciifield.frag)
 // that speeds up while the AI works and sends a ring out when the answer
-// lands. The ASK logo decodes itself on open, a spinning ASCII donut stands in
-// for "thinking", and streamed text resolves out of glyph noise.
+// lands. A spinning ASCII donut stands in for "thinking", and streamed text
+// resolves out of glyph noise.
 //
 // Start: sencium-switcher ai   (Copilot key / F23, or ai_shortcut in install.conf)
 //
@@ -77,6 +77,7 @@ ShellRoot {
     property int pickIdx: 0
     property string flash: ""               // short confirmation in the footer
 
+    readonly property string dots: ["·  ", "·· ", "···", " ··", "  ·", "   "][Math.floor(clock * 6) % 6]
     readonly property bool expanded: busy || answer.length > 0 || errorText.length > 0 || picking
 
     // --- Animation drivers ---------------------------------------------------
@@ -87,7 +88,8 @@ ShellRoot {
     property real opened: 0                 // intro, 0 -> 1
 
     Behavior on energy { NumberAnimation { duration: 900; easing.type: Easing.InOutCubic } }
-    NumberAnimation on opened { from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
+    NumberAnimation on opened { from: 0; to: 1; duration: 600; easing.type: Easing.OutCubic }
+    Component.onCompleted: pulseAnim.start()      // the field boots with a ring
     NumberAnimation { id: pulseAnim; target: root; property: "pulse"; from: 0.001; to: 1; duration: 1300; easing.type: Easing.OutCubic }
     NumberAnimation { id: glitchAnim; target: root; property: "glitch"; from: 1; to: 0; duration: 380; easing.type: Easing.OutQuad }
 
@@ -116,10 +118,32 @@ ShellRoot {
         for (let i = cut; i < text.length; i++) {
             const c = text.charAt(i)
             const depth = (i - cut) / Math.max(1, n)
-            tail += (c === "\n" || c === " " || Math.random() > depth) ? c : noiseChar()
+            tail += (c === "\n" || c === " " || c === "`" || Math.random() > depth) ? c : noiseChar()
         }
         return text.slice(0, cut) + tail
     }
+
+    // Split an answer into paragraphs and fenced code blocks. An unclosed
+    // fence (still streaming) runs to the end.
+    function toBlocks(text) {
+        const out = []
+        const re = /```([\w+-]*)[^\n]*\n?([\s\S]*?)(?:```|$)/g
+        let last = 0
+        let m
+        const prose = chunk => chunk.split(/\n\s*\n/).forEach(par => {
+            if (par.trim()) out.push({ code: false, lang: "", text: par.trim() })
+        })
+        while ((m = re.exec(text)) !== null) {
+            if (m.index === re.lastIndex) { re.lastIndex++; continue }
+            prose(text.slice(last, m.index))
+            out.push({ code: true, lang: m[1] || "", text: m[2].replace(/\n$/, "") })
+            last = re.lastIndex
+        }
+        prose(text.slice(last))
+        return out
+    }
+
+    readonly property var answerBlocks: toBlocks(busy ? shownAnswer : answer)
 
     // --- Backend -------------------------------------------------------------
     Process {
@@ -185,6 +209,7 @@ ShellRoot {
         if ((!text && !images.length) || busy) return
         question = text || "What is this?"
         answer = ""
+        shownAnswer = ""
         errorText = ""
         step = ""
         if (text && asked[asked.length - 1] !== text) asked = asked.concat([text])
@@ -290,7 +315,7 @@ ShellRoot {
     property real donutB: 0
 
     function renderDonut() {
-        const W = 54, H = 20
+        const W = 44, H = 15
         const out = new Array(W * H).fill(" ")
         const zb = new Array(W * H).fill(0)
         const cA = Math.cos(donutA), sA = Math.sin(donutA)
@@ -303,8 +328,8 @@ ShellRoot {
                 const h = ct + 2
                 const D = 1 / (sp * h * sA + st * cA + 5)
                 const t = sp * h * cA - st * sA
-                const x = Math.floor(W / 2 + 30 * D * (cp * h * cB - t * sB))
-                const y = Math.floor(H / 2 + 12 * D * (cp * h * sB + t * cB))
+                const x = Math.floor(W / 2 + 24 * D * (cp * h * cB - t * sB))
+                const y = Math.floor(H / 2 + 9 * D * (cp * h * sB + t * cB))
                 const o = x + W * y
                 const L = Math.floor(8 * ((st * sA - sp * ct * cA) * cB - sp * ct * sA - st * cA - cp * ct * sB))
                 if (y >= 0 && y < H && x >= 0 && x < W && D > zb[o]) {
@@ -328,42 +353,6 @@ ShellRoot {
             root.donutB += 0.035
             root.renderDonut()
         }
-    }
-
-    // --- Logo that decodes itself on open ---------------------------------
-    readonly property string logoArt:
-          " █████╗ ███████╗██╗  ██╗\n"
-        + "██╔══██╗██╔════╝██║ ██╔╝\n"
-        + "███████║███████╗█████╔╝ \n"
-        + "██╔══██║╚════██║██╔═██╗ \n"
-        + "██║  ██║███████║██║  ██╗\n"
-        + "╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"
-    property string logo: ""
-    property real logoT: 0
-
-    NumberAnimation on logoT { from: 0; to: 1; duration: 1100; easing.type: Easing.Linear }
-
-    Timer {
-        interval: 33
-        repeat: true
-        running: root.logoT < 1 || root.glitch > 0.05
-        triggeredOnStart: true
-        onTriggered: {
-            const art = root.logoArt
-            let s = ""
-            let col = 0
-            for (let i = 0; i < art.length; i++) {
-                const c = art.charAt(i)
-                if (c === "\n") { s += c; col = 0; continue }
-                // columns settle left to right; a glitch scrambles a few again
-                const settled = root.logoT * 1.3 - col / 26 > Math.random() * 0.3
-                const glitched = Math.random() < root.glitch * 0.25
-                s += (c === " " || (settled && !glitched)) ? c : root.noiseChar()
-                col++
-            }
-            root.logo = s
-        }
-        onRunningChanged: if (!running) root.logo = root.logoArt
     }
 
     // Streamed answer with a noisy tail
@@ -409,62 +398,36 @@ ShellRoot {
 
         MouseArea { anchors.fill: parent; onClicked: Qt.quit() }
 
-        // Logo
-        Text {
-            id: logoText
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: bar.top
-            anchors.bottomMargin: 26
-            text: root.logo
-            color: root.tFg
-            font.family: root.mono
-            font.pixelSize: 13
-            lineHeight: 0.95
-            horizontalAlignment: Text.AlignHCenter
-            opacity: root.opened
-
-            // red ghost copy that jumps sideways during a glitch
-            Text {
-                x: root.glitch > 0.05 ? (Math.random() - 0.3) * 14 * root.glitch : 0
-                text: logoText.text
-                color: root.tRed
-                font: logoText.font
-                lineHeight: logoText.lineHeight
-                horizontalAlignment: Text.AlignHCenter
-                opacity: root.glitch * 0.8
-                z: -1
+        // Corner ticks just outside the bar
+        Repeater {
+            model: 4
+            Item {
+                id: tick
+                required property int index
+                readonly property bool atRight: index % 2 === 1
+                readonly property bool atBottom: index >= 2
+                readonly property int len: 12
+                x: atRight ? bar.x + bar.width + 5 - len : bar.x - 5
+                y: atBottom ? bar.y + bar.height + 5 - len : bar.y - 5
+                width: len; height: len
+                opacity: root.opened
+                Rectangle { width: tick.len; height: 1; y: tick.atBottom ? tick.len - 1 : 0; color: root.busy ? root.tRed : root.tFg }
+                Rectangle { width: 1; height: tick.len; x: tick.atRight ? tick.len - 1 : 0; color: root.busy ? root.tRed : root.tFg }
             }
         }
 
         Rectangle {
             id: bar
-            readonly property real jitter: root.glitch > 0.05 ? (Math.random() - 0.5) * 10 * root.glitch : 0
-            x: Math.round((parent.width - width) / 2 + jitter)
-            y: Math.round(parent.height * 0.3) + (1 - root.opened) * 24
+            x: Math.round((parent.width - width) / 2)
+            y: Math.round(parent.height * 0.3) + (1 - root.opened) * 16
             width: Math.min(parent.width - 80, 780)
             height: column.height
-            radius: 4
             color: root.tBg
             border.width: 1
-            border.color: root.glitch > 0.3 ? root.tRed : (root.busy ? Qt.rgba(root.tFg.r, root.tFg.g, root.tFg.b, 0.5) : root.tLine)
+            border.color: root.glitch > 0.5 ? root.tRed : root.tLine
             clip: true
             opacity: root.opened
             MouseArea { anchors.fill: parent; onClicked: input.forceActiveFocus() }
-
-            // Scan line sweeping across the bar while working
-            Rectangle {
-                visible: root.busy
-                width: 120
-                height: parent.height
-                opacity: 0.08
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: "transparent" }
-                    GradientStop { position: 0.5; color: root.tFg }
-                    GradientStop { position: 1; color: "transparent" }
-                }
-                x: ((root.clock * 520) % (bar.width + 240)) - 120
-            }
 
             Column {
                 id: column
@@ -497,12 +460,12 @@ ShellRoot {
                         focus: true
                         color: root.tFg
                         font.family: root.mono
-                        font.pixelSize: 17
+                        font.pixelSize: 16
                         wrapMode: TextEdit.Wrap
                         selectionColor: root.tFg
                         selectedTextColor: root.tBg
                         cursorDelegate: Rectangle {
-                            width: 9
+                            width: 8
                             color: root.tRed
                             visible: input.activeFocus
                             opacity: Math.floor(root.clock * 2) % 2 === 0 ? 1 : 0.15
@@ -510,8 +473,9 @@ ShellRoot {
                         Component.onCompleted: forceActiveFocus()
 
                         Text {
+                            x: 14
                             visible: !input.text
-                            text: root.answer || root.busy ? "follow up_" : "ask anything_"
+                            text: root.answer || root.busy ? "Follow up" : "Ask anything"
                             color: root.tMuted
                             font: input.font
                         }
@@ -629,14 +593,14 @@ ShellRoot {
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         text: root.donut
                                         color: root.tFg
+                                        opacity: 0.75
                                         font.family: root.mono
                                         font.pixelSize: 10
                                         lineHeight: 0.9
                                     }
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        text: "[ " + (root.step || "thinking") + " "
-                                              + ".".repeat(Math.floor(root.clock * 3) % 4).padEnd(3, " ") + " ]"
+                                        text: (root.step || "thinking") + "   " + root.dots
                                         color: root.tMuted
                                         font.family: root.mono
                                         font.pixelSize: 11
@@ -645,31 +609,73 @@ ShellRoot {
                                     }
                                 }
 
-                                // Streaming: plain text resolving out of noise
-                                Text {
-                                    visible: root.busy && root.answer.length > 0 && !root.picking
-                                    width: parent.width
-                                    text: root.shownAnswer
-                                    color: root.tFg
-                                    font.family: root.mono
-                                    font.pixelSize: 14
-                                    wrapMode: Text.Wrap
-                                }
+                                // Answer: paragraphs and code blocks; while streaming the
+                                // tail resolves out of noise
+                                Repeater {
+                                    model: root.picking ? [] : root.answerBlocks
+                                    delegate: Item {
+                                        id: block
+                                        required property var modelData
+                                        width: answerCol.width
+                                        height: modelData.code ? codeBox.height : para.implicitHeight
 
-                                // Done: rendered Markdown
-                                TextEdit {
-                                    visible: !root.busy && root.answer.length > 0 && !root.picking
-                                    width: parent.width
-                                    readOnly: true
-                                    selectByMouse: true
-                                    textFormat: TextEdit.MarkdownText
-                                    text: root.answer
-                                    color: root.tFg
-                                    selectionColor: root.tFg
-                                    selectedTextColor: root.tBg
-                                    font.family: root.sans
-                                    font.pixelSize: 15
-                                    wrapMode: TextEdit.Wrap
+                                        TextEdit {
+                                            id: para
+                                            visible: !block.modelData.code
+                                            width: parent.width
+                                            readOnly: true
+                                            selectByMouse: true
+                                            textFormat: TextEdit.MarkdownText
+                                            text: block.modelData.code ? "" : block.modelData.text
+                                            color: root.tFg
+                                            selectionColor: root.tFg
+                                            selectedTextColor: root.tBg
+                                            font.family: root.mono
+                                            font.pixelSize: 14
+                                            wrapMode: TextEdit.Wrap
+                                        }
+
+                                        Rectangle {
+                                            id: codeBox
+                                            visible: block.modelData.code
+                                            width: parent.width
+                                            height: code.implicitHeight + 24
+                                            color: Qt.rgba(root.tFg.r, root.tFg.g, root.tFg.b, 0.04)
+                                            border.width: 1
+                                            border.color: root.tLine
+
+                                            Rectangle { width: 2; height: parent.height; color: root.tRed }
+
+                                            TextEdit {
+                                                id: code
+                                                x: 16
+                                                y: 12
+                                                width: parent.width - 32
+                                                readOnly: true
+                                                selectByMouse: true
+                                                text: block.modelData.code ? block.modelData.text : ""
+                                                color: root.tFg
+                                                selectionColor: root.tFg
+                                                selectedTextColor: root.tBg
+                                                font.family: root.mono
+                                                font.pixelSize: 13
+                                                wrapMode: TextEdit.WrapAnywhere
+                                            }
+
+                                            Text {
+                                                visible: block.modelData.lang.length > 0
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: 6
+                                                text: block.modelData.lang
+                                                color: root.tMuted
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                font.capitalization: Font.AllUppercase
+                                                font.letterSpacing: 1
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Text {
