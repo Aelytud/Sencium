@@ -1,7 +1,12 @@
-// sencium — Ask AI bar
+// sencium — Ask AI bar (experimental ASCII edition)
 //
 // A Spotlight-style bar for quick answers and small tasks. bin/sencium-ai
 // runs Google Antigravity's CLI (`agy`) in the background, one turn at a time.
+//
+// The screen behind it turns into a field of ASCII glyphs (asciifield.frag)
+// that speeds up while the AI works and sends a ring out when the answer
+// lands. The ASK logo decodes itself on open, a spinning ASCII donut stands in
+// for "thinking", and streamed text resolves out of glyph noise.
 //
 // Start: sencium-switcher ai   (Copilot key / F23, or ai_shortcut in install.conf)
 //
@@ -74,6 +79,49 @@ ShellRoot {
 
     readonly property bool expanded: busy || answer.length > 0 || errorText.length > 0 || picking
 
+    // --- Animation drivers ---------------------------------------------------
+    property real clock: 0                  // seconds since open
+    property real energy: 0                 // eases towards busy ? 1 : 0
+    property real pulse: 0                  // answer ring, 0 -> 1
+    property real glitch: 0                 // noise burst, 1 -> 0
+    property real opened: 0                 // intro, 0 -> 1
+
+    Behavior on energy { NumberAnimation { duration: 900; easing.type: Easing.InOutCubic } }
+    NumberAnimation on opened { from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
+    NumberAnimation { id: pulseAnim; target: root; property: "pulse"; from: 0.001; to: 1; duration: 1300; easing.type: Easing.OutCubic }
+    NumberAnimation { id: glitchAnim; target: root; property: "glitch"; from: 1; to: 0; duration: 380; easing.type: Easing.OutQuad }
+
+    FrameAnimation {
+        running: true
+        onTriggered: root.clock += frameTime
+    }
+
+    onBusyChanged: energy = busy ? 1 : 0
+
+    function landed(ok) {
+        glitchAnim.restart()
+        if (ok) pulseAnim.restart()
+    }
+
+    // Random glyph noise for decode effects
+    readonly property string noise: "!<>-_\\/[]{}=+*^?#%&@$~:;01"
+    function noiseChar() { return noise.charAt(Math.floor(Math.random() * noise.length)) }
+
+    // Replace the last `n` characters with noise that thins out towards the
+    // front, so streamed text looks like it resolves out of static.
+    function scrambleTail(text, n) {
+        if (!text) return ""
+        const cut = Math.max(0, text.length - n)
+        let tail = ""
+        for (let i = cut; i < text.length; i++) {
+            const c = text.charAt(i)
+            const depth = (i - cut) / Math.max(1, n)
+            tail += (c === "\n" || c === " " || Math.random() > depth) ? c : noiseChar()
+        }
+        return text.slice(0, cut) + tail
+    }
+
+    // --- Backend -------------------------------------------------------------
     Process {
         command: [root.backend, "meta"]
         running: true
@@ -101,12 +149,12 @@ ShellRoot {
 
     Process {
         id: shotProc
+        property string target: ""
         onExited: (code) => {
             root.capturing = false
             if (code === 0) root.images = root.images.concat([shotProc.target])
             input.forceActiveFocus()
         }
-        property string target: ""
     }
 
     Process {
@@ -150,6 +198,7 @@ ShellRoot {
         busy = true
         images = []
         input.text = ""
+        glitchAnim.restart()
     }
 
     function handleEvent(line) {
@@ -163,10 +212,12 @@ ShellRoot {
             if (ev.text) answer = ev.text
             busy = false
             step = ""
+            landed(true)
         } else if (ev.type === "error") {
             errorText = ev.text || "Something went wrong"
             busy = false
             step = ""
+            landed(false)
         }
     }
 
@@ -184,6 +235,7 @@ ShellRoot {
         conversationId = ""
         images = []
         input.text = ""
+        glitchAnim.restart()
     }
 
     function copyAnswer() {
@@ -196,6 +248,7 @@ ShellRoot {
     function toggleTier() {
         tier = tier === "fast" ? "smart" : "fast"
         save("tier", tier)
+        glitchAnim.restart()
     }
 
     function openPicker() {
@@ -231,8 +284,101 @@ ShellRoot {
         pasteProc.running = true
     }
 
-    // --- Bar ---------------------------------------------------------------
+    // --- ASCII donut (the classic spinning torus, shaded with .,-~:;=!*#$@) --
+    property string donut: ""
+    property real donutA: 0
+    property real donutB: 0
+
+    function renderDonut() {
+        const W = 54, H = 20
+        const out = new Array(W * H).fill(" ")
+        const zb = new Array(W * H).fill(0)
+        const cA = Math.cos(donutA), sA = Math.sin(donutA)
+        const cB = Math.cos(donutB), sB = Math.sin(donutB)
+        const shade = ".,-~:;=!*#$@"
+        for (let j = 0; j < 6.28; j += 0.09) {
+            const ct = Math.cos(j), st = Math.sin(j)
+            for (let i = 0; i < 6.28; i += 0.03) {
+                const sp = Math.sin(i), cp = Math.cos(i)
+                const h = ct + 2
+                const D = 1 / (sp * h * sA + st * cA + 5)
+                const t = sp * h * cA - st * sA
+                const x = Math.floor(W / 2 + 30 * D * (cp * h * cB - t * sB))
+                const y = Math.floor(H / 2 + 12 * D * (cp * h * sB + t * cB))
+                const o = x + W * y
+                const L = Math.floor(8 * ((st * sA - sp * ct * cA) * cB - sp * ct * sA - st * cA - cp * ct * sB))
+                if (y >= 0 && y < H && x >= 0 && x < W && D > zb[o]) {
+                    zb[o] = D
+                    out[o] = shade.charAt(Math.max(0, L))
+                }
+            }
+        }
+        let s = ""
+        for (let r = 0; r < H; r++) s += out.slice(r * W, (r + 1) * W).join("") + "\n"
+        donut = s
+    }
+
+    Timer {
+        interval: 50
+        repeat: true
+        running: root.busy && !root.answer
+        triggeredOnStart: true
+        onTriggered: {
+            root.donutA += 0.07
+            root.donutB += 0.035
+            root.renderDonut()
+        }
+    }
+
+    // --- Logo that decodes itself on open ---------------------------------
+    readonly property string logoArt:
+          " █████╗ ███████╗██╗  ██╗\n"
+        + "██╔══██╗██╔════╝██║ ██╔╝\n"
+        + "███████║███████╗█████╔╝ \n"
+        + "██╔══██║╚════██║██╔═██╗ \n"
+        + "██║  ██║███████║██║  ██╗\n"
+        + "╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"
+    property string logo: ""
+    property real logoT: 0
+
+    NumberAnimation on logoT { from: 0; to: 1; duration: 1100; easing.type: Easing.Linear }
+
+    Timer {
+        interval: 33
+        repeat: true
+        running: root.logoT < 1 || root.glitch > 0.05
+        triggeredOnStart: true
+        onTriggered: {
+            const art = root.logoArt
+            let s = ""
+            let col = 0
+            for (let i = 0; i < art.length; i++) {
+                const c = art.charAt(i)
+                if (c === "\n") { s += c; col = 0; continue }
+                // columns settle left to right; a glitch scrambles a few again
+                const settled = root.logoT * 1.3 - col / 26 > Math.random() * 0.3
+                const glitched = Math.random() < root.glitch * 0.25
+                s += (c === " " || (settled && !glitched)) ? c : root.noiseChar()
+                col++
+            }
+            root.logo = s
+        }
+        onRunningChanged: if (!running) root.logo = root.logoArt
+    }
+
+    // Streamed answer with a noisy tail
+    property string shownAnswer: ""
+    Timer {
+        interval: 40
+        repeat: true
+        running: root.busy && root.answer.length > 0
+        triggeredOnStart: true
+        onTriggered: root.shownAnswer = root.scrambleTail(root.answer, 28)
+    }
+
+    // --- Window ----------------------------------------------------------------
     PanelWindow {
+        id: win
         visible: !root.capturing
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
@@ -241,20 +387,84 @@ ShellRoot {
         WlrLayershell.namespace: "sencium-ai"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
+        Rectangle {
+            anchors.fill: parent
+            color: root.tBg
+            opacity: 0.55 * root.opened
+        }
+
+        ShaderEffect {
+            anchors.fill: parent
+            opacity: root.opened
+            property real time: root.clock
+            property real energy: root.energy
+            property real pulse: root.pulse
+            property real glitch: root.glitch
+            property size size: Qt.size(width, height)
+            property point center: Qt.point(0.5, (bar.y + 32) / Math.max(1, height))
+            property color fg: root.tFg
+            property color accent: root.tRed
+            fragmentShader: Qt.resolvedUrl("asciifield.frag.qsb")
+        }
+
         MouseArea { anchors.fill: parent; onClicked: Qt.quit() }
+
+        // Logo
+        Text {
+            id: logoText
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: bar.top
+            anchors.bottomMargin: 26
+            text: root.logo
+            color: root.tFg
+            font.family: root.mono
+            font.pixelSize: 13
+            lineHeight: 0.95
+            horizontalAlignment: Text.AlignHCenter
+            opacity: root.opened
+
+            // red ghost copy that jumps sideways during a glitch
+            Text {
+                x: root.glitch > 0.05 ? (Math.random() - 0.3) * 14 * root.glitch : 0
+                text: logoText.text
+                color: root.tRed
+                font: logoText.font
+                lineHeight: logoText.lineHeight
+                horizontalAlignment: Text.AlignHCenter
+                opacity: root.glitch * 0.8
+                z: -1
+            }
+        }
 
         Rectangle {
             id: bar
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.round(parent.height * 0.24)
-            width: Math.min(parent.width - 80, 760)
+            readonly property real jitter: root.glitch > 0.05 ? (Math.random() - 0.5) * 10 * root.glitch : 0
+            x: Math.round((parent.width - width) / 2 + jitter)
+            y: Math.round(parent.height * 0.3) + (1 - root.opened) * 24
+            width: Math.min(parent.width - 80, 780)
             height: column.height
-            radius: 14
+            radius: 4
             color: root.tBg
             border.width: 1
-            border.color: root.tLine
+            border.color: root.glitch > 0.3 ? root.tRed : (root.busy ? Qt.rgba(root.tFg.r, root.tFg.g, root.tFg.b, 0.5) : root.tLine)
             clip: true
+            opacity: root.opened
             MouseArea { anchors.fill: parent; onClicked: input.forceActiveFocus() }
+
+            // Scan line sweeping across the bar while working
+            Rectangle {
+                visible: root.busy
+                width: 120
+                height: parent.height
+                opacity: 0.08
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "transparent" }
+                    GradientStop { position: 0.5; color: root.tFg }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+                x: ((root.clock * 520) % (bar.width + 240)) - 120
+            }
 
             Column {
                 id: column
@@ -265,41 +475,43 @@ ShellRoot {
                     width: parent.width
                     height: Math.max(64, input.contentHeight + 40)
 
-                    Rectangle {
-                        id: dot
-                        x: 24
+                    Text {
+                        id: prompt
+                        x: 22
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 8; height: 8; radius: 4
+                        readonly property string frames: "⣾⣽⣻⢿⡿⣟⣯⣷"
+                        text: root.busy ? frames.charAt(Math.floor(root.clock * 12) % frames.length) : "❯"
                         color: root.busy ? root.tRed : root.tFg
-                        SequentialAnimation on opacity {
-                            running: root.busy
-                            loops: Animation.Infinite
-                            onRunningChanged: if (!running) dot.opacity = 1
-                            NumberAnimation { to: 0.25; duration: 500; easing.type: Easing.InOutSine }
-                            NumberAnimation { to: 1.0; duration: 500; easing.type: Easing.InOutSine }
-                        }
+                        font.family: root.mono
+                        font.pixelSize: 20
+                        font.weight: Font.Bold
                     }
 
                     TextEdit {
                         id: input
-                        anchors.left: dot.right
-                        anchors.leftMargin: 18
+                        anchors.left: prompt.right
+                        anchors.leftMargin: 16
                         anchors.right: attachments.left
                         anchors.rightMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
                         focus: true
                         color: root.tFg
-                        font.family: root.sans
-                        font.pixelSize: 20
-                        font.weight: Font.Light
+                        font.family: root.mono
+                        font.pixelSize: 17
                         wrapMode: TextEdit.Wrap
                         selectionColor: root.tFg
                         selectedTextColor: root.tBg
+                        cursorDelegate: Rectangle {
+                            width: 9
+                            color: root.tRed
+                            visible: input.activeFocus
+                            opacity: Math.floor(root.clock * 2) % 2 === 0 ? 1 : 0.15
+                        }
                         Component.onCompleted: forceActiveFocus()
 
                         Text {
                             visible: !input.text
-                            text: root.answer || root.busy ? "Follow up" : "Ask anything"
+                            text: root.answer || root.busy ? "follow up_" : "ask anything_"
                             color: root.tMuted
                             font: input.font
                         }
@@ -348,17 +560,17 @@ ShellRoot {
                         Repeater {
                             model: root.images
                             delegate: Rectangle {
+                                id: thumb
                                 required property string modelData
                                 width: 44; height: 30
-                                radius: 4
                                 color: "transparent"
                                 border.width: 1
-                                border.color: root.tLine
+                                border.color: root.tFg
                                 clip: true
                                 Image {
                                     anchors.fill: parent
-                                    anchors.margins: 1
-                                    source: "file://" + parent.modelData
+                                    anchors.margins: 2
+                                    source: "file://" + thumb.modelData
                                     fillMode: Image.PreserveAspectCrop
                                     sourceSize.width: 88
                                 }
@@ -378,7 +590,7 @@ ShellRoot {
                     Item {
                         id: answerBox
                         width: parent.width
-                        height: Math.min(answerCol.implicitHeight + 40, Math.round(bar.parent.height * 0.55))
+                        height: Math.min(answerCol.implicitHeight + 40, Math.round(win.height * 0.5))
 
                         Flickable {
                             id: answerFlick
@@ -399,17 +611,54 @@ ShellRoot {
                                 Text {
                                     visible: root.question.length > 0 && !root.picking
                                     width: parent.width
-                                    text: root.question
+                                    text: "> " + root.question
                                     color: root.tMuted
-                                    font.family: root.sans
-                                    font.pixelSize: 13
+                                    font.family: root.mono
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
                                     maximumLineCount: 2
                                     wrapMode: Text.Wrap
                                 }
 
+                                // Thinking: spinning donut + current step
+                                Column {
+                                    visible: root.busy && !root.answer && !root.picking
+                                    width: parent.width
+                                    spacing: 4
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: root.donut
+                                        color: root.tFg
+                                        font.family: root.mono
+                                        font.pixelSize: 10
+                                        lineHeight: 0.9
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: "[ " + (root.step || "thinking") + " "
+                                              + ".".repeat(Math.floor(root.clock * 3) % 4).padEnd(3, " ") + " ]"
+                                        color: root.tMuted
+                                        font.family: root.mono
+                                        font.pixelSize: 11
+                                        font.capitalization: Font.AllUppercase
+                                        font.letterSpacing: 1
+                                    }
+                                }
+
+                                // Streaming: plain text resolving out of noise
+                                Text {
+                                    visible: root.busy && root.answer.length > 0 && !root.picking
+                                    width: parent.width
+                                    text: root.shownAnswer
+                                    color: root.tFg
+                                    font.family: root.mono
+                                    font.pixelSize: 14
+                                    wrapMode: Text.Wrap
+                                }
+
+                                // Done: rendered Markdown
                                 TextEdit {
-                                    visible: root.answer.length > 0 && !root.picking
+                                    visible: !root.busy && root.answer.length > 0 && !root.picking
                                     width: parent.width
                                     readOnly: true
                                     selectByMouse: true
@@ -424,20 +673,12 @@ ShellRoot {
                                 }
 
                                 Text {
-                                    visible: root.busy && !root.picking
-                                    text: root.step || (root.answer ? "" : "Thinking")
-                                    color: root.tMuted
-                                    font.family: root.mono
-                                    font.pixelSize: 12
-                                }
-
-                                Text {
                                     visible: root.errorText.length > 0 && !root.picking
                                     width: parent.width
-                                    text: root.errorText
+                                    text: "✗ " + root.errorText
                                     color: root.tRed
-                                    font.family: root.sans
-                                    font.pixelSize: 14
+                                    font.family: root.mono
+                                    font.pixelSize: 13
                                     wrapMode: Text.Wrap
                                 }
 
@@ -446,28 +687,29 @@ ShellRoot {
                                     id: pickList
                                     visible: root.picking
                                     width: parent.width
-                                    height: Math.min(root.models.length, 9) * 30
+                                    height: Math.min(root.models.length, 9) * 28
                                     clip: true
                                     model: root.models
                                     delegate: Item {
                                         id: row
                                         required property var modelData
                                         required property int index
+                                        readonly property bool sel: index === root.pickIdx
                                         width: ListView.view.width
-                                        height: 30
+                                        height: 28
                                         Rectangle {
                                             anchors.fill: parent
-                                            radius: 6
-                                            visible: row.index === root.pickIdx
-                                            color: Qt.rgba(root.tFg.r, root.tFg.g, root.tFg.b, 0.08)
+                                            visible: row.sel
+                                            color: root.tFg
                                         }
                                         Text {
                                             x: 10
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: row.modelData.label
-                                            color: row.modelData.id === root.model ? root.tFg : root.tMuted
-                                            font.family: root.sans
-                                            font.pixelSize: 14
+                                            text: (row.sel ? "▶ " : "  ") + row.modelData.label
+                                                  + (row.modelData.id === root.model ? "  ◆" : "")
+                                            color: row.sel ? root.tBg : (row.modelData.id === root.model ? root.tFg : root.tMuted)
+                                            font.family: root.mono
+                                            font.pixelSize: 13
                                         }
                                         MouseArea {
                                             anchors.fill: parent
@@ -496,9 +738,10 @@ ShellRoot {
                     Rectangle { width: parent.width; height: 1; color: root.tLine }
 
                     Text {
-                        x: 24
+                        x: 22
                         anchors.verticalCenter: parent.verticalCenter
-                        text: (root.tier === "fast" ? "Fast" : "Smart") + "  ·  " + (root.modelLabel || "default model")
+                        text: "[" + (root.tier === "fast" ? "■□" : "■■") + "] "
+                              + (root.tier === "fast" ? "fast" : "smart") + " · " + (root.modelLabel || "default model")
                         color: root.tMuted
                         font.family: root.mono
                         font.pixelSize: 10
@@ -508,13 +751,13 @@ ShellRoot {
 
                     Text {
                         anchors.right: parent.right
-                        anchors.rightMargin: 24
+                        anchors.rightMargin: 22
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.flash
                               || (root.picking ? "↑↓ choose   ↵ use   esc back"
                                   : root.answer ? "↵ follow up   ⌃y copy   ⌃n new   esc close"
                                   : "⇥ fast/smart   ⌃s screen   ⌃v paste image   esc close")
-                        color: root.flash ? root.tFg : root.tMuted
+                        color: root.flash ? root.tRed : root.tMuted
                         font.family: root.mono
                         font.pixelSize: 10
                         font.capitalization: Font.AllUppercase

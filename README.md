@@ -315,7 +315,11 @@ All Quickshell overlays share `bin/sencium-switcher` (single-instance toggle):
   (`Ctrl+M` picks the model for each), `Ctrl+S` attaches a screen region,
   `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the answer, `Ctrl+N`
   starts over, `Esc` stops or closes. The choices live in
-  `~/.local/state/sencium/ai.json`.
+  `~/.local/state/sencium/ai.json`. Experimental look: the screen behind the
+  bar becomes a field of ASCII glyphs (`asciifield.frag`) that speeds up while
+  the AI works and rings out when an answer lands, the ASK logo decodes itself,
+  a spinning ASCII donut stands in for thinking and streamed text resolves out
+  of glyph noise.
   `config/xkb/` maps the hardware Copilot key to `F23`. Machines without a
   Copilot key set `ai_shortcut` in `~/.config/sencium/install.conf` (KDE
   notation, e.g. `Meta+A` or `Launch (1)`); `install.sh` binds it instead of
