@@ -303,13 +303,13 @@ All Quickshell overlays share `bin/sencium-switcher` (single-instance toggle):
   schemes, icon themes, cursors, window decorations, Alacritty and Micro
   colours.
 * **Ask AI (`Copilot` / `F23`)** — `config/quickshell/ai/shell.qml` +
-  `bin/sencium-ai`: Google Antigravity's CLI (`agy`) as an overlay that looks
-  and works like the terminal UI, fully usable from the keyboard. `/` opens the
-  commands (`/model`, `/mode`, `/effort`, `/resume`, `/new`, `/cwd <path>`,
-  `/usage`, `/copy`, `/help`, plus agy's own like `/plan` or `/goal` and your
-  skills), `Shift+Tab` cycles auto → plan → accept edits, `↑`/`↓` walk the
-  prompt history, `Esc` interrupts or closes. Model, mode, effort and working
-  directory are remembered in `~/.local/state/sencium/ai.json`.
+  `bin/sencium-ai`: a Spotlight-style bar for quick answers and small tasks,
+  answered by Google Antigravity's CLI (`agy`) in the background. `Enter`
+  asks (and follows up), `Tab` switches between a fast and a smart model
+  (`Ctrl+M` picks the model for each), `Ctrl+S` attaches a screen region,
+  `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the answer, `Ctrl+N`
+  starts over, `Esc` stops or closes. The choices live in
+  `~/.local/state/sencium/ai.json`.
   `config/xkb/` maps the hardware Copilot key to `F23`. Machines without a
   Copilot key set `ai_shortcut` in `~/.config/sencium/install.conf` (KDE
   notation, e.g. `Meta+A` or `Launch (1)`); `install.sh` binds it instead of

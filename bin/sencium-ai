@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""sencium-ai — backend for the Ask AI overlay (config/quickshell/ai).
+"""sencium-ai — backend for the Ask AI bar (config/quickshell/ai).
 
-A thin wrapper around Google Antigravity's CLI (`agy`). Every command prints
-JSON; `ask` streams NDJSON.
+Quick questions and small tasks through Google Antigravity's CLI (`agy`).
+Every command prints JSON; `ask` streams NDJSON.
 
-  sencium-ai meta                 models, slash commands, saved settings
-  sencium-ai conversations        saved conversations, newest first
-  sencium-ai history ID           user/assistant turns of a conversation
-  sencium-ai usage                quota lines from `agy usage`
-  sencium-ai save KEY VALUE       remember model / mode / effort / cwd
-  sencium-ai ask [--model M] [--mode M] [--effort E] [--cwd DIR]
-                 [--conversation ID] PROMPT
-                                  events: init, activity, delta, done, error
+  sencium-ai meta               models and saved settings
+  sencium-ai save KEY VALUE     remember fast / smart / tier
+  sencium-ai ask [--model M] [--conversation ID] [--image PATH]... PROMPT
+                                events: init, step, delta, done, error
 """
 
 import json
@@ -26,44 +22,26 @@ from pathlib import Path
 HOME = Path.home()
 STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "sencium"
 SETTINGS_FILE = STATE / "ai.json"
-AGY_HOME = HOME / ".gemini" / "antigravity-cli"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 MODEL_LINE = re.compile(r"^([a-z0-9][a-z0-9._-]+)\s+(\S.*)$")
-CONV_LINE = re.compile(
-    r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+"
-    r"(\S+\s+\S+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(\S+)\s+(.*)$"
-)
 
-DEFAULTS = {"model": "", "mode": "auto", "effort": "medium", "cwd": str(HOME)}
+# Two tiers: a fast model for quick answers, a stronger one for small tasks.
+DEFAULTS = {"fast": "gemini-4-carbon-low", "smart": "gemini-4-carbon-high", "tier": "fast"}
 
-# agy's own slash commands; skills are added from disk in slash_commands().
-AGY_COMMANDS = [
-    ("/plan", "Plan step by step before acting"),
-    ("/boost", "Think harder, check from several angles"),
-    ("/browser", "Browse the web"),
-    ("/grill-me", "Interview me to settle design decisions"),
-    ("/goal", "Keep working until the goal is reached"),
-    ("/teamwork", "Run a team of agents"),
-    ("/compact", "Compact the conversation"),
-]
+STEP_LABELS = {
+    "search_web": "Searching the web",
+    "read_url_content": "Reading a page",
+    "read_file": "Reading", "view_file": "Reading",
+    "write_file": "Writing", "write_to_file": "Writing",
+    "edit_file": "Editing", "replace_file_content": "Editing",
+    "run_command": "Running",
+    "grep_search": "Searching", "find_by_name": "Looking for files", "list_dir": "Looking around",
+}
 
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
-
-
-def agy():
-    return shutil.which("agy")
-
-
-def run_agy(*args, timeout=8):
-    if not agy():
-        return ""
-    try:
-        return subprocess.run([agy(), *args], capture_output=True, text=True, timeout=timeout).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
 
 
 def load_settings():
@@ -74,126 +52,35 @@ def load_settings():
     return {k: data.get(k, v) for k, v in DEFAULTS.items()}
 
 
-def save_settings(settings):
-    try:
-        STATE.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(settings, indent=2) + "\n")
-    except OSError:
-        pass
-
-
-def skill_description(path):
-    try:
-        text = path.read_text(errors="ignore")
-    except OSError:
-        return ""
-    m = re.search(r"^description:\s*(.+)$", text, re.M)
-    return m.group(1).strip().strip("\"'") if m else ""
-
-
-def slash_commands():
-    cmds = [{"cmd": c, "desc": d} for c, d in AGY_COMMANDS]
-    seen = {c["cmd"] for c in cmds}
-    # Only the user's own skills; agy's builtin ones are internal plumbing.
-    root = AGY_HOME / "skills"
-    if root.is_dir():
-        for skill in sorted(root.glob("*/SKILL.md")):
-            name = "/" + skill.parent.name
-            if name not in seen:
-                seen.add(name)
-                desc = skill_description(skill)
-                cmds.append({"cmd": name, "desc": (desc[:80] + "…") if len(desc) > 80 else desc})
-    return cmds
-
-
 def cmd_meta():
     models = []
-    for raw in run_agy("models").splitlines():
-        m = MODEL_LINE.match(ANSI.sub("", raw.split("\r")[-1]).strip())
-        if m and m.group(1) not in {x["id"] for x in models}:
-            models.append({"id": m.group(1), "label": m.group(2).strip()})
-    emit({"models": models, "commands": slash_commands(), "settings": load_settings(),
-          "home": str(HOME)})
+    agy = shutil.which("agy")
+    if agy:
+        try:
+            out = subprocess.run([agy, "models"], capture_output=True, text=True, timeout=8).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        for raw in out.splitlines():
+            m = MODEL_LINE.match(ANSI.sub("", raw).strip())
+            if m and m.group(1) not in {x["id"] for x in models}:
+                models.append({"id": m.group(1), "label": m.group(2).strip()})
+    emit({"models": models, "settings": load_settings()})
 
 
 def cmd_save(argv):
     if len(argv) != 2 or argv[0] not in DEFAULTS:
         return 2
     settings = load_settings()
-    key, value = argv
-    if key == "cwd":
-        value = str(Path(os.path.expanduser(value)).resolve())
-        if not Path(value).is_dir():
-            emit({"ok": False, "error": f"No such directory: {value}"})
-            return 1
-    settings[key] = value
-    save_settings(settings)
-    emit({"ok": True, "settings": settings})
+    settings[argv[0]] = argv[1]
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps(settings, indent=2) + "\n")
+    except OSError:
+        pass
     return 0
 
 
-def cmd_conversations():
-    out = []
-    for raw in run_agy("conversations", "list", timeout=5).splitlines():
-        m = CONV_LINE.match(raw.strip())
-        if m:
-            cid, size, modified, status, title = m.groups()
-            out.append({"id": cid, "size": size, "modified": modified, "title": title.strip() or cid[:8]})
-    out.sort(key=lambda c: c["modified"], reverse=True)
-    emit({"conversations": out[:40]})
-
-
-def cmd_history(argv):
-    cid = argv[0] if argv else ""
-    log = AGY_HOME / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
-    messages = []
-    if re.fullmatch(r"[0-9a-f-]{8,64}", cid) and log.is_file():
-        for raw in log.read_text(encoding="utf-8", errors="ignore").splitlines():
-            try:
-                ev = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            text = (ev.get("content") or "").strip()
-            if ev.get("type") == "USER_INPUT":
-                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", text, re.S)
-                text = m.group(1).strip() if m else text
-                if text:
-                    messages.append({"role": "user", "text": text})
-            elif ev.get("type") == "PLANNER_RESPONSE" and text:
-                messages.append({"role": "ai", "text": text})
-    emit({"messages": messages[-40:]})
-
-
-def cmd_usage():
-    lines = []
-    for raw in run_agy("usage", timeout=15).splitlines():
-        parts = [p.strip() for p in raw.split("\t")]
-        if len(parts) >= 3:
-            lines.append(f"{parts[0]} · {parts[1]}: {parts[2]}")
-    emit({"text": "\n".join(lines) or "agy usage returned nothing"})
-
-
-# What agy is doing right now, in a few words.
-TOOL_LABELS = {
-    "search_web": "Search",
-    "read_file": "Read",
-    "view_file": "Read",
-    "write_file": "Write",
-    "write_to_file": "Write",
-    "edit_file": "Edit",
-    "replace_file_content": "Edit",
-    "run_command": "Run",
-    "grep_search": "Grep",
-    "find_by_name": "Find",
-    "list_dir": "List",
-    "read_url_content": "Fetch",
-}
-
-
-def tool_label(step_type, update):
-    st = (step_type or "").lower()
-    if "think" in st or "reason" in st:
-        return ""
+def step_label(update):
     call = update.get("tool_call") or {}
     name = update.get("tool_name") or update.get("name") or call.get("name") or ""
     if not name:
@@ -205,50 +92,57 @@ def tool_label(step_type, update):
         except json.JSONDecodeError:
             args = {}
     detail = ""
-    for key in ("Path", "path", "AbsolutePath", "TargetFile", "CommandLine", "command", "query", "Query", "url", "Url"):
+    for key in ("AbsolutePath", "Path", "path", "TargetFile", "CommandLine", "command", "query", "Query", "Url", "url"):
         val = args.get(key) if isinstance(args, dict) else None
         if isinstance(val, str) and val.strip():
             detail = val.strip().splitlines()[0]
-            if detail.startswith(str(HOME)):
-                detail = "~" + detail[len(str(HOME)):]
-            detail = detail[:72]
+            if key.lower().endswith("path") or key == "TargetFile":
+                detail = Path(detail).name
+            detail = detail[:60]
             break
-    label = TOOL_LABELS.get(name, name.replace("_", " ").capitalize())
-    return f"{label}({detail})" if detail else label
+    label = STEP_LABELS.get(name, name.replace("_", " ").capitalize())
+    return f"{label} {detail}".strip()
 
 
 def cmd_ask(argv):
-    opts = {"model": "", "mode": "", "effort": "", "cwd": "", "conversation": ""}
-    words = []
+    model, cid, images, words = "", "", [], []
     it = iter(argv)
     for arg in it:
-        if arg.startswith("--") and arg[2:] in opts:
-            opts[arg[2:]] = next(it, "")
+        if arg == "--model":
+            model = next(it, "")
+        elif arg == "--conversation":
+            cid = next(it, "")
+        elif arg == "--image":
+            images.append(next(it, ""))
         else:
             words.append(arg)
     prompt = " ".join(words).strip()
+    if images:
+        # agy opens images itself when it gets their paths.
+        listed = "\n".join(f"- {p}" for p in images if p)
+        prompt = f"Attached image(s), look at them first:\n{listed}\n\n{prompt or 'What is this?'}"
     if not prompt:
         emit({"type": "error", "text": "Empty prompt"})
         return 1
-    if not agy():
+    agy = shutil.which("agy")
+    if not agy:
         emit({"type": "error", "text": "agy is not installed (antigravity-cli)"})
         return 1
 
-    cmd = [agy(), "--output-format", "stream-json"]
-    for key in ("model", "mode", "effort", "conversation"):
-        if opts[key]:
-            cmd += [f"--{key}", opts[key]]
+    cmd = [agy, "--output-format", "stream-json", "--mode", "auto"]
+    if model:
+        cmd += ["--model", model]
+    if cid:
+        cmd += ["--conversation", cid]
     cmd.append(f"--print={prompt}")
-    cwd = opts["cwd"] if opts["cwd"] and Path(opts["cwd"]).is_dir() else str(HOME)
-
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                bufsize=1, cwd=cwd, start_new_session=True)
+                                bufsize=1, cwd=HOME, start_new_session=True)
     except OSError as e:
         emit({"type": "error", "text": str(e)})
         return 1
 
-    # The overlay interrupts a turn by killing us — take agy down with us.
+    # The bar stops a turn by killing us — take agy down with us.
     def stop(_signum=None, _frame=None):
         if proc.poll() is None:
             try:
@@ -260,7 +154,7 @@ def cmd_ask(argv):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    cid, text, last_tool, finished = opts["conversation"], "", "", False
+    text, finished = "", False
     for raw in proc.stdout:
         try:
             ev = json.loads(raw)
@@ -272,19 +166,14 @@ def cmd_ask(argv):
             emit({"type": "init", "cid": cid})
         elif kind == "step_update":
             update = ev.get("step_update") or {}
-            step = update.get("step_type") or ""
-            if step == "agent_response":
-                delta = update.get("text_delta") or ""
-                if delta:
-                    text += delta
-                    emit({"type": "delta", "text": delta})
+            if update.get("step_type") == "agent_response":
+                if update.get("text_delta"):
+                    text += update["text_delta"]
+                    emit({"type": "delta", "text": update["text_delta"]})
             else:
-                label = tool_label(step, update)
-                if label and label != last_tool:
-                    last_tool = label
-                    emit({"type": "tool", "label": label})
-                elif not label and ("think" in step.lower() or "reason" in step.lower()):
-                    emit({"type": "thinking"})
+                label = step_label(update)
+                if label:
+                    emit({"type": "step", "label": label})
         elif kind == "result":
             res = ev.get("result") or {}
             cid = res.get("conversation_id") or cid
@@ -307,18 +196,14 @@ def cmd_ask(argv):
 def main():
     args = sys.argv[1:]
     cmd, rest = (args[0], args[1:]) if args else ("", [])
-    handlers = {
-        "meta": lambda: cmd_meta(),
-        "conversations": lambda: cmd_conversations(),
-        "history": lambda: cmd_history(rest),
-        "usage": lambda: cmd_usage(),
-        "save": lambda: cmd_save(rest),
-        "ask": lambda: cmd_ask(rest),
-    }
-    if cmd not in handlers:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
-    return handlers[cmd]() or 0
+    if cmd == "meta":
+        return cmd_meta() or 0
+    if cmd == "save":
+        return cmd_save(rest)
+    if cmd == "ask":
+        return cmd_ask(rest)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
