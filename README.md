@@ -30,8 +30,23 @@ differ. A run with no changes simply reports "nothing to do".
 All setup questions are asked once up front and can also be pre-answered with
 flags (`--sys-update`/`--no-sys-update`, `--skip-apps`, `--restart-plasma`/`--no-restart-plasma`,
 `--reboot`/`--no-reboot`, `--login-shell`/`--no-login-shell`,
-`--update-widgets`, `--rgb`/`--no-rgb`). `-y` takes all defaults without
-prompting (RGB: off, reboot: off). `./install.sh help` shows everything.
+`--update-widgets`, `--rgb`/`--no-rgb`, `--panel normal|oled`). `-y` takes
+all defaults without prompting (RGB: off, reboot: off, taskbar: normal).
+`./install.sh help` shows everything.
+
+### Machine settings
+
+Questions about the machine rather than the run are asked only once and
+remembered in `~/.config/sencium/install.conf` — outside the repo, so every
+machine keeps its own answers. Flags update them, `--reconfigure` asks again,
+and the file can be edited by hand:
+
+```ini
+panel=oled            # normal = always visible, oled = auto-hide
+rgb=no                # OpenRGB + effects
+apps=yes              # install the desktop applications
+ai_shortcut=Meta+A    # optional: key for the AI overlay (see below)
+```
 
 Useful flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (then runs
 entirely without sudo), `--skip-widgets`, `--skip-configs`.
@@ -177,9 +192,12 @@ Whether `plasmashell` may be touched defaults to yes (`--no-restart-plasma`
 turns it off). A no means: the panel config is left out — writing without a
 restart would produce exactly the state the detour is meant to prevent.
 
-The repo has one panel at the bottom using the *SenciumGlass* Plasma theme,
-auto-hiding after a 10 s delay via `sencium-panel-delay` (on an OLED a panel
-that's always visible would burn in): Kickoff, icon tasks, `plasmusic-toolbar`,
+The repo has one panel at the bottom using the *SenciumGlass* Plasma theme in
+two styles (`panel` setting): **normal** keeps it always visible; **oled**
+auto-hides it after a 10 s delay via `sencium-panel-delay` (on an OLED a panel
+that's always visible would burn in). The repo file is the OLED panel — for
+*normal*, `install.sh` drops the delay applet and sets `panelVisibility=0` on
+deploy. Contents: Kickoff, icon tasks, `plasmusic-toolbar`,
 system tray with clipboard, and 24h clock (`dd.MM.yyyy`) — pinned are System
 Settings, Konsole, Dolphin, Zed, Bitwarden, Steam, Discord, Helium and Spotify.
 
@@ -251,37 +269,30 @@ for the admin password.
 
 ### Wallpaper Workshop (Store)
 
-Open **"Wallpaper Workshop"** from the app menu / KRunner, press `B` (or click
-*Store*) in the Wallpaper Switcher, or run `bin/sencium-workshop ui`. It opens
-a standalone Quickshell desktop window (`config/quickshell/workshop/shell.qml` +
-`bin/sencium-workshop`) styled to match Sencium's active theme, with Wallpaper
-Engine's **Workshop / Installed** tabs and collapsible **Filter Results**
-sidebar.
+Open **"Wallpaper Workshop"** from the app menu / KRunner, press `B` in the
+wallpaper switcher, or run `bin/sencium-workshop ui`. It is a normal window
+(`config/quickshell/workshop/shell.qml` + `bin/sencium-workshop`) in the
+colours of the active theme, with two tabs: **Browse** (Wallpaper Engine's
+Steam Workshop, video wallpapers only) and **Installed**.
 
-* **Browsing** works out of the box without a Steam API key. Default filters
-  match Wallpaper Engine (`Popular · This Week`, `Video`, `Everyone`,
-  collapsible filter sidebar) and are automatically saved in
-  `~/.config/sencium/workshop.json` (use **Reset** to return to defaults).
-* **Downloading** requires owning *Wallpaper Engine* on Steam: click
-  **Setup / Steam** in the top right → **Steam QR / Guard Login (Terminal)**
-  once to cache a DepotDownloader refresh token (or import already-subscribed
-  videos from your local Steam Workshop folder).
-* Click any card to open the right inspector (**Apply to: Desktop / Lock /
-  Both**, **Save to: Dynamic / Private**, **Seamless crossfade loop**,
-  **Download & Apply** / **Download Only**). Double-click downloads and applies
-  (or applies immediately if installed). Mature (`18+`) wallpapers route to
-  `wallpapers/Private/` automatically by default.
+* **Browsing** needs no Steam API key. Sort, period, rating and tag filters
+  (`F`) are saved in `~/.config/sencium/workshop.json`.
+* **Downloading** needs a Steam account that owns *Wallpaper Engine*: click
+  **Sign in** (top right) and scan the QR code with the Steam app, or log in
+  in a terminal. Wallpapers already subscribed in Steam can be imported there.
+* Select a wallpaper to see its details on the right: **Save to**
+  (Auto / Dynamic / Private — Auto sends mature ones to `wallpapers/Private/`),
+  **Apply to** (Desktop / Lock / Both), **Seamless loop**, then
+  **Download & apply** or **Download**. Installed ones can be applied or deleted.
 
 | Key | Effect |
 | --- | --- |
-| `/` / `Ctrl+F` | focus search |
-| `F` | toggle Filter Results sidebar |
-| `Tab` | switch between Workshop & Installed |
-| `←` `→` `↑` `↓` / `W` `A` `S` `D` | navigate cards |
-| `Enter` | download & apply (or apply if installed) |
-| `W` | open local Wallpaper Switcher |
-| `Esc` | close dropdown / inspector / modal |
-| `Ctrl+Q` | quit |
+| arrows / `WASD` | move through the grid |
+| `Enter` / `E` | download, or apply if installed |
+| `Tab` | Browse ↔ Installed |
+| `/` | search |
+| `F` | filters |
+| `Esc` | close filters / quit |
 
 ### Theme switcher & AI overlay
 
@@ -292,9 +303,14 @@ All Quickshell overlays share `bin/sencium-switcher` (single-instance toggle):
   schemes, icon themes, cursors, window decorations, Alacritty and Micro
   colours.
 * **Ask AI (`Copilot` / `F23`)** — `config/quickshell/ai/shell.qml` +
-  `bin/sencium-ai`: keyboard-first overlay for Google Antigravity (`agy` CLI)
-  with model/mode/effort/workspace pickers, session resume, clipboard and
-  screenshot attachments (`config/xkb/` maps the hardware Copilot key to `F23`).
+  `bin/sencium-ai`: a prompt over the desktop that asks Google Antigravity
+  (`agy` CLI) and streams the answer. `Enter` sends, `Ctrl+M` picks the model
+  (remembered), `Ctrl+N` starts a new conversation, `Esc` stops or closes.
+  `config/xkb/` maps the hardware Copilot key to `F23`. Machines without a
+  Copilot key set `ai_shortcut` in `~/.config/sencium/install.conf` (KDE
+  notation, e.g. `Meta+A` or `Launch (1)`); `install.sh` binds it instead of
+  `F23` and takes it away from whatever action held it before. This stays
+  local and never lands in the repo.
 
 ### NumLock
 

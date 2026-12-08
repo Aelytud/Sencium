@@ -1,4 +1,4 @@
-// Silky 120fps kinetic / inertial scroller for QtQuick Flickables.
+// Kinetic scrolling for Flickables (mouse wheel and touchpad).
 // Emits glideFinished() when momentum naturally settles (used by centered
 // carousels like SlantedBanner for magnetic snap-to-center).
 pragma ComponentBehavior: Bound

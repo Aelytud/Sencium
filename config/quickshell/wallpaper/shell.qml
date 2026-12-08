@@ -275,7 +275,7 @@ ShellRoot {
         privateListProc.running = true
     }
 
-    // Apply with smooth full-screen expansion & crossfade reveal (no sudden plop!)
+    // Apply: the tile expands to full screen and crossfades into the wallpaper
     function apply(path) {
         if (!path || closing || applying) return
         const wall = shown.find(w => w.path === path) || selectedWall
@@ -283,7 +283,7 @@ ShellRoot {
         setter.command = [backend, "set", path, "--target", target]
 
         if (target === "lock") {
-            // Desktop wallpaper doesn't change: apply immediately + show crisp toast & close smoothly
+            // Desktop wallpaper doesn't change: apply, show the toast and close
             closing = true
             toastText = "Applied to Lock & Login"
             setter.startDetached()
@@ -461,7 +461,7 @@ ShellRoot {
         ScriptAction { script: { sharedMediaPlayer.stop(); Qt.quit() } }
     }
 
-    // --- Background-Layer Shockwave Window (STRICTLY BEHIND taskbar & open windows!) ---
+    // --- Shockwave window, on the background layer behind panels and windows ---
     PanelWindow {
         id: shockwaveWin
         visible: root.applying && root.appliedWall !== null
@@ -497,7 +497,7 @@ ShellRoot {
                 cache: true
             }
 
-            // Live 4K video sink hot-switched directly from sharedMediaPlayer (zero restart!)
+            // Video output, handed over from sharedMediaPlayer without a restart
             VideoOutput {
                 id: waveVideoOut
                 anchors.fill: parent
@@ -680,7 +680,7 @@ ShellRoot {
             }
 
             // ONLY catch release of an AltGr key that was already held during launch (350ms window).
-            // Pressing AltGr inside the menu does nothing!
+            // Pressing AltGr inside the menu does nothing.
             Keys.onReleased: event => {
                 if (root.launchWindowOpen && !root.privateMode
                     && (event.key === Qt.Key_AltGr || event.key === Qt.Key_Mode_switch)) {

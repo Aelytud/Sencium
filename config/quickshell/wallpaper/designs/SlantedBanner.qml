@@ -147,7 +147,7 @@ Item {
             if (isLeft || isRight) {
                 const step = isLeft ? -1 : 1
                 barFocusIdx = (barFocusIdx + 7 + step) % 7
-                // Instant filter switch on Left/Right — no Enter needed!
+                // Left/Right switches the filter right away
                 if (barFocusIdx === 0) view.controller.setFilter("all")
                 else if (barFocusIdx === 1) view.controller.setFilter("live")
                 else if (barFocusIdx === 2) view.controller.setFilter("static")
@@ -187,7 +187,7 @@ Item {
                                         ? Math.max(0, 1.0 - view.controller.applyPart * 1.55)
                                         : openP
 
-    // Light atmospheric scrim so floating slanted cards pop cleanly over the live desktop
+    // Scrim
     Rectangle {
         anchors.fill: parent
         color: "#4a050508"
@@ -195,7 +195,7 @@ Item {
         MouseArea { anchors.fill: parent; enabled: !view.controller.applying; onClicked: view.controller.close() }
     }
 
-    // === FLOATING CENTERED SLANTED PARALLELOGRAM STAGE (NO BG STRIP!) =======
+    // Ribbon
     Item {
         id: banner
         anchors.left: parent.left
@@ -291,7 +291,7 @@ Item {
                         }
                     }
 
-                    // Zero-FBO exact parallelogram clip (120fps rock-solid!)
+                    // Parallelogram clip
                     Item {
                         width: slot.cardW
                         height: slot.cardH
@@ -366,7 +366,7 @@ Item {
                         }
                     }
 
-                    // Razor-sharp screen-space CurveRenderer border
+                    // Border
                     Shape {
                         visible: !(slot.isCenter && centerMediaSlot.visible)
                         anchors.fill: parent
@@ -451,7 +451,7 @@ Item {
             }
         }
 
-        // 120fps kinetic horizontal scroller + magnetic snap-to-center on rest!
+        // Kinetic scrolling; snaps to the nearest tile when it stops
         SmoothScroller {
             id: stripScroll
             flickable: scrollTrack
@@ -470,7 +470,7 @@ Item {
         }
     }
 
-    // === BOTTOM SLANTED-ACCENT ARCHITECTURAL CONTROL BAR (reach with ↓ / S) ===
+    // Control bar (↓ / S)
     Item {
         id: bottomBarWrap
         anchors.horizontalCenter: parent.horizontalCenter
@@ -817,7 +817,7 @@ Item {
             }
         }
 
-        // Crisp screen-space parallelogram outline
+        // Outline
         Shape {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer

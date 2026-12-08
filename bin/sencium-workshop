@@ -6,16 +6,16 @@ Video wallpapers into Sencium's wallpapers/Dynamic/ (or wallpapers/Private/),
 prepares them for Smart Video Wallpaper Reborn (H.264/WebM, audio stripped,
 optional seamless crossfade loop), and hands them straight to sencium-wallpaper.
 
-Works out of the box with ZERO API key for browsing (via Steam Workshop +
-public ISteamRemoteStorage/GetPublishedFileDetails), or uses the official
-IPublishedFileService/QueryFiles API when a Steam Web API key is configured.
+Browsing needs no API key (public Workshop pages plus
+ISteamRemoteStorage/GetPublishedFileDetails); with a Steam Web API key it uses
+IPublishedFileService/QueryFiles instead.
 
-For 1-click downloads of Workshop items (which require owning Wallpaper Engine),
-uses `depotdownloader` (recommended) or `steamcmd`, and can also import any
-already-subscribed items directly from the local Steam client workshop folder.
+Downloads need a Steam account that owns Wallpaper Engine and go through
+`depotdownloader` (or `steamcmd`). Items already subscribed in the local Steam
+client can be imported from its workshop folder.
 
 Usage:
-  sencium-workshop ui          launch the standalone desktop app window
+  sencium-workshop ui          open the Workshop window
   sencium-workshop status
   sencium-workshop config [--steam-user USER] [--api-key KEY] [--auto-private 0|1] [--strip-audio 0|1]
   sencium-workshop browse [--query Q] [--sort trend|popular|toprated|recent]
@@ -154,20 +154,7 @@ IDOL_SPAM_RE = re.compile(
     re.IGNORECASE,
 )
 
-BALANCED_BUCKETS = [
-    {"id": "approved",  "label": "Approved",  "approved": True,  "genre": "",          "sort": "popular", "days": -1},
-    {"id": "landscape", "label": "Landscape", "approved": False, "genre": "Landscape", "sort": "popular", "days": -1},
-    {"id": "cyberpunk", "label": "Cyberpunk", "approved": False, "genre": "Cyberpunk", "sort": "popular", "days": -1},
-    {"id": "abstract",  "label": "Abstract",  "approved": False, "genre": "Abstract",  "sort": "popular", "days": -1},
-    {"id": "scifi",     "label": "Sci-Fi",    "approved": False, "genre": "Sci-Fi",    "sort": "popular", "days": -1},
-    {"id": "nature",    "label": "Nature",    "approved": False, "genre": "Nature",    "sort": "popular", "days": -1},
-    {"id": "relaxing",  "label": "Relaxing",  "approved": False, "genre": "Relaxing",  "sort": "popular", "days": -1},
-    {"id": "fantasy",   "label": "Fantasy",   "approved": False, "genre": "Fantasy",   "sort": "popular", "days": -1},
-    {"id": "cgi",       "label": "CGI",       "approved": False, "genre": "CGI",       "sort": "popular", "days": -1},
-    {"id": "game",      "label": "Game",      "approved": False, "genre": "Game",      "sort": "popular", "days": -1},
-]
 
-DISCOVER_CACHE_TTL = 300  # seconds
 
 
 # ---------------------------------------------------------------------------
@@ -1149,125 +1136,6 @@ def fetch_single_query(api_key, args, installed_map):
     return res
 
 
-def browse_balanced(api_key, args, installed_map):
-    """Wallpaper Engine-style balanced multi-genre query with diversity interleaving."""
-    genres = parse_genres_arg(args.genres, args.genre)
-    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
-    exc_lower = {t.lower() for t in exclude_tags}
-
-    # If user typed a query or picked a specific genre, query directly and dedupe creators
-    if (args.query or "").strip() or genres:
-        direct = SimpleNamespace(**vars(args))
-        direct.sort = "popular" if not (args.query or "").strip() else "trend"
-        if direct.sort == "trend" and direct.days <= 0:
-            direct.days = -1
-        res = fetch_single_query(api_key, direct, installed_map)
-        res["items"] = rebalance_by_creator(res.get("items") or [], max_per_creator=2)
-        res["source"] = "balanced_filtered"
-        return res
-
-    # Choose active diverse buckets (skipping any genre the user explicitly excluded)
-    pool = [b for b in BALANCED_BUCKETS if not b["genre"] or b["genre"].lower() not in exc_lower]
-    if not pool:
-        pool = [BALANCED_BUCKETS[0]]
-
-    # Always keep Approved + 5 diverse genres (rotating the tail across pages so deeper pages stay fresh)
-    chosen = [pool[0]]
-    rest = pool[1:]
-    if rest:
-        offset = ((max(1, args.page) - 1) * 2) % len(rest)
-        rotated = rest[offset:] + rest[:offset]
-        chosen.extend(rotated[:5])
-
-    per_bucket = max(8, min(14, int(args.per_page / max(1, len(chosen))) + 5))
-
-    def run_bucket(b):
-        sub = SimpleNamespace(
-            query="",
-            sort=b["sort"],
-            days=b["days"],
-            type=args.type,
-            resolution=args.resolution,
-            rating=args.rating,
-            ratings=args.ratings,
-            genre=b["genre"],
-            genres="",
-            exclude_tags=getattr(args, "exclude_tags", ""),
-            approved=1 if (bool(args.approved) or b["approved"]) else 0,
-            hide_installed=args.hide_installed,
-            page=max(1, args.page),
-            per_page=per_bucket,
-        )
-        try:
-            r = fetch_single_query(api_key, sub, installed_map)
-            return b["id"], r
-        except Exception:
-            return b["id"], {"ok": False, "items": [], "total": 0, "has_more": False}
-
-    bucket_results = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chosen)) as ex:
-        futs = [ex.submit(run_bucket, b) for b in chosen]
-        for f in concurrent.futures.as_completed(futs):
-            bid, r = f.result()
-            bucket_results[bid] = r
-
-    # Round-robin interleave across buckets with creator & dominant-tag caps
-    ordered_lists = [bucket_results.get(b["id"], {}).get("items") or [] for b in chosen]
-    seen_ids = set()
-    creator_counts = {}
-    tag_counts = {}
-    soft_cap_tags = {"anime", "music", "memes"}
-    interleaved = []
-    overflow = []
-
-    max_len = max((len(lst) for lst in ordered_lists), default=0)
-    for idx in range(max_len):
-        for lst in ordered_lists:
-            if idx >= len(lst):
-                continue
-            it = lst[idx]
-            wid = it.get("id")
-            if not wid or wid in seen_ids:
-                continue
-            seen_ids.add(wid)
-
-            author_key = (it.get("author") or "").strip().lower()
-            item_tags_low = {str(t).lower() for t in (it.get("tags") or [])}
-            dominant_hit = [t for t in soft_cap_tags if t in item_tags_low and tag_counts.get(t, 0) >= 5]
-
-            if (author_key and creator_counts.get(author_key, 0) >= 2) or dominant_hit:
-                overflow.append(it)
-                continue
-
-            if author_key:
-                creator_counts[author_key] = creator_counts.get(author_key, 0) + 1
-            for t in (item_tags_low & soft_cap_tags):
-                tag_counts[t] = tag_counts.get(t, 0) + 1
-            interleaved.append(it)
-
-    combined = (interleaved + overflow)[: max(1, args.per_page)]
-    total_sum = sum(int(r.get("total") or 0) for r in bucket_results.values() if r.get("ok"))
-    any_more = any(bool(r.get("has_more")) for r in bucket_results.values() if r.get("ok"))
-    any_ok = any(bool(r.get("ok")) for r in bucket_results.values())
-
-    if not any_ok:
-        raise RuntimeError("Could not reach Steam Workshop")
-
-    return {
-        "ok": True,
-        "source": "balanced",
-        "page": args.page,
-        "per_page": len(combined),
-        "total": total_sum,
-        "has_more": any_more and len(combined) > 0,
-        "items": combined,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Video Inspection, Processing & Import
-# ---------------------------------------------------------------------------
-
 def probe_video(path):
     """Return (codec_name, has_audio, duration_sec)."""
     try:
@@ -1713,7 +1581,7 @@ def _trim_uniform_border(grid):
 
 
 def parse_ascii_qr_to_svg(raw_lines, out_path):
-    """Convert DepotDownloader Unicode/ASCII QR stdout lines into a crisp scannable SVG."""
+    """Convert the QR code DepotDownloader prints as text into an SVG."""
     lines = []
     for raw in raw_lines:
         clean = ANSI_ESCAPE_RE.sub("", raw).rstrip("\r\n")
@@ -1984,10 +1852,7 @@ def cmd_browse(args):
     api_key = cfg.get("api_key", "").strip()
 
     try:
-        if args.sort == "balanced":
-            res = browse_balanced(api_key, args, installed)
-        else:
-            res = browse_workshop_exact(api_key, args, installed)
+        res = browse_workshop_exact(api_key, args, installed)
         emit(res)
     except urllib.error.HTTPError as e:
         emit({
@@ -2013,232 +1878,6 @@ def cmd_browse(args):
             "page": args.page,
             "has_more": False,
         })
-
-
-def _refresh_installed_flags(items, installed_map):
-    out = []
-    for it in items:
-        wid = str(it.get("id") or "")
-        inst = installed_map.get(wid)
-        copy = dict(it)
-        copy["installed"] = bool(inst)
-        copy["installed_path"] = inst.get("path", "") if inst else ""
-        copy["installed_bucket"] = inst.get("bucket", "") if inst else ""
-        copy["steam_local"] = find_local_steam_item(wid) is not None
-        out.append(copy)
-    return out
-
-
-def cmd_discover(args):
-    """Wallpaper Engine Discover storefront: parallel curated balanced shelves."""
-    cfg = load_config()
-    installed = load_installed()
-    api_key = cfg.get("api_key", "").strip()
-
-    wp_types = parse_types_arg(getattr(args, "types", None), getattr(args, "type", "video"))
-    resolutions = parse_resolutions_arg(getattr(args, "resolutions", ""), args.resolution)
-    ratings = parse_ratings_arg(args.ratings, args.rating)
-    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
-    exc_lower = {t.lower() for t in exclude_tags}
-    hide_inst = bool(args.hide_installed)
-
-    cache_key = hashlib.sha1(json.dumps({
-        "types": wp_types,
-        "resolutions": resolutions,
-        "ratings": ratings,
-        "exclude_tags": exclude_tags,
-        "hide_installed": hide_inst,
-    }, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    cache_path = CACHE_DIR / f"discover-{cache_key}.json"
-
-    if not args.refresh and cache_path.is_file():
-        try:
-            age = time.time() - cache_path.stat().st_mtime
-            if age < DISCOVER_CACHE_TTL:
-                cached = json.loads(cache_path.read_text(encoding="utf-8"))
-                if cached.get("ok") and isinstance(cached.get("shelves"), list):
-                    cached["featured"] = _refresh_installed_flags(cached.get("featured") or [], installed)
-                    for sh in cached["shelves"]:
-                        sh["items"] = _refresh_installed_flags(sh.get("items") or [], installed)
-                    cached["cached"] = True
-                    emit(cached)
-                    return
-        except Exception:
-            pass
-
-    shelf_specs = [
-        {
-            "id": "approved",
-            "title": "Approved Spotlight",
-            "subtitle": "Hand-vetted by Wallpaper Engine moderators",
-            "approved": 1,
-            "sort": "popular",
-            "days": -1,
-            "genre": "",
-            "per_page": 16,
-            "action": {"sort": "popular", "days": -1, "genre": "", "approved_only": True},
-        },
-        {
-            "id": "trending",
-            "title": "Balanced Popular",
-            "subtitle": "Trending this month without category flood",
-            "approved": 0,
-            "sort": "trend",
-            "days": 30,
-            "genre": "",
-            "per_page": 20,
-            "action": {"sort": "trend", "days": 30, "genre": "", "approved_only": False},
-        },
-        {
-            "id": "landscape",
-            "title": "Nature & Landscapes",
-            "subtitle": "Scenic horizons, skies & atmospheric vistas",
-            "approved": 0,
-            "sort": "popular",
-            "days": -1,
-            "genre": "Landscape",
-            "per_page": 14,
-            "action": {"sort": "popular", "days": -1, "genre": "Landscape", "approved_only": False},
-        },
-        {
-            "id": "cyberpunk",
-            "title": "Cyberpunk & Sci-Fi",
-            "subtitle": "Neon cities, futuristic worlds & deep space",
-            "approved": 0,
-            "sort": "popular",
-            "days": -1,
-            "genre": "Cyberpunk",
-            "per_page": 14,
-            "action": {"sort": "popular", "days": -1, "genre": "Cyberpunk", "approved_only": False},
-        },
-        {
-            "id": "abstract",
-            "title": "Abstract & Minimal",
-            "subtitle": "Clean shaders, liquid glass & geometry",
-            "approved": 0,
-            "sort": "popular",
-            "days": -1,
-            "genre": "Abstract",
-            "per_page": 14,
-            "action": {"sort": "popular", "days": -1, "genre": "Abstract", "approved_only": False},
-        },
-        {
-            "id": "relaxing",
-            "title": "Relaxing & Lo-Fi",
-            "subtitle": "Calm loops, rain & ambient scenes",
-            "approved": 0,
-            "sort": "popular",
-            "days": -1,
-            "genre": "Relaxing",
-            "per_page": 14,
-            "action": {"sort": "popular", "days": -1, "genre": "Relaxing", "approved_only": False},
-        },
-    ]
-
-    # Skip a genre shelf if the user explicitly excluded that genre
-    active_specs = [s for s in shelf_specs if not s["genre"] or s["genre"].lower() not in exc_lower]
-
-    def run_shelf(spec):
-        sub = SimpleNamespace(
-            query="",
-            sort=spec["sort"],
-            days=spec["days"],
-            type=args.type,
-            types=",".join(wp_types),
-            resolution=resolutions[0] if len(resolutions) == 1 else "",
-            resolutions=",".join(resolutions),
-            rating=args.rating,
-            ratings=args.ratings,
-            genre=spec["genre"],
-            genres="",
-            exclude_tags=getattr(args, "exclude_tags", ""),
-            approved=spec["approved"],
-            audio_responsive=0,
-            hide_installed=args.hide_installed,
-            page=1,
-            per_page=spec["per_page"],
-        )
-        try:
-            r = fetch_single_query(api_key, sub, installed)
-            items = rebalance_by_creator(r.get("items") or [], max_per_creator=2)
-            return spec["id"], True, items
-        except Exception as e:
-            return spec["id"], False, str(e)
-
-    results = {}
-    first_err = ""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_specs)) as ex:
-        futs = [ex.submit(run_shelf, s) for s in active_specs]
-        for f in concurrent.futures.as_completed(futs):
-            sid, ok, payload = f.result()
-            if ok:
-                results[sid] = payload
-            else:
-                if not first_err:
-                    first_err = str(payload)
-                results[sid] = []
-
-    if not any(results.values()):
-        emit({
-            "ok": False,
-            "error": first_err or "Failed to load Discover feed from Steam Workshop",
-            "featured": [],
-            "shelves": [],
-        })
-        return
-
-    # Build deduplicated Featured Hero (approved spotlight + fallback from trending)
-    seen_global = set()
-    featured = []
-    for it in (results.get("approved") or []) + (results.get("trending") or []):
-        wid = it.get("id")
-        if wid and wid not in seen_global:
-            seen_global.add(wid)
-            featured.append(it)
-        if len(featured) >= 12:
-            break
-
-    shelves = []
-    for spec in active_specs:
-        if spec["id"] == "approved":
-            continue
-        raw_list = results.get(spec["id"]) or []
-        fresh = []
-        fallback = []
-        for it in raw_list:
-            wid = it.get("id")
-            if not wid:
-                continue
-            if wid not in seen_global:
-                fresh.append(it)
-            else:
-                fallback.append(it)
-        picked = (fresh + fallback)[:12]
-        for it in picked:
-            seen_global.add(it["id"])
-        if picked:
-            shelves.append({
-                "id": spec["id"],
-                "title": spec["title"],
-                "subtitle": spec["subtitle"],
-                "action": spec["action"],
-                "items": picked,
-            })
-
-    out = {
-        "ok": True,
-        "cached": False,
-        "featured": featured,
-        "shelves": shelves,
-    }
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = cache_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, cache_path)
-    except OSError:
-        pass
-    emit(out)
 
 
 def cmd_download(args):
@@ -3028,7 +2667,7 @@ def main():
 
     p_b = sub.add_parser("browse")
     p_b.add_argument("--query", default="")
-    p_b.add_argument("--sort", default="trend", choices=["balanced", "trend", "popular", "toprated", "recent", "lastupdated"])
+    p_b.add_argument("--sort", default="trend", choices=["trend", "popular", "toprated", "recent", "lastupdated"])
     p_b.add_argument("--days", type=int, default=30)
     p_b.add_argument("--type", default="video", choices=["video", "scene", "web", "application", "all"])
     p_b.add_argument("--types", default=None)
@@ -3045,16 +2684,6 @@ def main():
     p_b.add_argument("--page", type=int, default=1)
     p_b.add_argument("--per-page", type=int, default=30)
 
-    p_disc = sub.add_parser("discover")
-    p_disc.add_argument("--type", default="video", choices=["video", "scene", "web", "application", "all"])
-    p_disc.add_argument("--types", default=None)
-    p_disc.add_argument("--resolution", default="")
-    p_disc.add_argument("--resolutions", default="")
-    p_disc.add_argument("--rating", default="everyone", choices=["everyone", "questionable", "mature", "all"])
-    p_disc.add_argument("--ratings", default=None)
-    p_disc.add_argument("--exclude-tags", default="")
-    p_disc.add_argument("--hide-installed", type=int, default=0)
-    p_disc.add_argument("--refresh", type=int, default=0)
 
     p_dl = sub.add_parser("download")
     p_dl.add_argument("id")
@@ -3095,7 +2724,6 @@ def main():
         "status": cmd_status,
         "config": cmd_config,
         "browse": cmd_browse,
-        "discover": cmd_discover,
         "download": cmd_download,
         "delete": cmd_delete,
         "installed": cmd_installed,

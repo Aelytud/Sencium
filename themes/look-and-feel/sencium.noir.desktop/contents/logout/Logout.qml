@@ -1,5 +1,4 @@
-// Sencium Noir — Architectural OLED Glass Logout / Power Dialog
-// Matches Sencium's SDDM Login, Lock Screen, and Application Launcher.
+// Sencium Noir — logout / power dialog, styled like the lock screen.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -80,7 +79,7 @@ Item {
         }
     }
 
-    // Atmospheric OLED scrim
+    // Scrim
     Rectangle {
         anchors.fill: parent
         color: "#b8040407"
@@ -88,7 +87,7 @@ Item {
         MouseArea { anchors.fill: parent; onClicked: root.cancelRequested() }
     }
 
-    // Floating OLED glass power sheet
+    // Dialog
     Rectangle {
         id: dialogCard
         anchors.centerIn: parent
@@ -99,7 +98,6 @@ Item {
         border.width: 1
         border.color: "#2effffff"
         opacity: root.introProgress
-        scale: 0.95 + 0.05 * root.introProgress
         focus: true
 
         Component.onCompleted: forceActiveFocus()
@@ -119,15 +117,6 @@ Item {
             }
         }
 
-        // Subtle vertical glass sheen
-        Rectangle {
-            anchors.fill: parent; radius: 10
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#14ffffff" }
-                GradientStop { position: 0.4; color: "transparent" }
-                GradientStop { position: 1.0; color: "#06ffffff" }
-            }
-        }
 
         MouseArea { anchors.fill: parent }
 

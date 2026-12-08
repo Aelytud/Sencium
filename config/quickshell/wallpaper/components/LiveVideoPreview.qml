@@ -1,5 +1,6 @@
-// Instant, silky-smooth persistent MediaPlayer preview (no audio sink overhead,
-// no decoder destroy/recreate latency, seamless frame-ready crossfade over thumb).
+// Video preview for the selected tile. One MediaPlayer is kept alive and
+// switched between files (no audio output); the frame fades in over the
+// thumbnail once it is ready.
 pragma ComponentBehavior: Bound
 
 import QtQuick

@@ -1,9 +1,11 @@
-// sencium — theme switcher (Slanted Parallelogram Ribbon, Meta+Shift+T)
+// sencium — theme switcher (Meta+Shift+T)
 //
-// Complete desktop theme presets (Plasma colours + icons + cursors + window
-// decoration + Alacritty + Micro + optional matching wallpaper) plus live
-// component tabs with real SVG icons, real Xcursor PNGs, and Aurorae buttons.
-// No bottom apply bar: click center slice or press Enter/E to apply.
+// Presets (Plasma colours, icons, cursor, window decoration, Alacritty and
+// Micro colours, optionally a wallpaper) and the single parts on their own
+// tabs. Same ribbon as the wallpaper switcher; bin/sencium-theme applies.
+//
+// Keys:  ←/→ / A/D  move     ↑/↓ / W/S  ribbon ↔ tab bar     Enter / E  apply
+//        /          search   Esc / Q    close
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -287,7 +289,7 @@ ShellRoot {
 
             Component.onCompleted: forceActiveFocus()
 
-            // Light atmospheric scrim so floating slanted theme cards pop over desktop
+            // Scrim
             Rectangle {
                 anchors.fill: parent
                 color: "#4a050508"
@@ -295,7 +297,7 @@ ShellRoot {
                 MouseArea { anchors.fill: parent; onClicked: root.close() }
             }
 
-            // === FLOATING SLANTED THEME STAGE (NO HEAVY BG STRIP) ===========
+            // Ribbon
             Item {
                 id: banner
                 anchors.left: parent.left
@@ -329,7 +331,7 @@ ShellRoot {
                     }
                 }
 
-                // O(1) 17-slice slanted parallelogram pool
+                // Fixed pool of slices, recycled while scrolling
                 Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -371,25 +373,8 @@ ShellRoot {
                             height: cardH
                             z: isCenter ? 15 : (hovered ? 8 : 2)
 
-                            // Subtle slanted drop shadow behind floating card
-                            Shape {
-                                anchors.fill: parent
-                                anchors.topMargin: 8
-                                anchors.bottomMargin: -8
-                                preferredRendererType: Shape.CurveRenderer
-                                opacity: 0.35 + slot.weight * 0.25
-                                ShapePath {
-                                    fillColor: "#88000000"
-                                    strokeColor: "transparent"
-                                    startX: slot.localSlant; startY: 0
-                                    PathLine { x: slot.cardW + slot.localSlant; y: 0 }
-                                    PathLine { x: slot.cardW; y: slot.cardH }
-                                    PathLine { x: 0; y: slot.cardH }
-                                    PathLine { x: slot.localSlant; y: 0 }
-                                }
-                            }
 
-                            // Zero-FBO exact parallelogram clip (120fps rock-solid!)
+                            // Parallelogram clip
                             Item {
                                 width: slot.cardW
                                 height: slot.cardH
@@ -423,17 +408,9 @@ ShellRoot {
                                         height: stage.sliceH
                                         anchors.centerIn: parent
 
-                                    // Base multi-stop theme gradient
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        gradient: Gradient {
-                                            GradientStop { position: 0.0; color: slot.cBg }
-                                            GradientStop { position: 0.55; color: slot.cView }
-                                            GradientStop { position: 1.0; color: slot.cSurf }
-                                        }
-                                    }
+                                    Rectangle { anchors.fill: parent; color: slot.cBg }
 
-                                    // PRESETS: Subtle atmospheric wallpaper backdrop blended into the preset's palette
+                                    // Presets: the preset's wallpaper, faded into its palette
                                     Image {
                                         visible: root.activeTab === "presets" && Boolean(slot.item && slot.item.wallThumb)
                                         anchors.fill: parent
@@ -458,122 +435,26 @@ ShellRoot {
                                         }
                                     }
 
-                                    // Subtle accent glow for non-preset tabs
-                                    Rectangle {
-                                        visible: root.activeTab !== "presets"
-                                        width: 340; height: 340; radius: 170
-                                        anchors.right: parent.right; anchors.top: parent.top
-                                        anchors.rightMargin: -60; anchors.topMargin: -90
-                                        color: slot.cAcc
-                                        opacity: 0.24 + 0.14 * slot.weight
-                                    }
 
-                                    // === 1) PRESETS: Architectural Live Desktop Mockup + Palette Bar + Bold Name ===
+                                    // Presets: icon samples, name, palette
                                     Column {
                                         visible: root.activeTab === "presets"
                                         anchors.centerIn: parent
-                                        spacing: 18
+                                        spacing: 20
                                         opacity: Math.max(0, (slot.weight - 0.18) / 0.82)
 
-                                        // Mini Architectural Desktop Window Preview (real preset colors + real icons!)
-                                        Rectangle {
+                                        Row {
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            width: 336
-                                            height: 176
-                                            radius: 6
-                                            color: slot.cBg
-                                            border.width: 1
-                                            border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.22)
-                                            clip: true
-
-                                            // Mini titlebar
-                                            Rectangle {
-                                                id: miniHead
-                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                                height: 30
-                                                color: slot.cView
-
-                                                Row {
-                                                    anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 8
-                                                    Rectangle { width: 10; height: 10; radius: 2; color: slot.cAcc; anchors.verticalCenter: parent.verticalCenter }
-                                                    Rectangle { width: 72; height: 6; radius: 2; color: slot.cFg; opacity: 0.65; anchors.verticalCenter: parent.verticalCenter }
-                                                }
-                                                Row {
-                                                    anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 5
-                                                    Rectangle { width: 8; height: 8; radius: 2; color: slot.cFg; opacity: 0.28 }
-                                                    Rectangle { width: 8; height: 8; radius: 2; color: slot.cFg; opacity: 0.28 }
-                                                    Rectangle { width: 8; height: 8; radius: 2; color: slot.cAcc; opacity: 0.85 }
-                                                }
-                                                Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: slot.cFg; opacity: 0.1 }
-                                            }
-
-                                            // Mini split content (sidebar + app grid + accent highlight)
-                                            Row {
-                                                anchors.left: parent.left; anchors.right: parent.right
-                                                anchors.top: miniHead.bottom; anchors.bottom: miniDock.top
-                                                anchors.margins: 10
-                                                spacing: 10
-
-                                                // Mini sidebar
-                                                Rectangle {
-                                                    width: 78; height: parent.height; radius: 4
-                                                    color: slot.cView
-                                                    Column {
-                                                        anchors.fill: parent; anchors.margins: 8; spacing: 7
-                                                        Rectangle { width: parent.width; height: 18; radius: 3; color: slot.cAcc; opacity: 0.88 }
-                                                        Rectangle { width: parent.width * 0.8; height: 8; radius: 2; color: slot.cFg; opacity: 0.28 }
-                                                        Rectangle { width: parent.width * 0.65; height: 8; radius: 2; color: slot.cFg; opacity: 0.20 }
-                                                        Rectangle { width: parent.width * 0.75; height: 8; radius: 2; color: slot.cFg; opacity: 0.20 }
-                                                    }
-                                                }
-
-                                                // Mini main view with real preset icon samples
-                                                Rectangle {
-                                                    width: parent.width - 88; height: parent.height; radius: 4
-                                                    color: slot.cSurf
-
-                                                    Row {
-                                                        anchors.centerIn: parent
-                                                        spacing: 18
-                                                        Repeater {
-                                                            model: slot.item && slot.item.iconSamples ? slot.item.iconSamples : []
-                                                            Image {
-                                                                required property var modelData
-                                                                width: 40; height: 40
-                                                                source: "file://" + modelData
-                                                                sourceSize.width: 80; sourceSize.height: 80
-                                                                fillMode: Image.PreserveAspectFit
-                                                                asynchronous: true; cache: true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Mini docked taskbar strip
-                                            Rectangle {
-                                                id: miniDock
-                                                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                                height: 22
-                                                color: slot.cView
-                                                Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 1; color: slot.cFg; opacity: 0.1 }
-                                                Row {
-                                                    anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 6
-                                                    Rectangle { width: 10; height: 10; radius: 2; color: slot.cAcc }
-                                                    Rectangle { width: 22; height: 6; radius: 2; color: slot.cFg; opacity: 0.45; anchors.verticalCenter: parent.verticalCenter }
-                                                    Rectangle { width: 16; height: 6; radius: 2; color: slot.cFg; opacity: 0.25; anchors.verticalCenter: parent.verticalCenter }
-                                                }
-                                                // 4-color architectural palette bar on bottom-right of mini dock
-                                                Row {
-                                                    anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 4
-                                                    Rectangle { width: 14; height: 6; radius: 2; color: slot.cBg; border.width: 1; border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.35) }
-                                                    Rectangle { width: 14; height: 6; radius: 2; color: slot.cSurf }
-                                                    Rectangle { width: 18; height: 6; radius: 2; color: slot.cAcc }
-                                                    Rectangle { width: 10; height: 6; radius: 2; color: slot.cFg }
+                                            spacing: 18
+                                            Repeater {
+                                                model: slot.item && slot.item.iconSamples ? slot.item.iconSamples : []
+                                                Image {
+                                                    required property var modelData
+                                                    width: 44; height: 44
+                                                    source: "file://" + modelData
+                                                    sourceSize.width: 88; sourceSize.height: 88
+                                                    fillMode: Image.PreserveAspectFit
+                                                    asynchronous: true; cache: true
                                                 }
                                             }
                                         }
@@ -584,12 +465,26 @@ ShellRoot {
                                             color: slot.cFg
                                             font.family: root.fontSans
                                             font.pixelSize: 28
-                                            font.weight: Font.Bold
-                                            font.letterSpacing: -0.5
+                                            font.weight: Font.DemiBold
+                                        }
+
+                                        Row {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            spacing: 6
+                                            Repeater {
+                                                model: [slot.cBg, slot.cView, slot.cSurf, slot.cAcc]
+                                                Rectangle {
+                                                    required property color modelData
+                                                    width: 22; height: 6
+                                                    color: modelData
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.2)
+                                                }
+                                            }
                                         }
                                     }
 
-                                        // === 2) COLORS: Crisp Palette Swatches + Bold Name ===
+                                        // Colors: swatches + name
                                         Column {
                                             visible: root.activeTab === "colors"
                                             anchors.centerIn: parent
@@ -599,10 +494,16 @@ ShellRoot {
                                             Row {
                                                 anchors.horizontalCenter: parent.horizontalCenter
                                                 spacing: 12
-                                                Rectangle { width: 44; height: 44; radius: 4; color: slot.cBg; border.width: 2; border.color: "#44ffffff" }
-                                                Rectangle { width: 44; height: 44; radius: 4; color: slot.cView; border.width: 2; border.color: "#44ffffff" }
-                                                Rectangle { width: 44; height: 44; radius: 4; color: slot.cSurf; border.width: 2; border.color: "#44ffffff" }
-                                                Rectangle { width: 52; height: 52; radius: 4; color: slot.cAcc; border.width: 2.5; border.color: "#ffffff"; anchors.verticalCenter: parent.verticalCenter }
+                                                Repeater {
+                                                    model: [slot.cBg, slot.cView, slot.cSurf, slot.cAcc]
+                                                    Rectangle {
+                                                        required property color modelData
+                                                        width: 44; height: 44
+                                                        color: modelData
+                                                        border.width: 1
+                                                        border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.2)
+                                                    }
+                                                }
                                             }
 
                                             Text {
@@ -615,7 +516,7 @@ ShellRoot {
                                             }
                                         }
 
-                                        // === 3) ICONS: Crisp Real SVG/PNG Icons on Glass Pedestal ===
+                                        // Icons: samples + name
                                         Column {
                                             visible: root.activeTab === "icons"
                                             anchors.centerIn: parent
@@ -660,15 +561,14 @@ ShellRoot {
                                             }
                                         }
 
-                                        // === 4) CURSORS: REAL Extracted Xcursor PNG on Split Surface ===
+                                        // Cursors: the arrow on half dark, half light
                                         Column {
                                             visible: root.activeTab === "cursors"
                                             anchors.centerIn: parent
                                             spacing: 22
                                             opacity: Math.max(0.25, slot.weight)
 
-                                            // Split dark/light pedestal so both light & dark cursors pop cleanly!
-                                            Rectangle {
+                                                                                        Rectangle {
                                                 anchors.horizontalCenter: parent.horizontalCenter
                                                 width: 180; height: 120; radius: 6
                                                 color: "#16161c"
@@ -702,7 +602,7 @@ ShellRoot {
                                             }
                                         }
 
-                                        // === 5) DECOR: Real Window Header & Aurorae Buttons ===
+                                        // Window decorations: a title bar with the theme's buttons
                                         Column {
                                             visible: root.activeTab === "decors"
                                             anchors.centerIn: parent
@@ -730,7 +630,7 @@ ShellRoot {
                                                         font.weight: Font.Medium
                                                     }
 
-                                                    // Real Aurorae SVGs when available, crisp Breeze dots otherwise
+                                                    // Aurorae button SVGs when the theme has them
                                                     Row {
                                                         visible: Boolean(slot.item && slot.item.buttons && slot.item.buttons.length > 0)
                                                         anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
@@ -770,14 +670,6 @@ ShellRoot {
                                             }
                                         }
 
-                                        // Accent stripe on unselected narrow slices (non-preset tabs)
-                                        Rectangle {
-                                            visible: !slot.isCenter && root.activeTab !== "presets"
-                                            anchors.centerIn: parent
-                                            width: 10; height: 76; radius: 2
-                                            color: slot.cAcc
-                                            opacity: 0.85
-                                        }
                                     }
 
                                     // Contrast veil on unselected slices
@@ -808,7 +700,7 @@ ShellRoot {
                                 }
                             }
 
-                            // Exact screen-space anti-aliased parallelogram outline (ZERO corner spikes!)
+                            // Outline
                             Shape {
                                 anchors.fill: parent
                                 preferredRendererType: Shape.CurveRenderer
@@ -830,7 +722,7 @@ ShellRoot {
                     }
                 }
 
-                // Clean empty state when search yields 0 items
+                // Empty search
                 Rectangle {
                     visible: stage.itemCount === 0
                     anchors.centerIn: parent
@@ -871,7 +763,7 @@ ShellRoot {
                 }
             }
 
-            // === BOTTOM SLANTED ARCHITECTURAL TAB BAR (reach with ↓ / S) ===
+            // Tab bar (↓ / S)
             Item {
                 id: bottomBarWrap
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -883,10 +775,7 @@ ShellRoot {
                 width: coreW + barSlant
                 height: barH
                 opacity: root.openProgress
-                scale: (root.focusZone === "bottom" ? 1.02 : 1.0) * (0.94 + 0.06 * root.openProgress)
                 z: 15
-
-                Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                 Shape {
                     anchors.fill: parent
@@ -904,18 +793,6 @@ ShellRoot {
                     }
                 }
 
-                // Accent scroll progress hairline along bottom edge of bar
-                Rectangle {
-                    visible: stage.itemCount > 1
-                    x: 8
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 1
-                    height: 2
-                    width: stage.itemCount > 1
-                           ? Math.max(18, (bottomBarWrap.coreW - 16) * (stage.rawFocusPos / (stage.itemCount - 1)))
-                           : 0
-                    color: root.activeAccent
-                }
 
                 MouseArea { anchors.fill: parent }
 
@@ -970,7 +847,7 @@ ShellRoot {
                 }
             }
 
-            // Matching slanted parallelogram OLED confirmation pill above banner
+            // Confirmation after applying
             Item {
                 id: toastWrap
                 visible: root.appliedToast.length > 0
@@ -1023,7 +900,7 @@ ShellRoot {
                 }
             }
 
-            // Quick Search overlay (press `/`)
+            // Search (/)
             Rectangle {
                 visible: root.searchFocused || root.searchQuery.length > 0
                 anchors.top: parent.top
@@ -1052,7 +929,7 @@ ShellRoot {
                 }
             }
 
-            // 2-zone keyboard navigation (↓/S bottom tabs, ↑/W banner, ←/→ instant tab switch in bottom / browse in banner)
+            // Keys: ↑/↓ switch between ribbon and tab bar, ←/→ move inside them
             Keys.onPressed: event => {
                 if ((event.key === Qt.Key_Slash && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
                     || (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier))) {
@@ -1076,7 +953,7 @@ ShellRoot {
                         const step = isLeft ? -1 : 1
                         const next = (root.barFocusIdx + root.barItemCount + step) % root.barItemCount
                         root.barFocusIdx = next
-                        // Instant tab switch on Left/Right — no Enter needed!
+                        // Left/Right switches tabs right away
                         if (next < 5) root.setTab(root.tabs[next].key)
                         event.accepted = true; return
                     }

@@ -6,7 +6,7 @@
                 "Name": "Sencium"
             }
         ],
-        "Description": "Sencium Noir Global Theme — calm centered clock idle lock screen with architectural OLED password ribbon matching SDDM.",
+        "Description": "Sencium Noir — lock screen and logout dialog matching the SDDM login.",
         "Id": "sencium.noir.desktop",
         "License": "MIT",
         "Name": "Sencium Noir",

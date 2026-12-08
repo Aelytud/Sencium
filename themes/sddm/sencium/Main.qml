@@ -1,9 +1,8 @@
-// Sencium Noir — SDDM Qt6 Theme (1:1 Mirror of KDE Lock Screen)
+// Sencium Noir — SDDM login theme
 //
-//  * Minimal architectural OLED glass matching Sencium's system palette
-//    (BlackGlass / SenciumGlass: sharp radius 6, Geist typography, zero bloat).
-//  * Uniform-weight Clock over crisp wallpaper (image or video + instant poster).
-//  * Wakes cleanly on Enter, Space, any character key, click, or mouse move.
+// Looks the same as the lock screen (LockScreenUi.qml): clock over the
+// wallpaper (image, or video with a poster frame while it loads); a key,
+// click or mouse move brings up the password field.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -18,7 +17,7 @@ Item {
 
     TextConstants { id: textConstants }
 
-    // --- Config & System Palette (BlackGlass.colors / ai/shell.qml) --------
+    // --- Config & palette (BlackGlass) ------------------------------------
     readonly property string bgFile: (config && config.background) ? String(config.background) : "smoky.jpg"
     readonly property bool bgIsVideo: /\.(mp4|webm|mkv|mov)$/i.test(bgFile)
     readonly property bool startLocked: (config && config.startOnLockScreen !== undefined)
@@ -42,7 +41,7 @@ Item {
     readonly property color cDanger: "#e14b5a"
     readonly property color cWarn: "#f69c37"
 
-    // --- State (1:1 with LockScreenUi.qml) ---------------------------------
+    // --- State (same as LockScreenUi.qml) ---------------------------------
     property bool uiVisible: !startLocked
     property bool justWoke: false
     property bool authenticating: false
@@ -278,7 +277,7 @@ Item {
 
     Item { id: focusParking; focus: false }
 
-    // Dedicated always-visible idle key catcher (Enter / Space / any char wakes cleanly)
+    // Catches the first key while the UI is hidden
     Item {
         id: idleKeyCatcher
         focus: !root.uiVisible
@@ -317,7 +316,7 @@ Item {
         }
     }
 
-    // === 1. WALLPAPER (VIDEO + INSTANT POSTER FALLBACK) ====================
+    // --- Wallpaper ---------------------------------------------------------
     Rectangle { anchors.fill: parent; color: "#060608" }
 
     Image {
@@ -355,7 +354,7 @@ Item {
         fillMode: VideoOutput.PreserveAspectCrop
     }
 
-    // === 2. INTERACTION LAYER ==============================================
+    // --- UI ----------------------------------------------------------------
     Item {
         id: screenArea
         anchors.fill: parent
@@ -415,7 +414,7 @@ Item {
             }
         }
 
-        // Clean uniform atmospheric dim
+        // Dim
         Rectangle {
             anchors.fill: parent
             color: "#060609"
@@ -423,16 +422,13 @@ Item {
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
         }
 
-        // === 3. UNIFORM-WEIGHT CLOCK (1:1 WITH LOCK SCREEN) ================
+        // Clock
         Column {
             id: clockBlock
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(parent.height * (root.uiVisible ? 0.21 : 0.34))
-            scale: root.uiVisible ? 0.86 : 1.0
-            transformOrigin: Item.Top
             spacing: 8
             Behavior on y { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
-            Behavior on scale { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
             Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
 
             Item {
@@ -506,22 +502,20 @@ Item {
             }
         }
 
-        // === 4. CLEAN NATIVE SENCIUM PASSWORD INPUT ========================
+        // Login
         Column {
             id: loginStack
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(parent.height * 0.53) + (root.uiVisible ? 0 : 24)
             width: 240
             spacing: 10
-            scale: root.uiVisible ? 1.0 : 0.96
             opacity: root.uiVisible ? 1.0 : 0.0
             visible: root.uiVisible || opacity > 0.01
 
             Behavior on opacity { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
             Behavior on y { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
-            Behavior on scale { NumberAnimation { duration: 440; easing.type: Easing.OutExpo } }
 
-            // Clean username label (or sharp minimal switcher when >1 user)
+            // User name, or a switcher with more than one user
             Text {
                 visible: root.userCount === 1
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -594,7 +588,7 @@ Item {
                 }
             }
 
-            // Sharp OLED glass password box (matches quickSearchBar & BlackGlass)
+            // Password
             Item {
                 width: 240
                 height: 38
@@ -622,7 +616,7 @@ Item {
                     clip: true
                     Behavior on border.color { ColorAnimation { duration: 140 } }
 
-                    // Clean minimal progress line while authenticating
+                    // Progress line while authenticating
                     Item {
                         visible: root.authenticating
                         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -709,7 +703,7 @@ Item {
                 }
             }
 
-            // Quiet status / Caps Lock text (no badge bloat)
+            // Status / Caps Lock
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: root.statusText.length > 0 || root.capsLockOn
@@ -732,7 +726,7 @@ Item {
             }
         }
 
-        // === 5. MINIMAL FLAT BOTTOM ACTIONS ================================
+        // Bottom bar: session, layout, power
         Item {
             id: bottomBar
             anchors.left: parent.left
@@ -747,7 +741,7 @@ Item {
             Behavior on opacity { NumberAnimation { duration: 340; easing.type: Easing.OutCubic } }
             Behavior on anchors.bottomMargin { NumberAnimation { duration: 420; easing.type: Easing.OutExpo } }
 
-            // Only shown when there are actually multiple sessions or keyboard layouts
+            // Only with more than one session or keyboard layout
             Row {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
@@ -823,7 +817,7 @@ Item {
             }
         }
 
-        // === 6. UPWARD SESSION MENU (ONLY WHEN >1 SESSION) =================
+        // Session menu
         Rectangle {
             visible: root.uiVisible && root.sessionMenuOpen && root.sessionCount > 1
             anchors.left: bottomBar.left

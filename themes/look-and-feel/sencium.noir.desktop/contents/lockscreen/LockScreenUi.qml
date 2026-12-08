@@ -1,12 +1,10 @@
-// Sencium Noir — KDE Plasma 6 Lock Screen UI (1:1 Mirror of SDDM)
+// Sencium Noir — Plasma 6 lock screen
 //
-//  * Minimal architectural OLED glass matching Sencium's system palette
-//    (BlackGlass / SenciumGlass: sharp radius 6, Geist typography, zero bloat).
-//  * Uniform-weight Clock over crisp unblurred wallpaper.
-//  * Wakes cleanly on Enter, Space, any character key, click, or mouse move.
-//  * Hang-proof Plasma 6 PamAuthenticators flow with official heartbeat timer,
-//    live promptForSecret + pamTimeout checks, QTBUG-55460 focus parking,
-//    and an 8s safety watchdog.
+// Looks the same as the SDDM theme (themes/sddm/sencium/Main.qml): clock over
+// the wallpaper; a key, click or mouse move brings up the password field.
+// Authentication follows Plasma's own lock screen (PamAuthenticators with the
+// heartbeat timer, promptForSecret, pamTimeout), parks focus to work around
+// QTBUG-55460, and gives up after 8 s if PAM never answers.
 pragma ComponentBehavior: Bound
 
 import QtQml
@@ -21,7 +19,7 @@ import org.kde.ki18n
 Item {
     id: lockScreenUi
 
-    // --- System Palette (BlackGlass.colors / ai/shell.qml) -----------------
+    // --- Palette (BlackGlass) ----------------------------------------------
     readonly property var fontList: Qt.fontFamilies()
     readonly property string fontSans: fontList.indexOf("Geist") >= 0
                                        ? "Geist"
@@ -39,7 +37,7 @@ Item {
     readonly property color cDanger: "#e14b5a"
     readonly property color cWarn: "#f69c37"
 
-    // --- State (1:1 with Main.qml) -----------------------------------------
+    // --- State (same as the SDDM theme) -----------------------------------
     property bool justWoke: false
     property bool authenticating: false
     property bool hasPendingPassword: false
@@ -304,7 +302,7 @@ Item {
 
     Item { id: focusParking; focus: false }
 
-    // Dedicated always-visible idle key catcher (Enter / Space / any char wakes cleanly)
+    // Catches the first key while the UI is hidden
     Item {
         id: idleKeyCatcher
         focus: !lockScreenRoot.uiVisible
@@ -343,7 +341,7 @@ Item {
         }
     }
 
-    // === INTERACTION LAYER (1:1 WITH SDDM) =================================
+    // --- UI ----------------------------------------------------------------
     Item {
         id: lockScreenRoot
         anchors.fill: parent
@@ -351,7 +349,7 @@ Item {
         property bool uiVisible: false
         readonly property bool keepAwake: pwInput.text.length > 0 || lockScreenUi.authenticating || Keyboards.KWinVirtualKeyboard.visible
 
-        // Official Plasma 6 PAM heartbeat
+        // Plasma 6 PAM heartbeat
         Timer {
             interval: 1000
             running: !authenticator.unlocked && lockScreenRoot.uiVisible
@@ -419,7 +417,7 @@ Item {
             }
         }
 
-        // Clean uniform atmospheric dim
+        // Dim
         Rectangle {
             anchors.fill: parent
             color: "#060609"
@@ -427,16 +425,13 @@ Item {
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
         }
 
-        // === 1. UNIFORM-WEIGHT CLOCK (1:1 WITH SDDM) =======================
+        // Clock
         Column {
             id: clockBlock
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(parent.height * (lockScreenRoot.uiVisible ? 0.21 : 0.34))
-            scale: lockScreenRoot.uiVisible ? 0.86 : 1.0
-            transformOrigin: Item.Top
             spacing: 8
             Behavior on y { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
-            Behavior on scale { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
 
             Item {
                 id: clockFace
@@ -509,20 +504,18 @@ Item {
             }
         }
 
-        // === 2. CLEAN NATIVE SENCIUM PASSWORD INPUT (1:1 WITH SDDM) ========
+        // Login
         Column {
             id: loginStack
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(parent.height * 0.53) + (lockScreenRoot.uiVisible ? 0 : 24)
             width: 240
             spacing: 10
-            scale: lockScreenRoot.uiVisible ? 1.0 : 0.96
             opacity: lockScreenRoot.uiVisible ? 1.0 : 0.0
             visible: lockScreenRoot.uiVisible || opacity > 0.01
 
             Behavior on opacity { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
             Behavior on y { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
-            Behavior on scale { NumberAnimation { duration: 440; easing.type: Easing.OutExpo } }
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -532,7 +525,7 @@ Item {
                 font.weight: Font.Medium
             }
 
-            // Sharp OLED glass password box (matches quickSearchBar & BlackGlass)
+            // Password
             Item {
                 width: 240
                 height: 38
@@ -560,7 +553,7 @@ Item {
                     clip: true
                     Behavior on border.color { ColorAnimation { duration: 140 } }
 
-                    // Clean minimal progress line while authenticating
+                    // Progress line while authenticating
                     Item {
                         visible: lockScreenUi.authenticating
                         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -634,7 +627,7 @@ Item {
                 }
             }
 
-            // Quiet status / Caps Lock text
+            // Status / Caps Lock
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: lockScreenUi.statusText.length > 0 || capsLockState.locked

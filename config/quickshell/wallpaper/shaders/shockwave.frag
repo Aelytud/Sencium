@@ -35,10 +35,10 @@ void main() {
     float waveR = ubuf.progress * maxRadius;
     float edge = (dist + organic) - waveR;
 
-    // Silky liquid reveal mask (1 inside wavefront, 0 outside)
+    // Reveal mask (1 inside the wavefront, 0 outside)
     float reveal = 1.0 - smoothstep(-0.022, 0.010, edge);
 
-    // Smooth start/end envelopes so ripples emerge cleanly and settle to 100% crisp image
+    // Start/end envelopes: ripples fade in and settle on the plain image
     float fadeStart = smoothstep(0.0, 0.07, ubuf.progress);
     float fadeEnd = 1.0 - smoothstep(0.84, 1.0, ubuf.progress);
     float strength = fadeStart * fadeEnd;
