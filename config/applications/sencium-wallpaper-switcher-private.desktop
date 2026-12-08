@@ -2,7 +2,7 @@
 Type=Application
 Name=Wallpaper Switcher (Private)
 Exec=__SENCIUM_DIR__/bin/sencium-switcher wallpaper-private
-Icon=preferences-desktop-wallpaper
+Icon=__SENCIUM_DIR__/icons/apps/sencium-wallpaper-private.svg
 Terminal=false
 StartupNotify=false
 X-KDE-StartupNotify=false
