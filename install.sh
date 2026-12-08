@@ -30,6 +30,8 @@ DO_REBOOT=-1          # reboot at the end?
 RGB=-1                # RGB setup (OpenRGB + effects)? -1 = ask (default: no)
 RGB_EXPLICIT=0        # RGB came from --rgb/--no-rgb or interactive prompt
 SKIP_APPS=-1          # -1 = ask (default: install apps)
+PANEL_MODE=""         # "normal" (always visible) or "oled" (auto-hide); "" = ask
+RECONFIGURE=0         # ask the remembered machine settings again
 SKIP_PACKAGES=0
 SKIP_CONFIGS=0
 SKIP_WIDGETS=0
@@ -89,6 +91,68 @@ explain() {
     local line
     printf '\n'
     for line in "$@"; do printf '  %s%s%s\n' "$DIM" "$line" "$R"; done
+}
+
+
+# ======================================================================
+# Machine settings
+# ======================================================================
+# Answers that describe the machine rather than the run (panel style, RGB,
+# apps, AI key) are asked once and kept in ~/.config/sencium/install.conf —
+# outside the repo, so every machine keeps its own. Flags override and update
+# them; --reconfigure asks again. The file is plain key=value:
+#
+#   panel=normal|oled     taskbar always visible, or auto-hiding (OLED)
+#   rgb=yes|no            OpenRGB + effects
+#   apps=yes|no           install the desktop applications
+#   ai_shortcut=Meta+A    key for the AI overlay instead of Copilot/F23;
+#                         taken away from any other action that holds it
+SETTINGS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/sencium/install.conf"
+declare -A SETTINGS=()
+
+load_settings() {
+    [[ -f "$SETTINGS_FILE" ]] || return 0
+    local key value
+    while IFS='=' read -r key value; do
+        key="${key//[[:space:]]/}"
+        [[ -z "$key" || "$key" == \#* ]] && continue
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        SETTINGS["$key"]="$value"
+    done < "$SETTINGS_FILE"
+}
+
+setting() { printf '%s' "${SETTINGS[$1]:-}"; }
+
+save_setting() {
+    local key="$1" value="$2" tmp
+    [[ "${SETTINGS[$key]:-}" == "$value" ]] && return 0
+    SETTINGS["$key"]="$value"
+    (( DRY_RUN )) && return 0
+    mkdir -p "$(dirname "$SETTINGS_FILE")"
+    [[ -f "$SETTINGS_FILE" ]] \
+        || printf '# sencium — machine settings for install.sh (not part of the repo)\n' > "$SETTINGS_FILE"
+    tmp="$(mktemp)"
+    K="$key" V="$value" awk '
+        { k = $0; sub(/=.*/, "", k); gsub(/[[:space:]]/, "", k) }
+        k == ENVIRON["K"] { print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next }
+        { print }
+        END { if (!done) print ENVIRON["K"] "=" ENVIRON["V"] }
+    ' "$SETTINGS_FILE" > "$tmp" && mv "$tmp" "$SETTINGS_FILE"
+}
+
+# choose "Question" default option... -> prints the picked option
+choose() {
+    local prompt="$1" default="$2" reply opt; shift 2
+    if (( ASSUME_YES )) || [[ ! -t 0 ]]; then printf '%s' "$default"; return; fi
+    while true; do
+        read -r -p "$(printf '%s?%s %s [%s] ' "$YLW" "$R" "$prompt" "$(IFS=/; echo "$*")")" reply
+        reply="${reply:-$default}"
+        for opt in "$@"; do
+            [[ "${reply,,}" == "$opt" || ( -n "$reply" && "$opt" == "${reply,,}"* ) ]] \
+                && { printf '%s' "$opt"; return; }
+        done
+    done
 }
 
 banner() {
@@ -360,15 +424,88 @@ strip_desktop_state() {
 
 # Print the repo version of a file the way it should land on the system.
 rendered() {
-    local repo_file="$1" target="$2" tmp activity
+    local repo_file="$1" target="$2" tmp activity shortcut
     if is_templated "$target"; then
         activity="$(current_activity)"
         tmp="$(substitute "$repo_file" "__SENCIUM_DIR__" "$SENCIUM_DIR"; printf x)"; tmp="${tmp%x}"
         [[ -n "$activity" ]] && tmp="${tmp//__SENCIUM_ACTIVITY__/$activity}"
-        printf '%s' "$tmp"
     else
-        cat "$repo_file"
+        tmp="$(cat "$repo_file"; printf x)"; tmp="${tmp%x}"
     fi
+    shortcut="$(setting ai_shortcut)"
+    case "$target" in
+        .config/plasma-org.kde.plasma.desktop-appletsrc)
+            [[ "$PANEL_MODE" == normal ]] && { printf '%s' "$tmp" | panel_without_autohide; return; } ;;
+        .config/plasmashellrc)
+            [[ "$PANEL_MODE" == normal ]] && { printf '%s' "$tmp" | sed 's/^panelVisibility=.*/panelVisibility=0/'; return; } ;;
+        .config/kglobalshortcutsrc)
+            [[ -n "$shortcut" ]] && { printf '%s' "$tmp" | rebind_ai_shortcut "$shortcut"; return; } ;;
+        .local/share/applications/sencium-ai-ask.desktop)
+            [[ -n "$shortcut" ]] && { printf '%s' "$tmp" | SC="$shortcut" awk '
+                /^X-KDE-Shortcuts=/ { print "X-KDE-Shortcuts=" ENVIRON["SC"]; next } { print }'; return; } ;;
+    esac
+    printf '%s' "$tmp"
+}
+
+# The repo panel is the OLED one: it auto-hides, and the sencium-panel-delay
+# applet keeps it up for a while after the pointer leaves. The normal panel
+# is the same without both — drop the applet (its sections and its place in
+# AppletOrder); plasmashellrc gets panelVisibility=0 separately.
+panel_without_autohide() {
+    local in; in="$(cat; printf x)"; in="${in%x}"
+    printf '%s' "$in" | awk -v src="$in" '
+        BEGIN {
+            n = split(src, lines, "\n")
+            for (i = 1; i <= n; i++) {
+                if (match(lines[i], /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]$/)) cur = lines[i]
+                else if (lines[i] ~ /^\[/) cur = ""
+                else if (cur != "" && lines[i] == "plugin=sencium-panel-delay") {
+                    id = cur; sub(/.*\[/, "", id); sub(/\]/, "", id); drop_id[id] = 1
+                    drop_hdr[cur] = 1
+                }
+            }
+        }
+        /^\[/ {
+            skip = 0
+            for (h in drop_hdr) if (index($0, h) == 1) skip = 1
+        }
+        skip { next }
+        /^AppletOrder=/ {
+            k = split(substr($0, 13), ids, ";"); out = ""
+            for (j = 1; j <= k; j++) if (!(ids[j] in drop_id)) out = out (out == "" ? "" : ";") ids[j]
+            print "AppletOrder=" out; next
+        }
+        { print }
+    '
+}
+
+# ai_shortcut from install.conf: the AI overlay gets that key instead of
+# Copilot/F23, and every other action that holds it lets go — otherwise
+# kglobalaccel keeps the first owner and the overlay gets nothing.
+# Plain actions are "name=active,default,description" (active keys are
+# tab-separated), [services] launchers are "_launch=keys".
+rebind_ai_shortcut() {
+    SC="$1" awk '
+        function strip(list,   n, parts, i, out) {
+            n = split(list, parts, "\t"); out = ""
+            for (i = 1; i <= n; i++) if (parts[i] != ENVIRON["SC"]) out = out (out == "" ? "" : "\t") parts[i]
+            return out
+        }
+        /^\[/ { sect = $0; if (sect == "[services][sencium-ai-ask.desktop]") seen = 1; print; next }
+        sect == "[services][sencium-ai-ask.desktop]" && /^_launch=/ { print "_launch=" ENVIRON["SC"]; next }
+        /^[^=]+=/ {
+            key = $0; sub(/=.*/, "", key); val = substr($0, length(key) + 2)
+            if (sect ~ /^\[services\]/) {
+                val = strip(val); if (val == "") val = "none"
+            } else if (index(val, ",")) {
+                act = substr(val, 1, index(val, ",") - 1); rest = substr(val, index(val, ","))
+                act = strip(act); if (act == "") act = "none"; val = act rest
+            }
+            print key "=" val; next
+        }
+        { print }
+        END { if (!seen) printf "\n[services][sencium-ai-ask.desktop]\n_launch=%s\n", ENVIRON["SC"] }
+    '
 }
 
 widgets_dirty() {
@@ -1046,9 +1183,12 @@ deploy_copies() {
 
     if (( need_kglobalaccel && ! DRY_RUN )); then
         command -v kbuildsycoca6 &>/dev/null && kbuildsycoca6 --noincremental &>/dev/null || true
+        # Plasma 5 ran kglobalaccel as its own service; Plasma 6 runs it inside
+        # KWin, which only reads the file at login.
         systemctl --user try-restart plasma-kglobalaccel.service &>/dev/null || true
         NEEDS_RELOGIN=1
     fi
+    (( DRY_RUN )) || apply_ai_shortcut_live
     if (( need_krunner && ! DRY_RUN )); then
         systemctl --user try-restart plasma-krunner.service &>/dev/null || true
     fi
@@ -1075,6 +1215,52 @@ deploy_copies() {
             ok "removed MS Teams from Plasma session restore"
         fi
     fi
+}
+
+# KDE key name ("Meta+Shift+A", "Menu", "F13") -> Qt key code, or nothing for
+# names this short table doesn't know.
+qt_key_code() {
+    local combo="$1" code=0 part key
+    IFS='+' read -ra parts <<< "$combo"
+    key="${parts[-1]}"
+    for part in "${parts[@]:0:${#parts[@]}-1}"; do
+        case "$part" in
+            Meta)  (( code |= 0x10000000 )) ;;
+            Ctrl)  (( code |= 0x04000000 )) ;;
+            Alt)   (( code |= 0x08000000 )) ;;
+            Shift) (( code |= 0x02000000 )) ;;
+            *) return 1 ;;
+        esac
+    done
+    case "$key" in
+        [A-Z0-9]) (( code |= $(printf '%d' "'$key") )) ;;
+        F[0-9]|F[1-3][0-9]) (( code |= 0x01000030 + ${key#F} - 1 )) ;;
+        Menu)   (( code |= 0x01000055 )) ;;
+        Space)  (( code |= 0x20 )) ;;
+        Print)  (( code |= 0x01000009 )) ;;
+        Pause)  (( code |= 0x01000008 )) ;;
+        "Scroll Lock") (( code |= 0x01000026 )) ;;
+        *) return 1 ;;
+    esac
+    printf '%d' "$code"
+}
+
+# KWin only reads kglobalshortcutsrc at login, so hand the AI key to the
+# running kglobalaccel as well — then it works right away.
+apply_ai_shortcut_live() {
+    local sc code
+    sc="$(setting ai_shortcut)"
+    [[ -n "$sc" ]] || return 0
+    command -v gdbus &>/dev/null || return 0
+    if ! code="$(qt_key_code "$sc")"; then
+        info "AI key $sc takes effect after logging in again"
+        return 0
+    fi
+    gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+        --method org.kde.KGlobalAccel.setForeignShortcut \
+        "['sencium-ai-ask.desktop','_launch','Ask AI (Antigravity)','Launch Ask AI (Antigravity)']" \
+        "[$code]" &>/dev/null \
+        && ok "AI overlay on $sc"
 }
 
 # ======================================================================
@@ -1844,7 +2030,18 @@ mode_status() {
     DRY_RUN=1
 
     resolve_rgb
+    resolve_panel
     (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+
+    step "Machine settings"
+    if [[ -f "$SETTINGS_FILE" ]]; then
+        local k
+        for k in panel rgb apps ai_shortcut; do
+            [[ -n "$(setting "$k")" ]] && ok "$k = $(setting "$k")"
+        done
+    else
+        info "none remembered yet — ./install.sh asks and saves them to $SETTINGS_FILE"
+    fi
 
     step "Packages"
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}" "${PKGS_APPS[@]}")
@@ -2071,11 +2268,21 @@ mode_status() {
 # Used by status mode (defaults to off unless --rgb is explicitly passed).
 resolve_rgb() {
     (( RGB != -1 )) && return
-    RGB=0
+    [[ "$(setting rgb)" == yes ]] && RGB=1 || RGB=0
+}
+
+# Status mode never asks: without a remembered choice it compares against the
+# repo panel as-is (the auto-hiding one).
+resolve_panel() {
+    [[ -n "$PANEL_MODE" ]] && return
+    PANEL_MODE="$(setting panel)"
+    [[ "$PANEL_MODE" == normal ]] || PANEL_MODE=oled
 }
 
 collect_answers() {
     step "Setup options"
+
+    (( RECONFIGURE )) && unset 'SETTINGS[panel]' 'SETTINGS[rgb]' 'SETTINGS[apps]'
 
     if (( SKIP_PACKAGES )); then
         SYS_UPDATE=0
@@ -2090,23 +2297,43 @@ collect_answers() {
         fi
 
         if (( SKIP_APPS == -1 )); then
-            if ask "Install desktop applications (Helium, Zed, Discord, Spotify, etc.)?" y; then
-                SKIP_APPS=0
-            else
-                SKIP_APPS=1
-            fi
+            case "$(setting apps)" in
+                yes) SKIP_APPS=0 ;;
+                no)  SKIP_APPS=1 ;;
+                *)   if ask "Install desktop applications (Helium, Zed, Discord, Spotify, etc.)?" y; then
+                         SKIP_APPS=0
+                     else
+                         SKIP_APPS=1
+                     fi ;;
+            esac
         fi
+        (( SKIP_APPS )) && save_setting apps no || save_setting apps yes
     fi
 
     if (( RGB == -1 )); then
-        if ask "Set up RGB lighting (OpenRGB + effects)?" n; then
-            RGB=1
-        else
-            RGB=0
-        fi
-        RGB_EXPLICIT=1
+        case "$(setting rgb)" in
+            yes) RGB=1 ;;
+            no)  RGB=0 ;;
+            *)   if ask "Set up RGB lighting (OpenRGB + effects)?" n; then
+                     RGB=1
+                 else
+                     RGB=0
+                 fi
+                 RGB_EXPLICIT=1 ;;
+        esac
     fi
+    (( RGB == 1 )) && save_setting rgb yes || save_setting rgb no
     (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+
+    if [[ -z "$PANEL_MODE" ]]; then
+        PANEL_MODE="$(setting panel)"
+        if [[ "$PANEL_MODE" != normal && "$PANEL_MODE" != oled ]]; then
+            explain "normal: the taskbar is always visible at the bottom." \
+                    "oled:   it hides itself 10 s after the pointer leaves, so it can't burn in."
+            PANEL_MODE="$(choose "Taskbar style" normal normal oled)"
+        fi
+    fi
+    save_setting panel "$PANEL_MODE"
 
     if (( SKIP_WIDGETS )); then
         UPDATE_WIDGETS=0
@@ -2220,6 +2447,11 @@ All prompts are asked once up front and can be pre-answered with flags:
       --no-reboot             Don't reboot, without asking
       --rgb                   Set up OpenRGB + the effects
       --no-rgb                No RGB (default); removes an existing RGB setup
+      --panel normal|oled     Taskbar always visible, or auto-hiding (OLED)
+      --reconfigure           Ask the remembered machine settings again
+
+Machine settings (taskbar, RGB, apps, AI key) are asked once and remembered
+in $SETTINGS_FILE — flags update them.
 
 More options:
       --skip-apps             Core + theming only, no applications
@@ -2259,6 +2491,9 @@ while (( $# )); do
         --no-reboot)          DO_REBOOT=0 ;;
         --rgb)                RGB=1; RGB_EXPLICIT=1 ;;
         --no-rgb)             RGB=0; RGB_EXPLICIT=1 ;;
+        --panel)              PANEL_MODE="${2:-}"; shift ;;
+        --panel=*)            PANEL_MODE="${1#--panel=}" ;;
+        --reconfigure)        RECONFIGURE=1 ;;
         --skip-apps)          SKIP_APPS=1 ;;
         --skip-packages)      SKIP_PACKAGES=1 ;;
         --skip-configs)       SKIP_CONFIGS=1 ;;
@@ -2268,6 +2503,11 @@ while (( $# )); do
     esac
     shift
 done
+
+if [[ -n "$PANEL_MODE" && "$PANEL_MODE" != normal && "$PANEL_MODE" != oled ]]; then
+    err "--panel takes normal or oled, not: $PANEL_MODE"; exit 1
+fi
+load_settings
 
 case "$MODE" in
     status) mode_status ;;
