@@ -62,14 +62,14 @@ ShellRoot {
     property string toastText: ""
     property int selectedIndex: -1
 
-    // Smooth open/close & liquid shockwave apply drivers (0..1)
+    // Open/close and apply animation drivers (0..1)
     property real openProgress: 0.0
     property real applyPart: 0.0
     property real applyExpand: 0.0
     property real applyPhase: 0.0
     property real applyFadeOut: 0.0
 
-    // Shared MediaPlayer hot-switches seamlessly from picker card -> WlrLayer.Bottom shockwave
+    // One MediaPlayer, handed from the selected tile to the apply animation
     readonly property alias sharedPlayer: sharedMediaPlayer
     property var cardVideoSink: null
 
@@ -417,10 +417,10 @@ ShellRoot {
         ScriptAction { script: Qt.quit() }
     }
 
-    // Liquid Shockwave Apply Choreography (GPU GLSL Shader on live 4K video):
-    // 1) Fire backend swap immediately at t=0 while cards part outward & scrim dissolves
-    // 2) Refractive liquid ripple wave erupts from center across the live desktop (780ms OutQuart)
-    // 3) Smooth 280ms crossfade melts our live 4K cover invisibly into the desktop underneath
+    // Apply:
+    // 1) start the backend right away while the tiles part and the scrim goes
+    // 2) the new wallpaper opens in slanted strips (shaders/slantreveal.frag)
+    // 3) our cover fades into the real wallpaper underneath
     SequentialAnimation {
         id: applySequence
         ScriptAction { script: setter.startDetached() }
@@ -436,17 +436,17 @@ ShellRoot {
             NumberAnimation {
                 target: root
                 property: "applyExpand"
-                from: 0.02
+                from: 0.0
                 to: 1.0
-                duration: 780
-                easing.type: Easing.OutQuart
+                duration: 1150
+                easing.type: Easing.Linear
             }
             NumberAnimation {
                 target: root
                 property: "applyPhase"
                 from: 0.0
                 to: 3.2
-                duration: 860
+                duration: 1150
                 easing.type: Easing.Linear
             }
         }
@@ -461,15 +461,15 @@ ShellRoot {
         ScriptAction { script: { sharedMediaPlayer.stop(); Qt.quit() } }
     }
 
-    // --- Shockwave window, on the background layer behind panels and windows ---
+    // --- Apply animation, on the background layer behind panels and windows ---
     PanelWindow {
-        id: shockwaveWin
+        id: revealWin
         visible: root.applying && root.appliedWall !== null
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
         WlrLayershell.layer: WlrLayer.Bottom
-        WlrLayershell.namespace: "sencium-wallpaper-wave"
+        WlrLayershell.namespace: "sencium-wallpaper-reveal"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
         Item {
@@ -492,7 +492,7 @@ ShellRoot {
                 source: (root.appliedWall && root.appliedWall.kind === "static")
                         ? "file://" + root.appliedWall.path
                         : ""
-                sourceSize.width: Math.max(1920, shockwaveWin.width)
+                sourceSize.width: Math.max(1920, revealWin.width)
                 fillMode: Image.PreserveAspectCrop
                 cache: true
             }
@@ -507,25 +507,25 @@ ShellRoot {
         }
 
         ShaderEffectSource {
-            id: shockwaveTex
+            id: revealTex
             sourceItem: waveMediaHost
-            live: shockwaveWin.visible
+            live: revealWin.visible
             hideSource: true
             smooth: true
             visible: false
         }
 
         ShaderEffect {
-            id: shockwaveOverlay
+            id: revealOverlay
             anchors.fill: parent
             opacity: 1.0 - root.applyFadeOut
 
-            property variant source: shockwaveTex
+            property variant source: revealTex
             property real progress: root.applyExpand
             property real aspect: width / Math.max(1, height)
             property real time: root.applyPhase
 
-            fragmentShader: Qt.resolvedUrl("shaders/shockwave.frag.qsb")
+            fragmentShader: Qt.resolvedUrl("shaders/slantreveal.frag.qsb")
         }
     }
 
