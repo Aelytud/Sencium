@@ -57,7 +57,7 @@ ShellRoot {
 
     // Apply animations (shaders/*.frag). Each apply picks one at random, never
     // the one used last time; the last one is remembered across launches.
-    readonly property var applyAnimations: ["slantreveal", "ripple", "dots", "scan", "tiles"]
+    readonly property var applyAnimations: ["slantreveal", "tiles", "scan", "shards", "flip", "slide", "cascade"]
     property string applyAnimation: "slantreveal"
     readonly property string lastAnimFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
                                            + "/sencium/last-apply-animation"
@@ -66,6 +66,11 @@ ShellRoot {
         id: lastAnim
         path: root.lastAnimFile
         printErrors: false
+    }
+
+    // Hand the keyboard back to the switcher (e.g. after the search field)
+    function returnFocus() {
+        keyRoot.forceActiveFocus()
     }
 
     function pickApplyAnimation() {
@@ -585,73 +590,14 @@ ShellRoot {
                 controller: root
             }
 
-            // Quick Search Bar overlay (press `/` or Ctrl+F)
-            Rectangle {
-                id: quickSearchBar
-                visible: !root.applying && (root.searchFocused || root.searchQuery.length > 0)
-                anchors.top: parent.top
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.topMargin: 20
-                width: 380
-                height: 42
-                radius: 6
-                color: "#eb111116"
-                border.width: 1
-                border.color: root.searchFocused ? "#ffffff" : "#34343e"
-                opacity: root.openProgress
-                z: 90
-
-                Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 14
-                    spacing: 8
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "/"
-                        color: "#8e8e96"
-                        font.family: root.fontMono
-                        font.pixelSize: 13
-                    }
-
-                    TextInput {
-                        id: globalSearchInput
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 54
-                        color: "#f4f4f5"
-                        selectionColor: "#40ffffff"
-                        font.family: root.fontSans
-                        font.pixelSize: 14
-                        text: root.searchQuery
-                        onTextChanged: if (root.searchQuery !== text) root.searchQuery = text
-                        onActiveFocusChanged: root.searchFocused = activeFocus
-                        Keys.onEscapePressed: {
-                            root.searchQuery = ""
-                            root.searchFocused = false
-                            keyRoot.forceActiveFocus()
-                        }
-                        Keys.onReturnPressed: root.applySelected()
-                        Keys.onEnterPressed: root.applySelected()
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.shown.length
-                        color: "#71717a"
-                        font.family: root.fontMono
-                        font.pixelSize: 12
-                    }
-                }
-            }
-
             // Matching slanted parallelogram OLED confirmation pill (e.g. Lock & Login apply)
             Item {
                 id: toastWrap
                 visible: root.toastText.length > 0
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.verticalCenter
-                anchors.bottomMargin: Math.round(Math.max(380, Math.min(540, parent.height * 0.54)) * 0.5) + 28
+                // Below the bottom bar
+                anchors.top: parent.verticalCenter
+                anchors.topMargin: Math.round(Math.max(380, Math.min(540, parent.height * 0.54)) * 0.5) - 14 + 16 + 42 + 30
                 readonly property int pillH: 38
                 readonly property real pillSlant: pillH * 0.24
                 readonly property int coreW: toastRow.implicitWidth + 30
@@ -718,8 +664,7 @@ ShellRoot {
 
                 if ((event.key === Qt.Key_Slash && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
                     || (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier))) {
-                    root.searchFocused = true
-                    globalSearchInput.forceActiveFocus()
+                    bannerView.focusSearch()
                     event.accepted = true
                     return
                 }
