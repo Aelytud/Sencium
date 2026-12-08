@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""sencium-ai — Google Antigravity (agy) CLI backend for the Quickshell UI.
+
+Subcommands:
+  meta                   JSON: models, recent agy conversations, workspaces, slash commands
+  history CID            JSON: parsed messages from agy's transcript.jsonl for CID
+  ask [options] PROMPT   Stream NDJSON (init, activity, delta, done, error) from agy
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+HOME = Path.home()
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "sencium"
+MODELS_CACHE = CACHE / "agy-models-v2.json"
+BRAIN_DIR = HOME / ".gemini" / "antigravity-cli" / "brain"
+
+DEFAULT_MODELS = [
+    {"id": "gemini-4-carbon-medium",       "label": "Gemini 4 Carbon (Medium)", "tag": "Carbon"},
+    {"id": "gemini-4-carbon-low",          "label": "Gemini 4 Carbon (Low)",    "tag": "Fast"},
+    {"id": "gemini-4-carbon-high",         "label": "Gemini 4 Carbon (High)",   "tag": "Carbon"},
+    {"id": "gemini-4-neon-high",           "label": "Gemini 4 Neon (High)",     "tag": "Neon"},
+    {"id": "gemini-4-neon-xhigh",          "label": "Gemini 4 Neon (XHigh)",    "tag": "Max"},
+    {"id": "gemini-4-neon-medium",         "label": "Gemini 4 Neon (Medium)",   "tag": "Neon"},
+    {"id": "gemini-4-hydrogen-medium",     "label": "Gemini 4 Hydrogen (Med)",  "tag": "Balanced"},
+    {"id": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)",      "tag": "Agent"},
+    {"id": "claude-sonnet-5-5-medium",     "label": "Claude Sonnet 5.5 (Med)",  "tag": "Sonnet"},
+    {"id": "claude-opus-5-5-high",         "label": "Claude Opus 5.5 (High)",   "tag": "Opus"},
+]
+
+SLASH_COMMANDS = [
+    {"cmd": "/plan",     "desc": "Step-by-step plan before execution"},
+    {"cmd": "/boost",    "desc": "Deep thinking, multiple perspectives & verification"},
+    {"cmd": "/browser",  "desc": "Web browsing & interactive web tasks"},
+    {"cmd": "/grill-me", "desc": "Interactive interview to resolve design decisions"},
+    {"cmd": "/goal",     "desc": "Thorough autonomous run until goal is achieved"},
+    {"cmd": "/teamwork", "desc": "Multi-agent team for larger projects"},
+    {"cmd": "/compact",  "desc": "Compact conversation context"},
+]
+
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def tag_for_model(mid):
+    low = mid.lower()
+    if "orchestrator" in low:
+        return "Agent"
+    if "claude-opus" in low:
+        return "Opus"
+    if "claude-sonnet" in low:
+        return "Sonnet"
+    if "neon" in low:
+        return "Neon"
+    if "carbon" in low:
+        return "Carbon"
+    if "hydrogen" in low:
+        return "Hydrogen"
+    return "Model"
+
+
+def fetch_agy_models():
+    agy = shutil.which("agy")
+    if not agy:
+        return []
+    try:
+        r = subprocess.run([agy, "models"], capture_output=True, text=True, timeout=6)
+    except Exception:
+        return []
+    out = []
+    seen = set()
+    ansi_rx = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    line_rx = re.compile(r"^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$")
+    for raw in r.stdout.splitlines():
+        clean = ansi_rx.sub("", raw.split("\r")[-1]).strip()
+        m = line_rx.match(clean)
+        if not m:
+            continue
+        mid, label = m.group(1).strip(), m.group(2).strip()
+        if mid in seen:
+            continue
+        seen.add(mid)
+        out.append({"id": mid, "label": label, "tag": tag_for_model(mid)})
+    return out
+
+
+def load_models(refresh=False):
+    if not refresh and MODELS_CACHE.is_file():
+        try:
+            age = time.time() - MODELS_CACHE.stat().st_mtime
+            data = json.loads(MODELS_CACHE.read_text(encoding="utf-8"))
+            if isinstance(data, list) and len(data) >= 3 and age < 86400:
+                return data
+        except Exception:
+            pass
+    fetched = fetch_agy_models()
+    if fetched:
+        try:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            MODELS_CACHE.write_text(json.dumps(fetched, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        return fetched
+    return DEFAULT_MODELS
+
+
+def list_conversations(limit=18):
+    agy = shutil.which("agy")
+    if not agy:
+        return []
+    try:
+        r = subprocess.run([agy, "conversations", "list"], capture_output=True, text=True, timeout=3)
+    except Exception:
+        return []
+    out = []
+    rx = re.compile(
+        r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+"
+        r"(\S+\s+\S+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(\S+)\s+(.*)$"
+    )
+    for raw in r.stdout.splitlines():
+        m = rx.match(raw.strip())
+        if not m:
+            continue
+        cid, size, modified, status, title = m.groups()
+        out.append({
+            "id": cid,
+            "size": size,
+            "modified": modified,
+            "status": status,
+            "title": (title.strip() or cid[:8]),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def list_workspaces():
+    repo_label = f"~/{REPO.relative_to(HOME)}" if REPO.is_relative_to(HOME) else str(REPO)
+    cands = [
+        {"path": str(REPO), "label": repo_label},
+        {"path": str(HOME), "label": "~"},
+    ]
+    for sub in ("Projects", "projects", "Dev", "dev", "code", "Code", "Documents"):
+        p = HOME / sub
+        if p.is_dir():
+            cands.append({"path": str(p), "label": f"~/{sub}"})
+    seen = set()
+    out = []
+    for c in cands:
+        if Path(c["path"]).is_dir() and c["path"] not in seen:
+            seen.add(c["path"])
+            out.append(c)
+    return out
+
+
+def cmd_meta():
+    print(json.dumps({
+        "models": load_models(),
+        "conversations": list_conversations(),
+        "workspaces": list_workspaces(),
+        "slashCommands": SLASH_COMMANDS,
+        "efforts": EFFORTS,
+        "modes": [
+            {"id": "auto",         "label": "Auto"},
+            {"id": "plan",         "label": "Plan"},
+            {"id": "accept-edits", "label": "Edit"},
+        ],
+    }, ensure_ascii=False))
+    return 0
+
+
+def cmd_history(args):
+    """Parse real user/assistant turns from agy's transcript.jsonl for a conversation ID."""
+    if not args:
+        print(json.dumps({"ok": False, "messages": []}))
+        return 1
+    cid = args[0].strip()
+    if not re.match(r"^[0-9a-f-]{8,64}$", cid):
+        print(json.dumps({"ok": False, "messages": []}))
+        return 1
+    log_path = BRAIN_DIR / cid / ".system_generated" / "logs" / "transcript.jsonl"
+    if not log_path.is_file():
+        print(json.dumps({"ok": False, "messages": []}))
+        return 0
+
+    msgs = []
+    last_model = ""
+    try:
+        for raw in log_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not raw.strip():
+                continue
+            try:
+                ev = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            etype = ev.get("type")
+            if etype == "USER_INPUT":
+                txt = (ev.get("content") or "").strip()
+                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", txt, re.S)
+                if m:
+                    txt = m.group(1).strip()
+                if txt:
+                    msgs.append({"role": "user", "text": txt})
+            elif etype == "PLANNER_RESPONSE":
+                if ev.get("model"):
+                    last_model = str(ev["model"])
+                txt = (ev.get("content") or "").strip()
+                if txt:
+                    msgs.append({"role": "ai", "text": txt, "activity": "", "tools": []})
+    except OSError:
+        pass
+
+    print(json.dumps({"ok": True, "model": last_model, "messages": msgs[-24:]}, ensure_ascii=False))
+    return 0
+
+
+def friendly_tool_event(step_type, step_update):
+    st = (step_type or "").lower()
+    if "think" in st or "thought" in st or "reason" in st:
+        return "Thinking…"
+    tc = step_update.get("tool_call") or {}
+    name = step_update.get("tool_name") or step_update.get("name") or tc.get("name") or ""
+    args = step_update.get("arguments") or tc.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = {}
+    detail = ""
+    if isinstance(args, dict):
+        for k in ("Path", "path", "CommandLine", "command", "query", "Pattern", "url"):
+            val = args.get(k)
+            if isinstance(val, str) and val.strip():
+                v = val.strip().splitlines()[0]
+                if k in ("Path", "path"):
+                    v = Path(v).name
+                detail = (v[:42] + "…") if len(v) > 42 else v
+                break
+    if name:
+        mapping = {
+            "search_web":      "Searching web",
+            "read_file":       "Reading",
+            "write_file":      "Writing",
+            "edit_file":       "Editing",
+            "run_command":     "Running",
+            "grep_search":     "Searching",
+            "find_by_name":    "Finding",
+            "invoke_subagent": "Running subagent",
+        }
+        label = mapping.get(name, name.replace("_", " ").capitalize())
+        return f"{label} {detail}" if detail else f"{label}…"
+    if "tool" in st or "command" in st or "search" in st:
+        return "Running tool…"
+    return ""
+
+
+def cmd_ask(args):
+    model = "gemini-4-carbon-medium"
+    effort = "medium"
+    mode = "auto"
+    cwd = str(HOME)
+    cid = ""
+    rest = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--model" and i + 1 < len(args):
+            model = args[i + 1]; i += 2
+        elif args[i] == "--effort" and i + 1 < len(args):
+            effort = args[i + 1]; i += 2
+        elif args[i] == "--mode" and i + 1 < len(args):
+            mode = args[i + 1]; i += 2
+        elif args[i] == "--cwd" and i + 1 < len(args):
+            cwd = args[i + 1]; i += 2
+        elif args[i] == "--conversation" and i + 1 < len(args):
+            cid = args[i + 1]; i += 2
+        else:
+            rest.append(args[i]); i += 1
+
+    prompt = " ".join(rest).strip()
+    if not prompt:
+        emit({"type": "error", "text": "Empty prompt"})
+        return 1
+
+    agy = shutil.which("agy")
+    if not agy:
+        emit({"type": "error", "text": "agy (antigravity-cli) not found in PATH"})
+        return 1
+
+    if not Path(cwd).is_dir():
+        cwd = str(HOME)
+
+    cmd = [
+        agy,
+        "--output-format", "stream-json",
+        "--model", model,
+        "--effort", effort,
+        "--mode", mode,
+    ]
+    if cid:
+        cmd += ["--conversation", cid]
+    cmd.append(f"--print={prompt}")
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            cwd=cwd,
+            start_new_session=True,
+        )
+    except Exception as e:
+        emit({"type": "error", "text": str(e)})
+        return 1
+
+    def cleanup_child(_signum=None, _frame=None):
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, cleanup_child)
+    signal.signal(signal.SIGINT, cleanup_child)
+
+    got_result = False
+    full_text = ""
+    out_cid = cid
+    last_activity = ""
+
+    assert proc.stdout is not None
+    for raw in proc.stdout:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        kind = ev.get("event")
+        if kind == "init":
+            if ev.get("conversation_id"):
+                out_cid = ev["conversation_id"]
+                emit({"type": "init", "cid": out_cid})
+        elif kind == "step_update":
+            su = ev.get("step_update") or {}
+            stype = su.get("step_type") or ""
+            if stype == "agent_response":
+                delta = su.get("text_delta") or ""
+                if delta:
+                    full_text += delta
+                    emit({"type": "delta", "text": delta})
+            else:
+                lbl = friendly_tool_event(stype, su)
+                if lbl and lbl != last_activity:
+                    last_activity = lbl
+                    emit({"type": "activity", "label": lbl})
+        elif kind == "result":
+            res = ev.get("result") or {}
+            if res.get("conversation_id"):
+                out_cid = res["conversation_id"]
+            if res.get("status") == "SUCCESS":
+                got_result = True
+                resp = res.get("response") or full_text
+                emit({"type": "done", "text": resp.strip(), "cid": out_cid})
+            else:
+                got_result = True
+                err = res.get("error") or res.get("response") or "Request failed"
+                emit({"type": "error", "text": str(err)})
+
+    rc = proc.wait()
+    if not got_result:
+        err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+        if full_text.strip():
+            emit({"type": "done", "text": full_text.strip(), "cid": out_cid})
+        else:
+            emit({"type": "error", "text": err_txt or f"agy exited with code {rc}"})
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        return cmd_meta()
+    sub = args[0]
+    if sub == "meta":
+        return cmd_meta()
+    if sub == "history":
+        return cmd_history(args[1:])
+    if sub == "ask":
+        return cmd_ask(args[1:])
+    return cmd_ask(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,3112 @@
+#!/usr/bin/env python3
+"""sencium-workshop — Wallpaper Engine Steam Workshop browser & downloader.
+
+Browses the Steam Workshop for Wallpaper Engine (AppID 431960), downloads
+Video wallpapers into Sencium's wallpapers/Dynamic/ (or wallpapers/Private/),
+prepares them for Smart Video Wallpaper Reborn (H.264/WebM, audio stripped,
+optional seamless crossfade loop), and hands them straight to sencium-wallpaper.
+
+Works out of the box with ZERO API key for browsing (via Steam Workshop +
+public ISteamRemoteStorage/GetPublishedFileDetails), or uses the official
+IPublishedFileService/QueryFiles API when a Steam Web API key is configured.
+
+For 1-click downloads of Workshop items (which require owning Wallpaper Engine),
+uses `depotdownloader` (recommended) or `steamcmd`, and can also import any
+already-subscribed items directly from the local Steam client workshop folder.
+
+Usage:
+  sencium-workshop ui          launch the standalone desktop app window
+  sencium-workshop status
+  sencium-workshop config [--steam-user USER] [--api-key KEY] [--auto-private 0|1] [--strip-audio 0|1]
+  sencium-workshop browse [--query Q] [--sort trend|popular|toprated|recent]
+                          [--days 1|7|30|90|365|-1] [--type video|all]
+                          [--resolution RES] [--rating everyone|questionable|mature|all]
+                          [--genre GENRE] [--page N] [--per-page N]
+  sencium-workshop download ID [--dest auto|dynamic|private] [--title T]
+                               [--rating R] [--loop 0|1] [--apply 0|1]
+  sencium-workshop delete ID
+  sencium-workshop installed
+  sencium-workshop import-steam [--dest auto|dynamic|private]
+  sencium-workshop login [--user USER]
+"""
+
+import argparse
+import concurrent.futures
+import ctypes
+import hashlib
+import html
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from types import SimpleNamespace
+from pathlib import Path
+
+APP_ID = "431960"
+REPO = Path(__file__).resolve().parent.parent
+DYNAMIC = REPO / "wallpapers" / "Dynamic"
+PRIVATE = REPO / "wallpapers" / "Private"
+MANIFEST_FILE = REPO / "wallpapers" / "workshop.json"
+WALLPAPER_BIN = REPO / "bin" / "sencium-wallpaper"
+LOOP_BIN = REPO / "bin" / "sencium-video-loop"
+
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sencium"
+CONFIG_FILE = CONFIG_DIR / "workshop.json"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium"
+INSTALLED_FILE = STATE_DIR / "workshop-installed.json"
+CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "sencium" / "workshop"
+
+VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov"}
+CONVERTIBLE_VIDEO_EXT = {".avi", ".wmv", ".flv", ".m4v", ".ogv"}
+ALL_VIDEO_EXT = VIDEO_EXT | CONVERTIBLE_VIDEO_EXT
+
+STEAM_CONFIG_FILES = [
+    Path.home() / ".local/share/Steam/config/loginusers.vdf",
+    Path.home() / ".steam/steam/config/loginusers.vdf",
+    Path.home() / ".var/app/com.valvesoftware.Steam/.local/share/Steam/config/loginusers.vdf",
+]
+
+STEAM_WORKSHOP_DIRS = [
+    Path.home() / ".local/share/Steam/steamapps/workshop/content" / APP_ID,
+    Path.home() / ".steam/steam/steamapps/workshop/content" / APP_ID,
+    Path.home() / ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/workshop/content" / APP_ID,
+    Path.home() / "Steam/steamapps/workshop/content" / APP_ID,
+]
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) SenciumWorkshop/1.0"
+
+RESOLUTION_TAGS = {
+    "Standard Definition",
+    "1280 x 720",
+    "1366 x 768",
+    "1920 x 1080",
+    "2560 x 1440",
+    "3840 x 2160",
+    "Ultrawide Standard Definition",
+    "Ultrawide 2560 x 1080",
+    "Ultrawide 3440 x 1440",
+    "Dual Standard Definition",
+    "Dual 3840 x 1080",
+    "Dual 5120 x 1440",
+    "Dual 7680 x 2160",
+    "Triple Standard Definition",
+    "Triple 4096 x 768",
+    "Triple 5760 x 1080",
+    "Triple 7680 x 1440",
+    "Triple 11520 x 2160",
+    "Portrait Standard Definition",
+    "Portrait 720 x 1280",
+    "Portrait 1080 x 1920",
+    "Portrait 1440 x 2560",
+    "Portrait 2160 x 3840",
+    "Dynamic resolution",
+    "Other resolution",
+    "Portrait",
+}
+
+TYPE_TAGS = {"Video", "Scene", "Web", "Application"}
+TYPE_ORDER = ["Scene", "Video", "Web", "Application"]
+RATING_TAGS = {"Everyone", "Questionable", "Mature"}
+ALL_GENRE_TAGS = [
+    "Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk",
+    "Fantasy", "Game", "Girls", "Guys", "Landscape", "Medieval",
+    "Memes", "MMD", "Music", "Nature", "Pixel art", "Relaxing",
+    "Retro", "Sci-Fi", "Sports", "Technology", "Television",
+    "Vehicle", "Unspecified",
+]
+DEFAULT_EXCLUDE_TAGS = ["Girls", "MMD", "Unspecified"]
+FILTER_SCHEMA_VERSION = 3
+
+DEFAULT_FILTERS = {
+    "schema_version": FILTER_SCHEMA_VERSION,
+    "sort": "trend",
+    "days": 30,
+    "types": ["Video"],
+    "ratings": ["Everyone"],
+    "resolutions": [],
+    "exclude_tags": list(DEFAULT_EXCLUDE_TAGS),
+    "approved_only": False,
+    "audio_responsive": False,
+    "hide_installed": False,
+    "sidebar_open": True,
+    "apply_target": "desktop",
+}
+
+# Used ONLY when "Girls" is excluded and the user did not explicitly search for these terms,
+# because many Douyin/TikTok/K-pop fancam uploaders omit the "Girls" tag on Steam Workshop.
+IDOL_SPAM_RE = re.compile(
+    r"(?:"
+    r"\bk-?pop\b|\bfancam\b|\baespa\b|\bnewjeans\b|\bblackpink\b|\bbabymonster\b|"
+    r"\billit\b|\ble\s*sserafim\b|\blesseraff?im\b|\bitzy\b|\btwice\b|\bwonyoung\b|"
+    r"\bkarina\b|\bchaewon\b|\bjennie\b|\bjisoo\b|\bros[eé]\b|\bgravure\b|\bcoser\b|"
+    r"\bcosplay\b|\bbikini\b|\blingerie\b|\bwaifu\b|\bsexy\s+girl\b|\bhot\s+girl\b|"
+    r"美女|女团|韩国女团|小姐姐|性感|女神|写真|御姐|甜妹|纯欲|黑丝|制服|辣妹|大长腿|热舞|抖音|コスプレ"
+    r")",
+    re.IGNORECASE,
+)
+
+BALANCED_BUCKETS = [
+    {"id": "approved",  "label": "Approved",  "approved": True,  "genre": "",          "sort": "popular", "days": -1},
+    {"id": "landscape", "label": "Landscape", "approved": False, "genre": "Landscape", "sort": "popular", "days": -1},
+    {"id": "cyberpunk", "label": "Cyberpunk", "approved": False, "genre": "Cyberpunk", "sort": "popular", "days": -1},
+    {"id": "abstract",  "label": "Abstract",  "approved": False, "genre": "Abstract",  "sort": "popular", "days": -1},
+    {"id": "scifi",     "label": "Sci-Fi",    "approved": False, "genre": "Sci-Fi",    "sort": "popular", "days": -1},
+    {"id": "nature",    "label": "Nature",    "approved": False, "genre": "Nature",    "sort": "popular", "days": -1},
+    {"id": "relaxing",  "label": "Relaxing",  "approved": False, "genre": "Relaxing",  "sort": "popular", "days": -1},
+    {"id": "fantasy",   "label": "Fantasy",   "approved": False, "genre": "Fantasy",   "sort": "popular", "days": -1},
+    {"id": "cgi",       "label": "CGI",       "approved": False, "genre": "CGI",       "sort": "popular", "days": -1},
+    {"id": "game",      "label": "Game",      "approved": False, "genre": "Game",      "sort": "popular", "days": -1},
+]
+
+DISCOVER_CACHE_TTL = 300  # seconds
+
+
+# ---------------------------------------------------------------------------
+# Config & State
+# ---------------------------------------------------------------------------
+
+def normalize_filters(raw):
+    out = dict(DEFAULT_FILTERS)
+    out["types"] = list(DEFAULT_FILTERS["types"])
+    out["ratings"] = list(DEFAULT_FILTERS["ratings"])
+    out["resolutions"] = []
+    out["exclude_tags"] = list(DEFAULT_EXCLUDE_TAGS)
+    if not isinstance(raw, dict):
+        return out
+
+    schema_ver = 0
+    try:
+        schema_ver = int(raw.get("schema_version") or 0)
+    except (TypeError, ValueError):
+        schema_ver = 0
+
+    if raw.get("sort") in ("trend", "popular", "toprated", "recent", "lastupdated"):
+        out["sort"] = raw["sort"]
+    elif raw.get("sort") == "balanced":
+        out["sort"] = "trend"
+    try:
+        days = int(raw.get("days", out["days"]))
+        if days in (1, 7, 30, 90, 365, -1):
+            out["days"] = days
+    except (TypeError, ValueError):
+        pass
+
+    if isinstance(raw.get("types"), list):
+        valid_t = [t for t in raw["types"] if t in TYPE_TAGS]
+        out["types"] = valid_t
+    elif isinstance(raw.get("type"), str):
+        t_low = raw["type"].strip().lower()
+        if t_low == "all":
+            out["types"] = list(TYPE_ORDER)
+        elif t_low.capitalize() in TYPE_TAGS:
+            out["types"] = [t_low.capitalize()]
+
+    if isinstance(raw.get("ratings"), list):
+        valid_r = [r for r in raw["ratings"] if r in RATING_TAGS]
+        out["ratings"] = valid_r or ["Everyone"]
+
+    if isinstance(raw.get("resolutions"), list):
+        out["resolutions"] = [str(r).strip() for r in raw["resolutions"] if str(r).strip()]
+    elif isinstance(raw.get("resolution"), str) and raw["resolution"].strip():
+        out["resolutions"] = [raw["resolution"].strip()]
+
+    if isinstance(raw.get("exclude_tags"), list):
+        seen_exc = []
+        for t in raw["exclude_tags"]:
+            ts = str(t).strip()
+            if ts and ts not in seen_exc:
+                seen_exc.append(ts)
+        out["exclude_tags"] = seen_exc
+    if "approved_only" in raw:
+        out["approved_only"] = bool(raw["approved_only"])
+    if "audio_responsive" in raw:
+        out["audio_responsive"] = bool(raw["audio_responsive"])
+    if "hide_installed" in raw:
+        out["hide_installed"] = bool(raw["hide_installed"])
+    if "sidebar_open" in raw:
+        out["sidebar_open"] = bool(raw["sidebar_open"])
+    if raw.get("apply_target") in ("desktop", "lock", "both"):
+        out["apply_target"] = raw["apply_target"]
+
+    # Upgrade legacy v1/v2 configs cleanly to WP Engine v3 defaults
+    if schema_ver < FILTER_SCHEMA_VERSION:
+        if "exclude_tags" not in raw:
+            out["exclude_tags"] = list(DEFAULT_EXCLUDE_TAGS)
+        if out["sort"] == "trend" and out["days"] == 7 and schema_ver < 2:
+            out["days"] = 30
+
+    out["schema_version"] = FILTER_SCHEMA_VERSION
+    return out
+
+
+def load_config():
+    default = {
+        "steam_user": "",
+        "api_key": "",
+        "auth_verified": False,
+        "auth_verified_at": 0,
+        "auto_private_mature": True,
+        "strip_audio": True,
+        "filters": dict(DEFAULT_FILTERS),
+    }
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            default.update(data)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    default["filters"] = normalize_filters(default.get("filters"))
+    return default
+
+
+def save_config(cfg):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_FILE)
+
+
+def load_installed():
+    try:
+        data = json.loads(INSTALLED_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+    # Prune entries whose files were removed manually
+    cleaned = {}
+    changed = False
+    for wid, entry in data.items():
+        p = entry.get("path", "") if isinstance(entry, dict) else ""
+        if p and Path(p).is_file():
+            cleaned[str(wid)] = entry
+        else:
+            changed = True
+    if changed:
+        save_installed(cleaned)
+    return cleaned
+
+
+def save_installed(data):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = INSTALLED_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, INSTALLED_FILE)
+
+
+def load_manifest():
+    """Load the repo-tracked Workshop wallpaper manifest (wallpapers/workshop.json)."""
+    try:
+        raw = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+    items = raw.get("items") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    out = {}
+    if isinstance(items, list):
+        for entry in items:
+            if not isinstance(entry, dict):
+                continue
+            wid = str(entry.get("id") or "").strip()
+            if not wid.isdigit():
+                continue
+            rating = str(entry.get("rating") or "Everyone").strip() or "Everyone"
+            bucket = "private" if (entry.get("bucket") == "private" or rating.lower() == "mature") else "dynamic"
+            out[wid] = {
+                "id": wid,
+                "title": str(entry.get("title") or f"workshop-{wid}").strip(),
+                "bucket": bucket,
+                "rating": rating,
+                "loop": bool(entry.get("loop", False)),
+                "author": str(entry.get("author") or "").strip(),
+                "resolution": str(entry.get("resolution") or "").strip(),
+                "preview_url": str(entry.get("preview_url") or "").strip(),
+            }
+    return out
+
+
+def save_manifest(items_by_id):
+    """Write the repo-tracked Workshop wallpaper manifest deterministically."""
+    MANIFEST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ordered = [items_by_id[k] for k in sorted(items_by_id.keys(), key=lambda x: (int(x) if x.isdigit() else 0, x))]
+    payload = {
+        "version": 1,
+        "items": ordered,
+    }
+    tmp = MANIFEST_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, MANIFEST_FILE)
+
+
+def record_manifest_item(wid, title, bucket, rating="Everyone", make_loop=False,
+                         author="", resolution="", preview_url=""):
+    wid = str(wid).strip()
+    if not wid.isdigit():
+        return
+    manifest = load_manifest()
+    eff_bucket = "private" if (bucket == "private" or str(rating).lower() == "mature") else "dynamic"
+    manifest[wid] = {
+        "id": wid,
+        "title": (title or f"workshop-{wid}").strip(),
+        "bucket": eff_bucket,
+        "rating": (rating or "Everyone").strip(),
+        "loop": bool(make_loop),
+        "author": (author or "").strip(),
+        "resolution": (resolution or "").strip(),
+        "preview_url": (preview_url or "").strip(),
+    }
+    try:
+        save_manifest(manifest)
+    except OSError:
+        pass
+
+
+def remove_manifest_item(wid):
+    wid = str(wid).strip()
+    manifest = load_manifest()
+    if wid in manifest:
+        del manifest[wid]
+        try:
+            save_manifest(manifest)
+        except OSError:
+            pass
+
+
+def find_existing_installed_file(wid):
+    """Check if Workshop item <wid> already exists in wallpapers/Dynamic or wallpapers/Private."""
+    wid = str(wid).strip()
+    installed = load_installed()
+    ent = installed.get(wid)
+    if ent and ent.get("path") and Path(ent["path"]).is_file():
+        return Path(ent["path"]), ent.get("bucket") or "dynamic"
+    suffix_pat = f"-{wid}"
+    for bucket_name, folder in (("dynamic", DYNAMIC), ("private", PRIVATE)):
+        if not folder.is_dir():
+            continue
+        try:
+            for p in folder.iterdir():
+                if p.is_file() and p.suffix.lower() in VIDEO_EXT and p.stem.endswith(suffix_pat):
+                    return p, bucket_name
+        except OSError:
+            pass
+    return None, None
+
+
+def reconcile_manifest_with_installed():
+    """Ensure local installed records match files on disk & return (manifest, missing_items)."""
+    manifest = load_manifest()
+    installed = load_installed()
+    inst_changed = False
+    missing = []
+
+    for wid, entry in manifest.items():
+        if wid in installed and installed[wid].get("path") and Path(installed[wid]["path"]).is_file():
+            continue
+        found_path, found_bucket = find_existing_installed_file(wid)
+        if found_path is not None:
+            try:
+                fsize = found_path.stat().st_size
+            except OSError:
+                fsize = 0
+            installed[wid] = {
+                "id": wid,
+                "title": entry["title"],
+                "author": entry.get("author", ""),
+                "preview_url": entry.get("preview_url", ""),
+                "resolution": entry.get("resolution", ""),
+                "file_size": fsize,
+                "size_text": format_size(fsize),
+                "path": str(found_path),
+                "bucket": found_bucket or entry["bucket"],
+                "rating": entry.get("rating", "Everyone"),
+                "installed_at": int(time.time()),
+            }
+            inst_changed = True
+        else:
+            missing.append(entry)
+
+    if inst_changed:
+        save_installed(installed)
+    return manifest, missing
+
+
+def find_downloader():
+    candidates = [
+        ("depotdownloader", shutil.which("depotdownloader")),
+        ("depotdownloader", shutil.which("DepotDownloader")),
+        ("depotdownloader", shutil.which("steamdepotdownloader")),
+        ("depotdownloader", "/usr/bin/depotdownloader"),
+        ("depotdownloader", "/usr/bin/DepotDownloader"),
+        ("depotdownloader", "/usr/bin/steamdepotdownloader"),
+        ("depotdownloader", str(Path.home() / ".local/bin/depotdownloader")),
+        ("depotdownloader", str(Path.home() / ".local/bin/DepotDownloader")),
+        ("steamcmd", shutil.which("steamcmd")),
+        ("steamcmd", "/usr/bin/steamcmd"),
+    ]
+    for kind, path in candidates:
+        if path and os.access(path, os.X_OK):
+            return kind, path
+    return None, ""
+
+
+def detect_steam_account_name():
+    """Auto-detect the most recently logged-in Steam AccountName from loginusers.vdf."""
+    for vdf in STEAM_CONFIG_FILES:
+        if not vdf.is_file():
+            continue
+        try:
+            text = vdf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        # Parse user blocks inside "users" { "<steamid64>" { "AccountName" "..." ... } }
+        first_acc = ""
+        for m in re.finditer(r'"\d{17}"\s*\{([^}]*)\}', text, re.S):
+            block = m.group(1)
+            m_acc = re.search(r'"AccountName"\s+"([^"]+)"', block, re.I)
+            if not m_acc:
+                continue
+            acc = m_acc.group(1).strip()
+            if not first_acc:
+                first_acc = acc
+            if re.search(r'"MostRecent"\s+"1"', block, re.I):
+                return acc
+        if first_acc:
+            return first_acc
+    return ""
+
+
+def find_steam_workshop_dir():
+    for d in STEAM_WORKSHOP_DIRS:
+        if d.is_dir():
+            return d
+    return None
+
+
+def find_local_steam_item(wid):
+    for d in STEAM_WORKSHOP_DIRS:
+        cand = d / str(wid)
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def format_size(num_bytes):
+    try:
+        b = float(num_bytes)
+    except (TypeError, ValueError):
+        return ""
+    if b <= 0:
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if b < 1024.0 or unit == "GB":
+            return f"{b:.1f} {unit}" if unit != "B" else f"{int(b)} B"
+        b /= 1024.0
+    return ""
+
+
+def clean_bbcode(text):
+    if not text:
+        return ""
+    text = html.unescape(text)
+    text = re.sub(r"\[/?[a-zA-Z0-9*]+(?:=[^\]]*)?\]", "", text)
+    text = re.sub(r"\r\n?", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def slugify(name, fallback="wallpaper"):
+    s = html.unescape(name or "").strip()
+    s = re.sub(r"[^\w\s-]", "", s, flags=re.UNICODE)
+    s = re.sub(r"[-\s]+", "-", s).strip("-_").lower()
+    return (s[:72] or fallback)
+
+
+def mask_key(key):
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "*" * len(key)
+    return key[:4] + "…" + key[-4:]
+
+
+_SUPPRESS_EMIT = False
+
+
+def emit(obj):
+    if _SUPPRESS_EMIT:
+        return
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Steam API & Workshop Browsing
+# ---------------------------------------------------------------------------
+
+def http_request(url, data=None, headers=None, timeout=18):
+    hdrs = {"User-Agent": USER_AGENT}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def parse_ratings_arg(ratings_str, legacy_rating):
+    """Return canonical list of selected age ratings from --ratings or legacy --rating."""
+    if ratings_str is not None and ratings_str.strip() != "":
+        out = []
+        for part in ratings_str.split(","):
+            p = part.strip().capitalize()
+            if p in RATING_TAGS and p not in out:
+                out.append(p)
+        return out
+    r = (legacy_rating or "").strip().lower()
+    if r == "all":
+        return ["Everyone", "Questionable", "Mature"]
+    if r == "questionable":
+        return ["Questionable"]
+    if r == "mature":
+        return ["Mature"]
+    return ["Everyone"]
+
+
+def parse_genres_arg(genres_str, legacy_genre):
+    out = []
+    for src in (genres_str or "", legacy_genre or ""):
+        for part in src.split(","):
+            g = part.strip()
+            if g and g not in out:
+                out.append(g)
+    return out
+
+
+def parse_types_arg(types_str, legacy_type):
+    """Return canonical list of selected types (Scene/Video/Web/Application)."""
+    if types_str is not None and str(types_str).strip() != "":
+        out = []
+        for part in str(types_str).split(","):
+            p = part.strip().capitalize()
+            if p in TYPE_TAGS and p not in out:
+                out.append(p)
+        return out
+    t_low = (legacy_type or "").strip().lower()
+    if t_low == "all":
+        return list(TYPE_ORDER)
+    if t_low.capitalize() in TYPE_TAGS:
+        return [t_low.capitalize()]
+    return ["Video"]
+
+
+def parse_resolutions_arg(resolutions_str, legacy_res):
+    out = []
+    for src in (resolutions_str or "", legacy_res or ""):
+        for part in str(src).split(","):
+            r = part.strip()
+            if r and r not in out:
+                out.append(r)
+    return out
+
+
+def parse_exclude_tags_arg(exclude_str):
+    if not exclude_str:
+        return []
+    out = []
+    for part in str(exclude_str).split(","):
+        t = part.strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def build_tag_filters(wp_types, resolution, ratings, genres, approved_only=False, exclude_tags=None, audio_responsive=False):
+    """Return (required_tags, excluded_tags) matching Wallpaper Engine's exact Steam queries."""
+    req = []
+    exc = []
+
+    if isinstance(wp_types, str):
+        wp_types = parse_types_arg(None, wp_types)
+    sel_types = [t for t in (wp_types or []) if t in TYPE_TAGS]
+    if len(sel_types) == 1:
+        req.append(sel_types[0])
+    elif 1 < len(sel_types) < len(TYPE_ORDER):
+        for missing in TYPE_ORDER:
+            if missing not in sel_types:
+                exc.append(missing)
+
+    if resolution:
+        req.append(resolution.strip())
+
+    if approved_only:
+        req.append("Approved")
+
+    if audio_responsive:
+        req.append("Audio responsive")
+
+    sel = {r for r in (ratings or []) if r in RATING_TAGS}
+    if len(sel) == 1:
+        req.append(next(iter(sel)))
+    elif len(sel) == 2:
+        for missing in ("Everyone", "Questionable", "Mature"):
+            if missing not in sel:
+                exc.append(missing)
+
+    for g in (genres or []):
+        if g and g not in req:
+            req.append(g)
+
+    req_lower = {r.lower() for r in req}
+    for tag in (exclude_tags or []):
+        ts = str(tag).strip()
+        if ts and ts.lower() not in req_lower and ts not in exc:
+            exc.append(ts)
+
+    return req, exc
+
+
+def normalize_item(raw, installed_map, author_fallback=""):
+    wid = str(raw.get("publishedfileid", "")).strip()
+    if not wid:
+        return None
+
+    raw_tags = raw.get("tags") or []
+    tags = []
+    for t in raw_tags:
+        if isinstance(t, dict):
+            name = (t.get("display_name") or t.get("tag") or "").strip()
+        else:
+            name = str(t).strip()
+        if name and name not in tags:
+            tags.append(name)
+
+    wp_type = "Unknown"
+    rating = "Everyone"
+    resolution = ""
+    approved = False
+    genre_tags = []
+    for t in tags:
+        if t == "Approved":
+            approved = True
+        elif t in TYPE_TAGS:
+            wp_type = t
+        elif t in RATING_TAGS:
+            rating = t
+        elif t in RESOLUTION_TAGS or " x " in t:
+            if not resolution:
+                resolution = t
+        else:
+            genre_tags.append(t)
+
+    # Extract vote score if available
+    vote = raw.get("vote_data") or {}
+    score = vote.get("score")
+    if isinstance(score, (int, float)):
+        score_pct = int(round(score * 100))
+    else:
+        try:
+            stars = float(raw.get("star_rating") or 0)
+        except (TypeError, ValueError):
+            stars = 0.0
+        score_pct = int(round(stars * 20)) if stars > 0 else 0
+
+    try:
+        file_size = int(raw.get("file_size") or 0)
+    except (TypeError, ValueError):
+        file_size = 0
+
+    try:
+        subs = int(raw.get("subscriptions") or raw.get("lifetime_subscriptions") or 0)
+    except (TypeError, ValueError):
+        subs = 0
+
+    try:
+        favs = int(raw.get("favorited") or raw.get("lifetime_favorited") or 0)
+    except (TypeError, ValueError):
+        favs = 0
+
+    try:
+        views = int(raw.get("views") or 0)
+    except (TypeError, ValueError):
+        views = 0
+
+    inst = installed_map.get(wid)
+    local_steam = find_local_steam_item(wid) is not None
+
+    desc = clean_bbcode(raw.get("short_description") or raw.get("description") or "")
+    if len(desc) > 500:
+        desc = desc[:497].rstrip() + "…"
+
+    preview_url = (raw.get("preview_url") or "").strip()
+    author = (raw.get("author") or author_fallback or str(raw.get("creator") or "")).strip()
+
+    return {
+        "id": wid,
+        "title": html.unescape((raw.get("title") or f"Workshop {wid}").strip()),
+        "author": html.unescape(author),
+        "preview_url": preview_url,
+        "file_size": file_size,
+        "size_text": format_size(file_size),
+        "subscriptions": subs,
+        "favorited": favs,
+        "views": views,
+        "score_pct": score_pct,
+        "wp_type": wp_type,
+        "rating": rating,
+        "resolution": resolution,
+        "approved": approved,
+        "tags": genre_tags[:10],
+        "all_tags": tags,
+        "description": desc,
+        "updated": int(raw.get("time_updated") or raw.get("time_created") or 0),
+        "installed": bool(inst),
+        "installed_path": inst.get("path", "") if inst else "",
+        "installed_bucket": inst.get("bucket", "") if inst else "",
+        "steam_local": local_steam,
+    }
+
+
+def filter_unwanted_items(items, exclude_tags, query="", hide_installed=False):
+    """Post-filter items for excluded tags and untagged idol/fancam spam."""
+    exc_lower = {str(t).strip().lower() for t in (exclude_tags or []) if str(t).strip()}
+    q_str = (query or "").strip()
+    # Only apply idol/fancam title guard when "Girls" is excluded AND user didn't search for it
+    guard_idols = ("girls" in exc_lower) and not bool(q_str and IDOL_SPAM_RE.search(q_str))
+
+    out = []
+    for it in items:
+        if hide_installed and it.get("installed"):
+            continue
+        item_tags = {str(t).lower() for t in (it.get("all_tags") or it.get("tags") or [])}
+        if exc_lower and (item_tags & exc_lower):
+            continue
+        if guard_idols:
+            hay = f"{it.get('title', '')} {' '.join(it.get('tags') or [])}"
+            if IDOL_SPAM_RE.search(hay):
+                continue
+        out.append(it)
+    return out
+
+
+def rebalance_by_creator(items, max_per_creator=2):
+    """Prevent a single mass uploader from flooding a page; keep extras at the tail."""
+    primary = []
+    overflow = []
+    counts = {}
+    for it in items:
+        key = (it.get("author") or "").strip().lower()
+        if not key:
+            primary.append(it)
+            continue
+        n = counts.get(key, 0)
+        if n < max_per_creator:
+            counts[key] = n + 1
+            primary.append(it)
+        else:
+            overflow.append(it)
+    return primary + overflow
+
+
+def fetch_details_batch(wids):
+    """Hydrate workshop IDs via Steam's public GetPublishedFileDetails (no API key)."""
+    if not wids:
+        return {}
+    form = [("itemcount", str(len(wids)))]
+    for i, wid in enumerate(wids):
+        form.append((f"publishedfileids[{i}]", str(wid)))
+    body = urllib.parse.urlencode(form).encode("utf-8")
+    raw = http_request(
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        timeout=18,
+    )
+    payload = json.loads(raw.decode("utf-8", errors="replace"))
+    details = payload.get("response", {}).get("publishedfiledetails", [])
+    out = {}
+    for d in details:
+        wid = str(d.get("publishedfileid", "")).strip()
+        if wid and d.get("result") == 1:
+            out[wid] = d
+    return out
+
+
+def browse_via_web_api(api_key, args, installed_map):
+    sort_map = {
+        "trend": 3,         # RankedByTrend
+        "popular": 9,       # RankedByTotalUniqueSubscriptions
+        "toprated": 0,      # RankedByVote
+        "recent": 1,        # RankedByPublicationDate
+        "lastupdated": 21,  # RankedByLastUpdatedDate
+    }
+    query_type = sort_map.get(args.sort, 3)
+    if args.query and args.sort == "trend":
+        # Steam text search works best with RankedByTextSearch or Trend
+        query_type = 12 if args.days == -1 else 3
+
+    params = [
+        ("key", api_key),
+        ("appid", APP_ID),
+        ("query_type", str(query_type)),
+        ("page", str(max(1, args.page))),
+        ("numperpage", str(max(1, min(50, args.per_page)))),
+        ("return_tags", "true"),
+        ("return_short_description", "true"),
+        ("return_vote_data", "true"),
+        ("return_metadata", "true"),
+        ("match_all_tags", "true"),
+    ]
+    if args.sort == "trend" and args.days > 0:
+        params.append(("days", str(args.days)))
+    if args.query:
+        params.append(("search_text", args.query))
+
+    wp_types = parse_types_arg(getattr(args, "types", None), getattr(args, "type", "video"))
+    ratings = parse_ratings_arg(args.ratings, args.rating)
+    genres = parse_genres_arg(args.genres, args.genre)
+    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
+    req_tags, exc_tags = build_tag_filters(
+        wp_types, args.resolution, ratings, genres,
+        bool(args.approved), exclude_tags, bool(getattr(args, "audio_responsive", 0))
+    )
+    for i, tag in enumerate(req_tags):
+        params.append((f"requiredtags[{i}]", tag))
+    for i, tag in enumerate(exc_tags):
+        params.append((f"excludedtags[{i}]", tag))
+
+    url = "https://api.steampowered.com/IPublishedFileService/QueryFiles/v1/?" + urllib.parse.urlencode(params)
+    raw = http_request(url, timeout=18)
+    payload = json.loads(raw.decode("utf-8", errors="replace"))
+    resp = payload.get("response", {})
+    total = int(resp.get("total") or 0)
+    raw_items = resp.get("publishedfiledetails") or []
+
+    items = []
+    for r in raw_items:
+        norm = normalize_item(r, installed_map)
+        if norm:
+            items.append(norm)
+    items = filter_unwanted_items(items, exclude_tags, args.query, bool(args.hide_installed))
+
+    has_more = (args.page * args.per_page) < total and len(raw_items) > 0
+    return {
+        "ok": True,
+        "source": "steam_api",
+        "page": args.page,
+        "per_page": args.per_page,
+        "total": total,
+        "has_more": has_more,
+        "items": items,
+    }
+
+
+def parse_workshop_ssr(page_html):
+    """Extract workshop browse payload from Steam's React/SSR embedded JSON."""
+    for m in re.finditer(r"<script[^>]*>(.*?)</script>", page_html, re.S):
+        raw_js = m.group(1).strip()
+        if not raw_js or "renderContext" not in raw_js or "total_count" not in raw_js:
+            continue
+        try:
+            outer = json.loads(raw_js)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(outer, dict):
+            continue
+        qd = (outer.get("renderContext") or {}).get("queryData")
+        if isinstance(qd, str):
+            try:
+                qd = json.loads(qd)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(qd, dict):
+            continue
+        for q in qd.get("queries") or []:
+            data = ((q.get("state") or {}).get("data")) if isinstance(q, dict) else None
+            if isinstance(data, dict) and "results" in data and "total_count" in data:
+                return data
+    return None
+
+
+def parse_workshop_html(page_html):
+    """Extract ordered (id, title, preview_url, author) from Steam Workshop browse HTML."""
+    # Each card sits in a <div data-panel=... class="workshopItem"> ... block
+    chunks = re.split(r'<div[^>]*class="[^"]*\bworkshopItem\b[^"]*"', page_html)
+    results = []
+    seen = set()
+
+    for chunk in chunks[1:]:
+        m_id = re.search(r'data-publishedfileid="(\d+)"', chunk)
+        if not m_id:
+            m_id = re.search(r'sharedfiles/filedetails/\?id=(\d+)', chunk)
+        if not m_id:
+            continue
+        wid = m_id.group(1)
+        if wid in seen:
+            continue
+        seen.add(wid)
+
+        m_title = re.search(r'class="workshopItemTitle[^"]*">(.*?)</div>', chunk, re.S)
+        title = html.unescape(re.sub(r"<[^>]+>", "", m_title.group(1)).strip()) if m_title else f"Workshop {wid}"
+
+        m_img = re.search(r'class="workshopItemPreviewImage[^"]*"[^>]*src="([^"]+)"', chunk)
+        if not m_img:
+            m_img = re.search(r'src="(https://images\.steamusercontent\.com/ugc/[^"]+)"', chunk)
+        if not m_img:
+            m_img = re.search(r'src="(https://steamuserimages-a\.akamaihd\.net/ugc/[^"]+)"', chunk)
+        preview = html.unescape(m_img.group(1)) if m_img else ""
+
+        m_author = re.search(r'class="workshopItemAuthorName[^"]*">.*?<a[^>]*>(.*?)</a>', chunk, re.S)
+        author = html.unescape(re.sub(r"<[^>]+>", "", m_author.group(1)).strip()) if m_author else ""
+
+        results.append({
+            "id": wid,
+            "title": title,
+            "preview_url": preview,
+            "author": author,
+        })
+
+    # Extract total result count if present
+    total = 0
+    m_total = re.search(r'of\s+([\d,]+)\s+entries', page_html, re.I)
+    if m_total:
+        try:
+            total = int(m_total.group(1).replace(",", ""))
+        except ValueError:
+            total = 0
+
+    has_next = bool(re.search(r'class="pagebtn"[^>]*>&gt;</a>', page_html))
+    return results, total, has_next
+
+
+def browse_via_public_workshop(args, installed_map):
+    sort_map = {
+        "trend": "trend",
+        "popular": "totaluniquesubscribers",
+        "toprated": "toprated",
+        "recent": "mostrecent",
+        "lastupdated": "lastupdated",
+    }
+    browsesort = sort_map.get(args.sort, "trend")
+    per_page = max(1, min(30, args.per_page))
+
+    params = [
+        ("appid", APP_ID),
+        ("browsesort", browsesort),
+        ("section", "readytouseitems"),
+        ("actualsort", browsesort),
+        ("p", str(max(1, args.page))),
+        ("numperpage", str(per_page)),
+    ]
+    if browsesort == "trend":
+        params.append(("days", str(args.days)))
+    if args.query:
+        params.append(("searchtext", args.query))
+
+    wp_types = parse_types_arg(getattr(args, "types", None), getattr(args, "type", "video"))
+    ratings = parse_ratings_arg(args.ratings, args.rating)
+    genres = parse_genres_arg(args.genres, args.genre)
+    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
+    req_tags, exc_tags = build_tag_filters(
+        wp_types, args.resolution, ratings, genres,
+        bool(args.approved), exclude_tags, bool(getattr(args, "audio_responsive", 0))
+    )
+    for tag in req_tags:
+        params.append(("requiredtags[]", tag))
+    for tag in exc_tags:
+        params.append(("excludedtags[]", tag))
+
+    url = "https://steamcommunity.com/workshop/browse/?" + urllib.parse.urlencode(params)
+    headers = {
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cookie": "Steam_Language=english; birthtime=283993201; lastagecheckage=1-0-1979; wants_mature_content=1; mature_content=1",
+    }
+    raw_html = http_request(url, headers=headers, timeout=18).decode("utf-8", errors="replace")
+
+    ssr_data = parse_workshop_ssr(raw_html)
+    if ssr_data is not None:
+        creator_map = {}
+        for c in ssr_data.get("creator_player_link_details") or []:
+            pub = c.get("public_data") if isinstance(c, dict) else None
+            if isinstance(pub, dict) and pub.get("steamid") and pub.get("persona_name"):
+                creator_map[str(pub["steamid"])] = str(pub["persona_name"])
+
+        raw_results = ssr_data.get("results") or []
+        items = []
+        for r in raw_results:
+            if not isinstance(r, dict):
+                continue
+            creator_id = str(r.get("creator") or "")
+            norm = normalize_item(r, installed_map, author_fallback=creator_map.get(creator_id, ""))
+            if norm:
+                items.append(norm)
+        items = filter_unwanted_items(items, exclude_tags, args.query, bool(args.hide_installed))
+
+        total = int(ssr_data.get("total_count") or 0)
+        cur_page = int(ssr_data.get("current_page") or args.page)
+        total_pages = int(ssr_data.get("total_pages") or 0)
+        has_more = (total_pages > 0 and cur_page < total_pages) and len(raw_results) > 0
+        return {
+            "ok": True,
+            "source": "public_workshop",
+            "page": cur_page,
+            "per_page": len(raw_results) or per_page,
+            "total": total,
+            "has_more": has_more,
+            "items": items,
+        }
+
+    parsed, total, has_next = parse_workshop_html(raw_html)
+
+    wids = [p["id"] for p in parsed]
+    details_map = {}
+    if wids:
+        try:
+            details_map = fetch_details_batch(wids)
+        except Exception:
+            details_map = {}
+
+    items = []
+    for p in parsed:
+        wid = p["id"]
+        d = details_map.get(wid)
+        if d:
+            norm = normalize_item(d, installed_map, author_fallback=p["author"])
+            if norm:
+                # Keep raw preview_url from details (preserves animated GIFs!)
+                if not norm["preview_url"] and p["preview_url"]:
+                    norm["preview_url"] = p["preview_url"]
+                items.append(norm)
+        else:
+            inst = installed_map.get(wid)
+            items.append({
+                "id": wid,
+                "title": p["title"],
+                "author": p["author"],
+                "preview_url": p["preview_url"],
+                "file_size": 0,
+                "size_text": "",
+                "subscriptions": 0,
+                "favorited": 0,
+                "views": 0,
+                "score_pct": 0,
+                "wp_type": "Video" if args.type == "video" else "Unknown",
+                "rating": args.rating.capitalize() if args.rating != "all" else "Everyone",
+                "resolution": args.resolution or "",
+                "approved": bool(args.approved),
+                "tags": [],
+                "all_tags": [],
+                "description": "",
+                "updated": 0,
+                "installed": bool(inst),
+                "installed_path": inst.get("path", "") if inst else "",
+                "installed_bucket": inst.get("bucket", "") if inst else "",
+                "steam_local": find_local_steam_item(wid) is not None,
+            })
+
+    items = filter_unwanted_items(items, exclude_tags, args.query, bool(args.hide_installed))
+    return {
+        "ok": True,
+        "source": "public_workshop",
+        "page": args.page,
+        "per_page": per_page,
+        "total": total,
+        "has_more": has_next or (total > 0 and (args.page * per_page) < total),
+        "items": items,
+    }
+
+
+def fetch_single_query(api_key, args, installed_map):
+    """Run one Steam query with smart fallback when Approved + short period is too sparse."""
+    if api_key:
+        res = browse_via_web_api(api_key, args, installed_map)
+    else:
+        res = browse_via_public_workshop(args, installed_map)
+
+    if (
+        res.get("ok")
+        and bool(args.approved)
+        and args.sort == "trend"
+        and args.days in (1, 7)
+        and len(res.get("items") or []) < 6
+        and args.page == 1
+    ):
+        wider = SimpleNamespace(**vars(args))
+        wider.days = 90
+        try:
+            res2 = browse_via_web_api(api_key, wider, installed_map) if api_key else browse_via_public_workshop(wider, installed_map)
+            if res2.get("ok") and len(res2.get("items") or []) > len(res.get("items") or []):
+                res = res2
+        except Exception:
+            pass
+    return res
+
+
+def browse_balanced(api_key, args, installed_map):
+    """Wallpaper Engine-style balanced multi-genre query with diversity interleaving."""
+    genres = parse_genres_arg(args.genres, args.genre)
+    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
+    exc_lower = {t.lower() for t in exclude_tags}
+
+    # If user typed a query or picked a specific genre, query directly and dedupe creators
+    if (args.query or "").strip() or genres:
+        direct = SimpleNamespace(**vars(args))
+        direct.sort = "popular" if not (args.query or "").strip() else "trend"
+        if direct.sort == "trend" and direct.days <= 0:
+            direct.days = -1
+        res = fetch_single_query(api_key, direct, installed_map)
+        res["items"] = rebalance_by_creator(res.get("items") or [], max_per_creator=2)
+        res["source"] = "balanced_filtered"
+        return res
+
+    # Choose active diverse buckets (skipping any genre the user explicitly excluded)
+    pool = [b for b in BALANCED_BUCKETS if not b["genre"] or b["genre"].lower() not in exc_lower]
+    if not pool:
+        pool = [BALANCED_BUCKETS[0]]
+
+    # Always keep Approved + 5 diverse genres (rotating the tail across pages so deeper pages stay fresh)
+    chosen = [pool[0]]
+    rest = pool[1:]
+    if rest:
+        offset = ((max(1, args.page) - 1) * 2) % len(rest)
+        rotated = rest[offset:] + rest[:offset]
+        chosen.extend(rotated[:5])
+
+    per_bucket = max(8, min(14, int(args.per_page / max(1, len(chosen))) + 5))
+
+    def run_bucket(b):
+        sub = SimpleNamespace(
+            query="",
+            sort=b["sort"],
+            days=b["days"],
+            type=args.type,
+            resolution=args.resolution,
+            rating=args.rating,
+            ratings=args.ratings,
+            genre=b["genre"],
+            genres="",
+            exclude_tags=getattr(args, "exclude_tags", ""),
+            approved=1 if (bool(args.approved) or b["approved"]) else 0,
+            hide_installed=args.hide_installed,
+            page=max(1, args.page),
+            per_page=per_bucket,
+        )
+        try:
+            r = fetch_single_query(api_key, sub, installed_map)
+            return b["id"], r
+        except Exception:
+            return b["id"], {"ok": False, "items": [], "total": 0, "has_more": False}
+
+    bucket_results = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chosen)) as ex:
+        futs = [ex.submit(run_bucket, b) for b in chosen]
+        for f in concurrent.futures.as_completed(futs):
+            bid, r = f.result()
+            bucket_results[bid] = r
+
+    # Round-robin interleave across buckets with creator & dominant-tag caps
+    ordered_lists = [bucket_results.get(b["id"], {}).get("items") or [] for b in chosen]
+    seen_ids = set()
+    creator_counts = {}
+    tag_counts = {}
+    soft_cap_tags = {"anime", "music", "memes"}
+    interleaved = []
+    overflow = []
+
+    max_len = max((len(lst) for lst in ordered_lists), default=0)
+    for idx in range(max_len):
+        for lst in ordered_lists:
+            if idx >= len(lst):
+                continue
+            it = lst[idx]
+            wid = it.get("id")
+            if not wid or wid in seen_ids:
+                continue
+            seen_ids.add(wid)
+
+            author_key = (it.get("author") or "").strip().lower()
+            item_tags_low = {str(t).lower() for t in (it.get("tags") or [])}
+            dominant_hit = [t for t in soft_cap_tags if t in item_tags_low and tag_counts.get(t, 0) >= 5]
+
+            if (author_key and creator_counts.get(author_key, 0) >= 2) or dominant_hit:
+                overflow.append(it)
+                continue
+
+            if author_key:
+                creator_counts[author_key] = creator_counts.get(author_key, 0) + 1
+            for t in (item_tags_low & soft_cap_tags):
+                tag_counts[t] = tag_counts.get(t, 0) + 1
+            interleaved.append(it)
+
+    combined = (interleaved + overflow)[: max(1, args.per_page)]
+    total_sum = sum(int(r.get("total") or 0) for r in bucket_results.values() if r.get("ok"))
+    any_more = any(bool(r.get("has_more")) for r in bucket_results.values() if r.get("ok"))
+    any_ok = any(bool(r.get("ok")) for r in bucket_results.values())
+
+    if not any_ok:
+        raise RuntimeError("Could not reach Steam Workshop")
+
+    return {
+        "ok": True,
+        "source": "balanced",
+        "page": args.page,
+        "per_page": len(combined),
+        "total": total_sum,
+        "has_more": any_more and len(combined) > 0,
+        "items": combined,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Video Inspection, Processing & Import
+# ---------------------------------------------------------------------------
+
+def probe_video(path):
+    """Return (codec_name, has_audio, duration_sec)."""
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+        if r.returncode != 0:
+            return "", False, 0.0
+        info = json.loads(r.stdout)
+        vcodec = ""
+        has_audio = False
+        for s in info.get("streams") or []:
+            if s.get("codec_type") == "video" and not vcodec:
+                vcodec = (s.get("codec_name") or "").lower()
+            elif s.get("codec_type") == "audio":
+                has_audio = True
+        try:
+            dur = float((info.get("format") or {}).get("duration") or 0.0)
+        except (TypeError, ValueError):
+            dur = 0.0
+        return vcodec, has_audio, dur
+    except Exception:
+        return "", False, 0.0
+
+
+def find_video_in_item_dir(item_dir):
+    """Parse project.json and locate the main video file in a downloaded workshop folder."""
+    meta = {}
+    proj = item_dir / "project.json"
+    if proj.is_file():
+        try:
+            meta = json.loads(proj.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            meta = {}
+
+    wp_type = str(meta.get("type") or "").strip().lower()
+    declared = str(meta.get("file") or "").strip()
+
+    if declared:
+        cand = (item_dir / declared).resolve()
+        try:
+            cand.relative_to(item_dir.resolve())
+            if cand.is_file() and cand.suffix.lower() in ALL_VIDEO_EXT:
+                return cand, meta
+        except ValueError:
+            pass
+
+    # Fallback: largest video file in the folder (ignoring preview.*)
+    videos = []
+    for root_dir, _, names in os.walk(item_dir):
+        for n in names:
+            p = Path(root_dir) / n
+            if p.suffix.lower() in ALL_VIDEO_EXT and not p.stem.lower().startswith("preview"):
+                try:
+                    videos.append((p.stat().st_size, p))
+                except OSError:
+                    pass
+    if videos:
+        videos.sort(reverse=True)
+        return videos[0][1], meta
+
+    return None, meta
+
+
+def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint="",
+                    make_loop=False, strip_audio=True, auto_private_mature=True,
+                    preview_url="", author_hint="", resolution_hint=""):
+    """Convert/copy a downloaded Workshop item dir into Sencium wallpapers/."""
+    video_path, meta = find_video_in_item_dir(item_dir)
+    wp_type = str(meta.get("type") or "").strip()
+
+    if not video_path:
+        kind_desc = wp_type or "Scene/Web"
+        raise RuntimeError(
+            f"not_video:This item is a Wallpaper Engine {kind_desc} wallpaper (no video file found). "
+            "Sencium's Smart Video Wallpaper Reborn plays Video wallpapers."
+        )
+
+    title = (meta.get("title") or title_hint or f"workshop-{wid}").strip()
+    rating = (meta.get("contentrating") or rating_hint or "Everyone").strip()
+
+    # Mature / NSFW wallpapers ALWAYS route to wallpapers/Private/ (even with normal E / dynamic / auto)
+    if dest_mode == "private" or rating.lower() == "mature":
+        bucket = "private"
+    elif dest_mode == "dynamic":
+        bucket = "dynamic"
+    else:
+        bucket = "dynamic"
+
+    target_dir = PRIVATE if bucket == "private" else DYNAMIC
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    vcodec, has_audio, dur = probe_video(video_path)
+    ext = video_path.suffix.lower()
+    safe_codecs = {"h264", "hevc", "h265", "vp9", "vp8", "av1"}
+    needs_transcode = (ext not in VIDEO_EXT) or (vcodec and vcodec not in safe_codecs)
+    out_ext = ".mp4" if (make_loop or needs_transcode) else ext
+    slug = slugify(title, fallback=f"workshop-{wid}")
+    out_path = target_dir / f"{slug}-{wid}{out_ext}"
+    tmp_out = target_dir / f".{slug}-{wid}.{os.getpid()}.tmp{out_ext}"
+
+    try:
+        if make_loop and LOOP_BIN.is_file() and dur > 4.0:
+            emit({"event": "status", "id": wid, "stage": "processing", "message": "Baking seamless crossfade loop…"})
+            r = subprocess.run([str(LOOP_BIN), str(video_path), str(tmp_out), "1.5"], capture_output=True, text=True)
+            if r.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size == 0:
+                tmp_out.unlink(missing_ok=True)
+                make_loop = False
+            else:
+                os.replace(tmp_out, out_path)
+
+        if not (make_loop and out_path.is_file()):
+            if needs_transcode:
+                emit({"event": "status", "id": wid, "stage": "processing", "message": "Encoding H.264 video…"})
+                cmd = [
+                    "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video_path),
+                    "-an", "-c:v", "libx264", "-crf", "18", "-preset", "medium",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_out),
+                ]
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError(f"failed:ffmpeg transcode failed: {r.stderr.strip()[:240]}")
+                os.replace(tmp_out, out_path)
+            elif strip_audio and has_audio:
+                emit({"event": "status", "id": wid, "stage": "processing", "message": "Stripping audio track…"})
+                cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video_path), "-c:v", "copy", "-an"]
+                if out_ext == ".mp4":
+                    cmd += ["-movflags", "+faststart"]
+                cmd.append(str(tmp_out))
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 0:
+                    os.replace(tmp_out, out_path)
+                else:
+                    tmp_out.unlink(missing_ok=True)
+                    shutil.copy2(video_path, tmp_out)
+                    os.replace(tmp_out, out_path)
+            else:
+                emit({"event": "status", "id": wid, "stage": "processing", "message": "Copying into library…"})
+                shutil.copy2(video_path, tmp_out)
+                os.replace(tmp_out, out_path)
+    finally:
+        tmp_out.unlink(missing_ok=True)
+
+    try:
+        out_size = out_path.stat().st_size
+    except OSError:
+        out_size = 0
+
+    installed = load_installed()
+    installed[str(wid)] = {
+        "id": str(wid),
+        "title": title,
+        "author": author_hint or "",
+        "preview_url": preview_url or "",
+        "resolution": resolution_hint or "",
+        "file_size": out_size,
+        "size_text": format_size(out_size),
+        "path": str(out_path),
+        "bucket": bucket,
+        "rating": rating,
+        "installed_at": int(time.time()),
+    }
+    save_installed(installed)
+    record_manifest_item(
+        wid,
+        title=title,
+        bucket=bucket,
+        rating=rating,
+        make_loop=make_loop,
+        author=author_hint,
+        resolution=resolution_hint,
+        preview_url=preview_url,
+    )
+
+    # Pre-warm the switcher's cached thumbnail & duration so the new wallpaper appears instantaneously
+    try:
+        thumb_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "sencium" / "thumbs"
+        thumb_dir.mkdir(parents=True, exist_ok=True)
+        st = os.stat(out_path)
+        tkey = hashlib.sha1(f"v2:{out_path}:{st.st_mtime_ns}".encode()).hexdigest()
+        thumb_path = thumb_dir / f"{tkey}.jpg"
+        if not thumb_path.exists():
+            tmp_th = thumb_dir / f".{tkey}.{os.getpid()}.tmp.jpg"
+            vf = "scale='min(520,iw)':-2"
+            for ss in ("2", "0"):
+                r = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-y", "-ss", ss, "-i", str(out_path),
+                     "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp_th)],
+                    capture_output=True,
+                )
+                if r.returncode == 0 and tmp_th.is_file() and tmp_th.stat().st_size > 0:
+                    os.replace(tmp_th, thumb_path)
+                    break
+            tmp_th.unlink(missing_ok=True)
+        if dur and dur > 0:
+            dkey = hashlib.sha1(f"dur:{out_path}:{st.st_mtime_ns}".encode()).hexdigest()
+            (thumb_dir / f"{dkey}.dur").write_text(f"{int(round(dur))}\n")
+    except OSError:
+        pass
+
+    return out_path, bucket, title
+
+
+# ---------------------------------------------------------------------------
+# Downloading via DepotDownloader / steamcmd / local Steam
+# ---------------------------------------------------------------------------
+
+def download_with_depotdownloader(dl_bin, steam_user, wid, staging_dir):
+    if not steam_user:
+        raise RuntimeError(
+            "auth_required:Steam sign-in required — scan the Steam QR code to continue."
+        )
+    cmd = [
+        dl_bin,
+        "-app", APP_ID,
+        "-pubfile", str(wid),
+        "-dir", str(staging_dir),
+        "-username", steam_user,
+        "-remember-password",
+    ]
+
+    emit({"event": "status", "id": wid, "stage": "downloading", "message": "Connecting to Steam…"})
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+
+    lines = []
+    last_pct = -1.0
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        if not line:
+            continue
+        lines.append(line)
+        m_pct = re.search(r"(\d+(?:\.\d+)?)%", line)
+        if m_pct:
+            pct = min(100.0, max(0.0, float(m_pct.group(1))))
+            if pct - last_pct >= 1.5 or pct >= 99.9:
+                last_pct = pct
+                emit({
+                    "event": "progress",
+                    "id": wid,
+                    "percent": round(pct, 1),
+                    "message": f"Downloading {int(round(pct))}%",
+                })
+        elif "Got depot key" in line or "Downloading" in line:
+            emit({"event": "status", "id": wid, "stage": "downloading", "message": "Downloading from Steam…"})
+
+    rc = proc.wait()
+    joined = "\n".join(lines[-25:])
+    low = joined.lower()
+
+    if rc != 0:
+        if any(k in low for k in (
+            "enter account password", "two-factor", "steam guard", "invalidpassword",
+            "password", "expired", "must specify", "login", "authentication", "rate limit",
+        )):
+            raise RuntimeError(
+                "auth_required:Steam sign-in required or session expired — scan the Steam QR code to sign in."
+            )
+        if "no subscription" in low or "access denied" in low or "failed to get depot" in low:
+            raise RuntimeError(
+                "failed:Steam denied access — make sure this Steam account owns Wallpaper Engine."
+            )
+        tail = lines[-1] if lines else f"exit code {rc}"
+        raise RuntimeError(f"failed:DepotDownloader failed: {tail[:240]}")
+
+    return staging_dir
+
+
+def download_with_steamcmd(steamcmd_bin, steam_user, wid, staging_dir):
+    if not steam_user:
+        raise RuntimeError(
+            "auth_required:Set your Steam username in Settings and run Login in Terminal once."
+        )
+    cmd = [
+        steamcmd_bin,
+        "+force_install_dir", str(staging_dir),
+        "+login", steam_user,
+        "+workshop_download_item", APP_ID, str(wid),
+        "+quit",
+    ]
+    emit({"event": "status", "id": wid, "stage": "downloading", "message": "Downloading via steamcmd…"})
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    lines = []
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        if line:
+            lines.append(line)
+            if "downloading" in line.lower():
+                emit({"event": "status", "id": wid, "stage": "downloading", "message": "Downloading from Steam…"})
+    rc = proc.wait()
+    joined = "\n".join(lines[-25:])
+    low = joined.lower()
+
+    # Locate output folder (steamcmd puts it either under force_install_dir or ~/Steam)
+    candidates = [
+        staging_dir / "steamapps/workshop/content" / APP_ID / str(wid),
+        *[(d / str(wid)) for d in STEAM_WORKSHOP_DIRS],
+    ]
+    for c in candidates:
+        if c.is_dir() and any(c.iterdir()):
+            return c
+
+    if any(k in low for k in ("password", "steam guard", "two-factor", "cached credentials", "login failure")):
+        raise RuntimeError(
+            "auth_required:steamcmd login required. Open Settings → Login in Terminal once."
+        )
+    tail = lines[-1] if lines else f"exit code {rc}"
+    raise RuntimeError(f"failed:steamcmd download failed: {tail[:240]}")
+
+
+# ---------------------------------------------------------------------------
+# Subcommand Handlers
+# ---------------------------------------------------------------------------
+
+def cmd_init(_args):
+    """Idempotent setup invoked by install.sh."""
+    cfg = load_config()
+    changed = not CONFIG_FILE.is_file()
+    detected = detect_steam_account_name()
+    if not cfg.get("steam_user") and detected:
+        cfg["steam_user"] = detected
+        changed = True
+    if changed:
+        save_config(cfg)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # Backfill repo manifest from any already-installed Workshop wallpapers if missing
+    installed = load_installed()
+    manifest = load_manifest()
+    if installed:
+        m_changed = False
+        for wid, ent in installed.items():
+            if wid not in manifest and str(wid).isdigit():
+                manifest[str(wid)] = {
+                    "id": str(wid),
+                    "title": str(ent.get("title") or f"workshop-{wid}").strip(),
+                    "bucket": "private" if (ent.get("bucket") == "private" or str(ent.get("rating", "")).lower() == "mature") else "dynamic",
+                    "rating": str(ent.get("rating") or "Everyone").strip(),
+                    "loop": False,
+                    "author": str(ent.get("author") or "").strip(),
+                    "resolution": str(ent.get("resolution") or "").strip(),
+                    "preview_url": str(ent.get("preview_url") or "").strip(),
+                }
+                m_changed = True
+        if m_changed:
+            try:
+                save_manifest(manifest)
+            except OSError:
+                pass
+
+    dl_kind, _ = find_downloader()
+    parts = [dl_kind or "no downloader yet"]
+    if cfg.get("steam_user"):
+        parts.append(f"account {cfg['steam_user']}")
+    else:
+        parts.append("set Steam Account Name in Workshop app")
+    print(", ".join(parts))
+
+
+def find_depotdownloader_token_files():
+    """Locate DepotDownloader AccountSettingsStore config files containing cached LoginTokens."""
+    found = []
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    roots = [
+        xdg_data / "IsolatedStorage",
+        xdg_data / "DepotDownloader",
+        xdg_cfg / "DepotDownloader",
+        Path.home() / ".local/share/IsolatedStorage",
+    ]
+    seen_roots = set()
+    seen_files = set()
+    for base in roots:
+        try:
+            rbase = base.resolve()
+        except OSError:
+            continue
+        if rbase in seen_roots or not base.is_dir():
+            continue
+        seen_roots.add(rbase)
+        for name in ("account.config", "DepotDownloader.config"):
+            try:
+                for p in base.rglob(name):
+                    if p.is_file() and p.stat().st_size > 0:
+                        rp = p.resolve()
+                        if rp not in seen_files:
+                            seen_files.add(rp)
+                            found.append(p)
+            except OSError:
+                pass
+    return found
+
+
+def has_cached_steam_auth(cfg):
+    dl_kind, _ = find_downloader()
+    if not dl_kind:
+        return False
+    user = (cfg.get("steam_user") or "").strip()
+    if not user:
+        return False
+    if dl_kind == "depotdownloader":
+        tokens = find_depotdownloader_token_files()
+        if not tokens:
+            return False
+        return bool(cfg.get("auth_verified", False)) or any(p.stat().st_size > 20 for p in tokens)
+    return bool(cfg.get("auth_verified", False))
+
+
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _trim_uniform_border(grid):
+    """Trim outer rows/cols that are completely uniform (the QR quiet zone)."""
+    if not grid or not grid[0]:
+        return grid
+    bg = grid[0][0]
+    top, bottom = 0, len(grid) - 1
+    left, right = 0, len(grid[0]) - 1
+    while top < bottom and all(v == bg for v in grid[top]):
+        top += 1
+    while bottom > top and all(v == bg for v in grid[bottom]):
+        bottom -= 1
+    while left < right and all(grid[r][left] == bg for r in range(top, bottom + 1)):
+        left += 1
+    while right > left and all(grid[r][right] == bg for r in range(top, bottom + 1)):
+        right -= 1
+    return [row[left:right + 1] for row in grid[top:bottom + 1]]
+
+
+def parse_ascii_qr_to_svg(raw_lines, out_path):
+    """Convert DepotDownloader Unicode/ASCII QR stdout lines into a crisp scannable SVG."""
+    lines = []
+    for raw in raw_lines:
+        clean = ANSI_ESCAPE_RE.sub("", raw).rstrip("\r\n")
+        if clean.strip("\t") != "" or (lines and any(c in raw for c in "█▀▄ ")):
+            if clean:
+                lines.append(clean)
+    if len(lines) < 10:
+        return False
+
+    # Pad all lines to uniform width
+    max_w = max(len(l) for l in lines)
+    lines = [l.ljust(max_w) for l in lines]
+
+    has_half = any(("▀" in l or "▄" in l) for l in lines)
+    grid = []
+    if has_half:
+        # Unicode half-block encoding: each char encodes 2 vertical pixels
+        for line in lines:
+            top_row = []
+            bot_row = []
+            for ch in line:
+                if ch == "█":
+                    top_row.append(1); bot_row.append(1)
+                elif ch == "▀":
+                    top_row.append(1); bot_row.append(0)
+                elif ch == "▄":
+                    top_row.append(0); bot_row.append(1)
+                else:
+                    top_row.append(0); bot_row.append(0)
+            grid.append(top_row)
+            grid.append(bot_row)
+    else:
+        # QRCoder AsciiQRCode full-block: usually 2 chars per module ("██" / "  ")
+        step = 2 if (max_w >= 2 * len(lines) - 4) else 1
+        for line in lines:
+            row = []
+            for i in range(0, len(line) - step + 1, step):
+                ch = line[i]
+                row.append(1 if ch in ("█", "▓", "▒", "#", "@") else 0)
+            if row:
+                grid.append(row)
+
+    trimmed = _trim_uniform_border(grid)
+    rows = len(trimmed)
+    cols = len(trimmed[0]) if rows else 0
+    if rows < 21 or cols < 21 or abs(rows - cols) > 2:
+        return False
+
+    # In EVERY QR code, once the uniform quiet zone is trimmed, (0, 0) is the
+    # outer corner of the top-left 7x7 finder pattern, which is ALWAYS dark (1).
+    if trimmed[0][0] == 0:
+        trimmed = [[1 - v for v in r] for r in trimmed]
+
+    # Verify top-left 7x7 finder pattern (outer top row must be 7 dark modules)
+    if sum(trimmed[0][:7]) < 6 or sum(trimmed[6][:7]) < 6:
+        return False
+
+    quiet = 4
+    w = cols + quiet * 2
+    h = rows + quiet * 2
+
+    rects = []
+    for r, row in enumerate(trimmed):
+        c = 0
+        while c < cols:
+            if row[c]:
+                start = c
+                while c < cols and row[c]:
+                    c += 1
+                rects.append(f'<rect x="{start + quiet}" y="{r + quiet}" width="{c - start}" height="1"/>')
+            else:
+                c += 1
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" shape-rendering="crispEdges">'
+        f'<rect width="{w}" height="{h}" fill="#ffffff"/>'
+        f'<g fill="#09090b">' + "".join(rects) + "</g></svg>\n"
+    )
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(svg, encoding="utf-8")
+    os.replace(tmp, out)
+    return True
+
+
+def cmd_status(_args):
+    cfg = load_config()
+    dl_kind, dl_path = find_downloader()
+    installed = load_installed()
+    steam_dir = find_steam_workshop_dir()
+    steam_count = 0
+    if steam_dir:
+        try:
+            steam_count = sum(1 for p in steam_dir.iterdir() if p.is_dir() and p.name.isdigit())
+        except OSError:
+            steam_count = 0
+
+    detected = detect_steam_account_name()
+    steam_user = cfg.get("steam_user", "").strip() or detected
+    authed = has_cached_steam_auth(cfg)
+    manifest, missing_manifest = reconcile_manifest_with_installed()
+
+    emit({
+        "downloader": dl_kind,
+        "downloader_path": dl_path,
+        "steam_user": steam_user,
+        "steam_user_detected": detected,
+        "authenticated": authed,
+        "has_api_key": bool(cfg.get("api_key")),
+        "api_key_masked": mask_key(cfg.get("api_key", "")),
+        "steam_workshop_dir": str(steam_dir) if steam_dir else "",
+        "steam_local_count": steam_count,
+        "installed_count": len(installed),
+        "manifest_count": len(manifest),
+        "pending_sync_count": len(missing_manifest),
+        "auto_private_mature": bool(cfg.get("auto_private_mature", True)),
+        "strip_audio": bool(cfg.get("strip_audio", True)),
+        "filters": normalize_filters(cfg.get("filters")),
+        "default_filters": dict(DEFAULT_FILTERS),
+    })
+
+
+def cmd_config(args):
+    cfg = load_config()
+    if args.steam_user is not None:
+        cfg["steam_user"] = args.steam_user.strip()
+    if args.api_key is not None:
+        cfg["api_key"] = args.api_key.strip()
+    if args.auto_private is not None:
+        cfg["auto_private_mature"] = bool(int(args.auto_private))
+    if args.strip_audio is not None:
+        cfg["strip_audio"] = bool(int(args.strip_audio))
+    if getattr(args, "reset_filters", False):
+        cfg["filters"] = dict(DEFAULT_FILTERS)
+    elif getattr(args, "filters_json", None) is not None:
+        try:
+            parsed = json.loads(args.filters_json)
+            if isinstance(parsed, dict):
+                merged = dict(cfg.get("filters") or DEFAULT_FILTERS)
+                merged.update(parsed)
+                cfg["filters"] = normalize_filters(merged)
+        except json.JSONDecodeError:
+            pass
+    save_config(cfg)
+    cmd_status(args)
+
+
+def browse_workshop_exact(api_key, args, installed_map):
+    """Wallpaper Engine exact Filter Results query semantics:
+    - Tags checkboxes: 1 checked -> requiredtag; 2..5 checked -> parallel OR union;
+      >5 checked -> excludedtags[] for unchecked tags.
+    - Resolutions checkboxes: 1 checked -> requiredtag; 2..4 checked -> parallel OR union.
+    - Always applies creator rebalancing (max 2 per author) & silent idol spam guard when Girls unchecked.
+    """
+    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
+    exc_low = {t.lower() for t in exclude_tags}
+    explicit_genres = parse_genres_arg(args.genres, args.genre)
+    resolutions = parse_resolutions_arg(getattr(args, "resolutions", ""), args.resolution)
+
+    # Determine effective checked tags when no explicit --genre override was passed
+    checked_tags = []
+    if not explicit_genres and exclude_tags:
+        checked_tags = [t for t in ALL_GENRE_TAGS if t.lower() not in exc_low]
+
+    def run_sub(genre_one="", res_one="", drop_genre_excludes=False, per_p=None):
+        sub = SimpleNamespace(**vars(args))
+        sub.genre = genre_one
+        sub.genres = ""
+        sub.resolution = res_one
+        sub.resolutions = ""
+        if drop_genre_excludes:
+            sub.exclude_tags = ""
+        if per_p is not None:
+            sub.per_page = per_p
+        return fetch_single_query(api_key, sub, installed_map)
+
+    # Case A: User unchecked almost all tags so 1..5 specific tags remain checked (true OR union!)
+    if not explicit_genres and 1 <= len(checked_tags) <= 5:
+        res_one = resolutions[0] if len(resolutions) == 1 else ""
+        if len(checked_tags) == 1:
+            r = run_sub(genre_one=checked_tags[0], res_one=res_one, drop_genre_excludes=True)
+            r["items"] = rebalance_by_creator(r.get("items") or [], max_per_creator=2)
+            return r
+
+        per_b = max(10, int(args.per_page / len(checked_tags)) + 6)
+        lists = []
+        total_sum = 0
+        any_more = False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(checked_tags)) as ex:
+            futs = [ex.submit(run_sub, tg, res_one, True, per_b) for tg in checked_tags]
+            for f in futs:
+                try:
+                    rr = f.result()
+                    if rr.get("ok"):
+                        lists.append(rr.get("items") or [])
+                        total_sum += int(rr.get("total") or 0)
+                        any_more = any_more or bool(rr.get("has_more"))
+                except Exception:
+                    pass
+        seen = set()
+        merged = []
+        max_len = max((len(l) for l in lists), default=0)
+        for i in range(max_len):
+            for l in lists:
+                if i < len(l) and l[i]["id"] not in seen:
+                    seen.add(l[i]["id"])
+                    merged.append(l[i])
+        merged = rebalance_by_creator(merged, max_per_creator=2)[: args.per_page]
+        return {
+            "ok": True,
+            "source": "workshop_or_tags",
+            "page": args.page,
+            "per_page": len(merged),
+            "total": total_sum,
+            "has_more": any_more and len(merged) > 0,
+            "items": merged,
+        }
+
+    # Case B: Multiple resolutions checked (2..4 -> parallel OR union)
+    if 2 <= len(resolutions) <= 4:
+        per_b = max(10, int(args.per_page / len(resolutions)) + 6)
+        lists = []
+        total_sum = 0
+        any_more = False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(resolutions)) as ex:
+            futs = [ex.submit(run_sub, args.genre, rv, False, per_b) for rv in resolutions]
+            for f in futs:
+                try:
+                    rr = f.result()
+                    if rr.get("ok"):
+                        lists.append(rr.get("items") or [])
+                        total_sum += int(rr.get("total") or 0)
+                        any_more = any_more or bool(rr.get("has_more"))
+                except Exception:
+                    pass
+        seen = set()
+        merged = []
+        max_len = max((len(l) for l in lists), default=0)
+        for i in range(max_len):
+            for l in lists:
+                if i < len(l) and l[i]["id"] not in seen:
+                    seen.add(l[i]["id"])
+                    merged.append(l[i])
+        merged = rebalance_by_creator(merged, max_per_creator=2)[: args.per_page]
+        return {
+            "ok": True,
+            "source": "workshop_or_res",
+            "page": args.page,
+            "per_page": len(merged),
+            "total": total_sum,
+            "has_more": any_more and len(merged) > 0,
+            "items": merged,
+        }
+
+    # Case C: Standard single query (with 0 or 1 resolution, and unchecked tags in excludedtags[])
+    single = SimpleNamespace(**vars(args))
+    if len(resolutions) == 1:
+        single.resolution = resolutions[0]
+    res = fetch_single_query(api_key, single, installed_map)
+    res["items"] = rebalance_by_creator(res.get("items") or [], max_per_creator=2)
+    return res
+
+
+def cmd_browse(args):
+    cfg = load_config()
+    installed = load_installed()
+    api_key = cfg.get("api_key", "").strip()
+
+    try:
+        if args.sort == "balanced":
+            res = browse_balanced(api_key, args, installed)
+        else:
+            res = browse_workshop_exact(api_key, args, installed)
+        emit(res)
+    except urllib.error.HTTPError as e:
+        emit({
+            "ok": False,
+            "error": f"Steam HTTP {e.code}: {e.reason}",
+            "items": [],
+            "page": args.page,
+            "has_more": False,
+        })
+    except urllib.error.URLError as e:
+        emit({
+            "ok": False,
+            "error": f"Network error: {e.reason}",
+            "items": [],
+            "page": args.page,
+            "has_more": False,
+        })
+    except Exception as e:
+        emit({
+            "ok": False,
+            "error": str(e),
+            "items": [],
+            "page": args.page,
+            "has_more": False,
+        })
+
+
+def _refresh_installed_flags(items, installed_map):
+    out = []
+    for it in items:
+        wid = str(it.get("id") or "")
+        inst = installed_map.get(wid)
+        copy = dict(it)
+        copy["installed"] = bool(inst)
+        copy["installed_path"] = inst.get("path", "") if inst else ""
+        copy["installed_bucket"] = inst.get("bucket", "") if inst else ""
+        copy["steam_local"] = find_local_steam_item(wid) is not None
+        out.append(copy)
+    return out
+
+
+def cmd_discover(args):
+    """Wallpaper Engine Discover storefront: parallel curated balanced shelves."""
+    cfg = load_config()
+    installed = load_installed()
+    api_key = cfg.get("api_key", "").strip()
+
+    wp_types = parse_types_arg(getattr(args, "types", None), getattr(args, "type", "video"))
+    resolutions = parse_resolutions_arg(getattr(args, "resolutions", ""), args.resolution)
+    ratings = parse_ratings_arg(args.ratings, args.rating)
+    exclude_tags = parse_exclude_tags_arg(getattr(args, "exclude_tags", ""))
+    exc_lower = {t.lower() for t in exclude_tags}
+    hide_inst = bool(args.hide_installed)
+
+    cache_key = hashlib.sha1(json.dumps({
+        "types": wp_types,
+        "resolutions": resolutions,
+        "ratings": ratings,
+        "exclude_tags": exclude_tags,
+        "hide_installed": hide_inst,
+    }, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    cache_path = CACHE_DIR / f"discover-{cache_key}.json"
+
+    if not args.refresh and cache_path.is_file():
+        try:
+            age = time.time() - cache_path.stat().st_mtime
+            if age < DISCOVER_CACHE_TTL:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                if cached.get("ok") and isinstance(cached.get("shelves"), list):
+                    cached["featured"] = _refresh_installed_flags(cached.get("featured") or [], installed)
+                    for sh in cached["shelves"]:
+                        sh["items"] = _refresh_installed_flags(sh.get("items") or [], installed)
+                    cached["cached"] = True
+                    emit(cached)
+                    return
+        except Exception:
+            pass
+
+    shelf_specs = [
+        {
+            "id": "approved",
+            "title": "Approved Spotlight",
+            "subtitle": "Hand-vetted by Wallpaper Engine moderators",
+            "approved": 1,
+            "sort": "popular",
+            "days": -1,
+            "genre": "",
+            "per_page": 16,
+            "action": {"sort": "popular", "days": -1, "genre": "", "approved_only": True},
+        },
+        {
+            "id": "trending",
+            "title": "Balanced Popular",
+            "subtitle": "Trending this month without category flood",
+            "approved": 0,
+            "sort": "trend",
+            "days": 30,
+            "genre": "",
+            "per_page": 20,
+            "action": {"sort": "trend", "days": 30, "genre": "", "approved_only": False},
+        },
+        {
+            "id": "landscape",
+            "title": "Nature & Landscapes",
+            "subtitle": "Scenic horizons, skies & atmospheric vistas",
+            "approved": 0,
+            "sort": "popular",
+            "days": -1,
+            "genre": "Landscape",
+            "per_page": 14,
+            "action": {"sort": "popular", "days": -1, "genre": "Landscape", "approved_only": False},
+        },
+        {
+            "id": "cyberpunk",
+            "title": "Cyberpunk & Sci-Fi",
+            "subtitle": "Neon cities, futuristic worlds & deep space",
+            "approved": 0,
+            "sort": "popular",
+            "days": -1,
+            "genre": "Cyberpunk",
+            "per_page": 14,
+            "action": {"sort": "popular", "days": -1, "genre": "Cyberpunk", "approved_only": False},
+        },
+        {
+            "id": "abstract",
+            "title": "Abstract & Minimal",
+            "subtitle": "Clean shaders, liquid glass & geometry",
+            "approved": 0,
+            "sort": "popular",
+            "days": -1,
+            "genre": "Abstract",
+            "per_page": 14,
+            "action": {"sort": "popular", "days": -1, "genre": "Abstract", "approved_only": False},
+        },
+        {
+            "id": "relaxing",
+            "title": "Relaxing & Lo-Fi",
+            "subtitle": "Calm loops, rain & ambient scenes",
+            "approved": 0,
+            "sort": "popular",
+            "days": -1,
+            "genre": "Relaxing",
+            "per_page": 14,
+            "action": {"sort": "popular", "days": -1, "genre": "Relaxing", "approved_only": False},
+        },
+    ]
+
+    # Skip a genre shelf if the user explicitly excluded that genre
+    active_specs = [s for s in shelf_specs if not s["genre"] or s["genre"].lower() not in exc_lower]
+
+    def run_shelf(spec):
+        sub = SimpleNamespace(
+            query="",
+            sort=spec["sort"],
+            days=spec["days"],
+            type=args.type,
+            types=",".join(wp_types),
+            resolution=resolutions[0] if len(resolutions) == 1 else "",
+            resolutions=",".join(resolutions),
+            rating=args.rating,
+            ratings=args.ratings,
+            genre=spec["genre"],
+            genres="",
+            exclude_tags=getattr(args, "exclude_tags", ""),
+            approved=spec["approved"],
+            audio_responsive=0,
+            hide_installed=args.hide_installed,
+            page=1,
+            per_page=spec["per_page"],
+        )
+        try:
+            r = fetch_single_query(api_key, sub, installed)
+            items = rebalance_by_creator(r.get("items") or [], max_per_creator=2)
+            return spec["id"], True, items
+        except Exception as e:
+            return spec["id"], False, str(e)
+
+    results = {}
+    first_err = ""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_specs)) as ex:
+        futs = [ex.submit(run_shelf, s) for s in active_specs]
+        for f in concurrent.futures.as_completed(futs):
+            sid, ok, payload = f.result()
+            if ok:
+                results[sid] = payload
+            else:
+                if not first_err:
+                    first_err = str(payload)
+                results[sid] = []
+
+    if not any(results.values()):
+        emit({
+            "ok": False,
+            "error": first_err or "Failed to load Discover feed from Steam Workshop",
+            "featured": [],
+            "shelves": [],
+        })
+        return
+
+    # Build deduplicated Featured Hero (approved spotlight + fallback from trending)
+    seen_global = set()
+    featured = []
+    for it in (results.get("approved") or []) + (results.get("trending") or []):
+        wid = it.get("id")
+        if wid and wid not in seen_global:
+            seen_global.add(wid)
+            featured.append(it)
+        if len(featured) >= 12:
+            break
+
+    shelves = []
+    for spec in active_specs:
+        if spec["id"] == "approved":
+            continue
+        raw_list = results.get(spec["id"]) or []
+        fresh = []
+        fallback = []
+        for it in raw_list:
+            wid = it.get("id")
+            if not wid:
+                continue
+            if wid not in seen_global:
+                fresh.append(it)
+            else:
+                fallback.append(it)
+        picked = (fresh + fallback)[:12]
+        for it in picked:
+            seen_global.add(it["id"])
+        if picked:
+            shelves.append({
+                "id": spec["id"],
+                "title": spec["title"],
+                "subtitle": spec["subtitle"],
+                "action": spec["action"],
+                "items": picked,
+            })
+
+    out = {
+        "ok": True,
+        "cached": False,
+        "featured": featured,
+        "shelves": shelves,
+    }
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+    emit(out)
+
+
+def cmd_download(args):
+    wid = str(args.id).strip()
+    if not wid.isdigit():
+        emit({"event": "error", "id": wid, "code": "invalid_id", "message": "Invalid Workshop ID."})
+        return
+
+    cfg = load_config()
+    auto_priv = bool(cfg.get("auto_private_mature", True))
+    strip_audio = bool(cfg.get("strip_audio", True))
+    make_loop = bool(args.loop)
+
+    # 1) Fast path: already in local Steam client workshop folder!
+    local_dir = find_local_steam_item(wid)
+    staging_tmp = None
+    try:
+        if local_dir is not None:
+            emit({"event": "status", "id": wid, "stage": "downloading", "message": "Found in local Steam library!"})
+            src_dir = local_dir
+        else:
+            dl_kind, dl_path = find_downloader()
+            if not dl_kind:
+                emit({
+                    "event": "error",
+                    "id": wid,
+                    "code": "no_downloader",
+                    "message": "Downloader missing — run ./install.sh (installs steamdepotdownloader-bin).",
+                })
+                return
+
+            steam_user = cfg.get("steam_user", "").strip() or detect_steam_account_name()
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            staging_tmp = Path(tempfile.mkdtemp(prefix=f"dl-{wid}-", dir=str(CACHE_DIR)))
+
+            if dl_kind == "depotdownloader":
+                src_dir = download_with_depotdownloader(dl_path, steam_user, wid, staging_tmp)
+            else:
+                src_dir = download_with_steamcmd(dl_path, steam_user, wid, staging_tmp)
+
+        out_path, bucket, title = import_item_dir(
+            wid,
+            src_dir,
+            dest_mode=args.dest,
+            title_hint=args.title,
+            rating_hint=args.rating,
+            make_loop=make_loop,
+            strip_audio=strip_audio,
+            auto_private_mature=auto_priv,
+            preview_url=args.preview_url,
+            author_hint=args.author,
+            resolution_hint=args.resolution,
+        )
+
+        applied = False
+        if args.apply and WALLPAPER_BIN.is_file():
+            emit({"event": "status", "id": wid, "stage": "applying", "message": "Applying wallpaper…"})
+            set_cmd = [str(WALLPAPER_BIN), "set", str(out_path)]
+            if args.target in ("desktop", "lock", "both"):
+                set_cmd += ["--target", args.target]
+            r = subprocess.run(set_cmd, capture_output=True, text=True)
+            applied = (r.returncode == 0)
+
+        if not cfg.get("auth_verified") and local_dir is None:
+            cfg["auth_verified"] = True
+            cfg["auth_verified_at"] = int(time.time())
+            save_config(cfg)
+
+        emit({
+            "event": "done",
+            "id": wid,
+            "title": title,
+            "path": str(out_path),
+            "bucket": bucket,
+            "applied": applied,
+        })
+    except RuntimeError as e:
+        msg = str(e)
+        if ":" in msg:
+            code, _, detail = msg.partition(":")
+            if code in ("no_downloader", "auth_required", "not_video", "failed"):
+                if code == "auth_required":
+                    cfg["auth_verified"] = False
+                    save_config(cfg)
+                emit({"event": "error", "id": wid, "code": code, "message": detail})
+                return
+        emit({"event": "error", "id": wid, "code": "failed", "message": msg})
+    except Exception as e:
+        emit({"event": "error", "id": wid, "code": "failed", "message": str(e)})
+    finally:
+        if staging_tmp and staging_tmp.exists():
+            shutil.rmtree(staging_tmp, ignore_errors=True)
+
+
+def cmd_delete(args):
+    wid = str(args.id).strip()
+    installed = load_installed()
+    entry = installed.get(wid)
+    if not entry:
+        emit({"ok": False, "id": wid, "error": "Not installed"})
+        return
+
+    path = Path(entry.get("path", "")).resolve()
+    walls_root = (REPO / "wallpapers").resolve()
+    try:
+        path.relative_to(walls_root)
+    except ValueError:
+        emit({"ok": False, "id": wid, "error": "Refusing to delete file outside wallpapers/"})
+        return
+
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        emit({"ok": False, "id": wid, "error": str(e)})
+        return
+
+    del installed[wid]
+    save_installed(installed)
+    remove_manifest_item(wid)
+    emit({"ok": True, "id": wid, "deleted": str(path)})
+
+
+def ensure_local_thumb(video_path):
+    """Generate/reuse a fast JPEG poster frame for installed items without a preview_url."""
+    import hashlib
+    thumb_dir = CACHE_DIR / "thumbs"
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(str(video_path).encode("utf-8")).hexdigest()
+    thumb = thumb_dir / f"{key}.jpg"
+    if not thumb.is_file():
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", "1", "-i", str(video_path),
+             "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(thumb)],
+            capture_output=True, timeout=10,
+        )
+    return ("file://" + str(thumb)) if thumb.is_file() else ""
+
+
+def cmd_installed(_args):
+    installed = load_installed()
+    raw_items = sorted(installed.values(), key=lambda x: x.get("installed_at", 0), reverse=True)
+    items = []
+    for entry in raw_items:
+        p = entry.get("path", "")
+        preview = entry.get("preview_url", "")
+        if not preview and p and Path(p).is_file():
+            try:
+                preview = ensure_local_thumb(p)
+            except Exception:
+                preview = ""
+        size_bytes = entry.get("file_size") or 0
+        if not size_bytes and p and Path(p).is_file():
+            try:
+                size_bytes = Path(p).stat().st_size
+            except OSError:
+                size_bytes = 0
+        items.append({
+            "id": str(entry.get("id", "")),
+            "title": entry.get("title") or Path(p).stem,
+            "author": entry.get("author", ""),
+            "preview_url": preview,
+            "file_size": size_bytes,
+            "size_text": entry.get("size_text") or format_size(size_bytes),
+            "subscriptions": 0,
+            "favorited": 0,
+            "views": 0,
+            "score_pct": 0,
+            "wp_type": "Video",
+            "rating": entry.get("rating") or "Everyone",
+            "resolution": entry.get("resolution") or "",
+            "tags": [],
+            "all_tags": [],
+            "description": "",
+            "updated": int(entry.get("installed_at") or 0),
+            "installed": True,
+            "installed_path": p,
+            "installed_bucket": entry.get("bucket") or "dynamic",
+            "steam_local": False,
+        })
+    emit({"ok": True, "items": items})
+
+
+def cmd_import_steam(args):
+    steam_dir = find_steam_workshop_dir()
+    if not steam_dir:
+        emit({"ok": False, "error": "Steam Workshop folder for Wallpaper Engine (431960) not found.", "imported": 0})
+        return
+
+    cfg = load_config()
+    installed = load_installed()
+    imported = []
+    skipped_existing = 0
+    skipped_non_video = 0
+    errors = []
+
+    for child in sorted(steam_dir.iterdir()):
+        if not child.is_dir() or not child.name.isdigit():
+            continue
+        wid = child.name
+        if wid in installed:
+            skipped_existing += 1
+            continue
+        try:
+            out_path, bucket, title = import_item_dir(
+                wid,
+                child,
+                dest_mode=args.dest,
+                strip_audio=bool(cfg.get("strip_audio", True)),
+                auto_private_mature=bool(cfg.get("auto_private_mature", True)),
+            )
+            imported.append({"id": wid, "title": title, "path": str(out_path), "bucket": bucket})
+        except RuntimeError as e:
+            if str(e).startswith("not_video:"):
+                skipped_non_video += 1
+            else:
+                errors.append(f"{wid}: {e}")
+        except Exception as e:
+            errors.append(f"{wid}: {e}")
+
+    emit({
+        "ok": True,
+        "imported": len(imported),
+        "skipped_existing": skipped_existing,
+        "skipped_non_video": skipped_non_video,
+        "errors": errors[:10],
+        "items": imported,
+    })
+
+
+def cmd_auth_qr(_args):
+    """Stream native Steam QR code authentication (zero terminal needed)."""
+    dl_kind, dl_path = find_downloader()
+    if dl_kind != "depotdownloader":
+        emit({
+            "event": "error",
+            "code": "no_downloader",
+            "message": "DepotDownloader not installed — run ./install.sh to install steamdepotdownloader-bin.",
+        })
+        return
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    qr_dir = CACHE_DIR / "qr"
+    qr_dir.mkdir(parents=True, exist_ok=True)
+    # Clean up stale temp dirs / SVGs older than 5 minutes from prior interrupted runs
+    now_ts = time.time()
+    for old_svg in qr_dir.glob("steam-qr-*.svg"):
+        try:
+            if now_ts - old_svg.stat().st_mtime > 300:
+                old_svg.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for old_tmp in CACHE_DIR.glob("auth-qr-*"):
+        try:
+            if old_tmp.is_dir() and now_ts - old_tmp.stat().st_mtime > 300:
+                shutil.rmtree(old_tmp, ignore_errors=True)
+        except OSError:
+            pass
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="auth-qr-", dir=str(CACHE_DIR)))
+    created_svgs = []
+    proc = None
+
+    def _set_pdeathsig():
+        """Ensure DepotDownloader dies automatically if this parent process is killed."""
+        try:
+            libc = ctypes.CDLL("libc.so.6")
+            libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG = 1
+        except Exception:
+            pass
+
+    def _cleanup_proc(_signum=None, _frame=None):
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        for p in created_svgs:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if _signum is not None:
+            sys.exit(0)
+
+    signal.signal(signal.SIGTERM, _cleanup_proc)
+    signal.signal(signal.SIGINT, _cleanup_proc)
+
+    cmd = [
+        dl_path,
+        "-app", APP_ID,
+        "-os", "windows",
+        "-manifest-only",
+        "-remember-password",
+        "-qr",
+        "-dir", str(tmp_dir),
+    ]
+
+    emit({"event": "status", "stage": "connecting", "message": "Connecting to Steam…"})
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+            preexec_fn=_set_pdeathsig,
+        )
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+
+        collecting_qr = False
+        qr_buf = []
+        qr_seq = 0
+        logged_user = ""
+        last_err = ""
+        partial = b""
+
+        def flush_qr():
+            nonlocal collecting_qr, qr_buf, qr_seq
+            if not qr_buf:
+                collecting_qr = False
+                return
+            qr_seq += 1
+            svg_path = qr_dir / f"steam-qr-{os.getpid()}-{qr_seq}.svg"
+            if parse_ascii_qr_to_svg(qr_buf, svg_path):
+                created_svgs.append(svg_path)
+                emit({
+                    "event": "qr",
+                    "seq": qr_seq,
+                    "ttl": 22,
+                    "svg_path": str(svg_path),
+                    "refreshed": qr_seq > 1,
+                    "message": f"QR code refreshed (#{qr_seq}) — scan with Steam App" if qr_seq > 1 else "Scan with Steam Mobile App",
+                })
+            qr_buf = []
+            collecting_qr = False
+
+        def handle_line(raw_line):
+            nonlocal collecting_qr, qr_buf, logged_user, last_err
+            clean = ANSI_ESCAPE_RE.sub("", raw_line).rstrip("\r\n")
+            stripped = clean.strip()
+
+            if "Use the Steam Mobile App to sign in with this QR code" in stripped:
+                collecting_qr = True
+                qr_buf = []
+                return
+            if "The QR code has changed" in stripped:
+                collecting_qr = True
+                qr_buf = []
+                emit({"event": "status", "stage": "refreshing", "message": "Refreshing QR code…"})
+                return
+
+            if collecting_qr:
+                if any(c in clean for c in ("█", "▀", "▄")) or (qr_buf and stripped == "" and len(clean) >= 20):
+                    qr_buf.append(clean)
+                    return
+                elif qr_buf:
+                    flush_qr()
+
+            if not stripped:
+                return
+
+            m_user = re.search(r"Logging\s+'([^']+)'\s+into\s+Steam3", stripped, re.I)
+            if m_user:
+                logged_user = m_user.group(1).strip()
+                emit({
+                    "event": "status",
+                    "stage": "verifying",
+                    "user": logged_user,
+                    "message": f"Approved! Signing in as {logged_user}…",
+                })
+                return
+
+            m_succ = re.search(r"login\s+with\s+-username\s+(\S+)", stripped, re.I)
+            if m_succ and not logged_user:
+                logged_user = m_succ.group(1).strip()
+
+            if "Connecting to Steam3" in stripped or "Logging in with QR code" in stripped:
+                emit({"event": "status", "stage": "connecting", "message": "Connecting to Steam…"})
+            elif "Unable to login" in stripped or "Error:" in stripped or "failed" in stripped.lower() or "expired" in stripped.lower():
+                last_err = stripped
+
+        eof = False
+        while not eof:
+            timeout = 0.10 if (collecting_qr and qr_buf) else 0.5
+            rlist, _, _ = select.select([fd], [], [], timeout)
+            if rlist:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    eof = True
+                    if partial:
+                        handle_line(partial.decode("utf-8", errors="replace"))
+                        partial = b""
+                    if collecting_qr and qr_buf:
+                        flush_qr()
+                else:
+                    partial += chunk
+                    while b"\n" in partial:
+                        line_b, partial = partial.split(b"\n", 1)
+                        handle_line(line_b.decode("utf-8", errors="replace"))
+            else:
+                # Idle flush: DepotDownloader finished printing the QR block and is awaiting phone scan
+                if collecting_qr and len(qr_buf) >= 12:
+                    flush_qr()
+                elif proc.poll() is not None:
+                    eof = True
+
+        rc = proc.wait()
+        if rc == 0:
+            cfg = load_config()
+            final_user = logged_user or cfg.get("steam_user", "").strip() or detect_steam_account_name()
+            if final_user:
+                cfg["steam_user"] = final_user
+            cfg["auth_verified"] = True
+            cfg["auth_verified_at"] = int(time.time())
+            save_config(cfg)
+            emit({
+                "event": "done",
+                "user": final_user,
+                "message": f"Signed in as {final_user}" if final_user else "Signed in to Steam",
+            })
+        else:
+            msg = last_err or f"Steam sign-in did not complete (exit code {rc})."
+            code = "qr_expired" if "expired" in msg.lower() else "auth_failed"
+            emit({"event": "error", "code": code, "message": msg[:220]})
+    except Exception as e:
+        emit({"event": "error", "code": "failed", "message": str(e)[:220]})
+    finally:
+        _cleanup_proc()
+
+
+def cmd_logout(_args):
+    """Sign out of DepotDownloader cached Steam session."""
+    removed = 0
+    for p in find_depotdownloader_token_files():
+        try:
+            p.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            pass
+    cfg = load_config()
+    cfg["auth_verified"] = False
+    cfg["auth_verified_at"] = 0
+    save_config(cfg)
+    emit({"ok": True, "removed_tokens": removed})
+
+
+def cmd_login(args):
+    """Interactive terminal setup & Steam authentication."""
+    print("\n=== Sencium Wallpaper Workshop — Steam Setup ===\n")
+    dl_kind, dl_path = find_downloader()
+
+    if not dl_kind:
+        print("`steamdepotdownloader-bin` is not installed yet (normally installed by ./install.sh).")
+        paru = shutil.which("paru") or shutil.which("yay")
+        if paru:
+            ans = input(f"Install `steamdepotdownloader-bin` via `{Path(paru).name} -S steamdepotdownloader-bin` now? [Y/n] ").strip().lower()
+            if ans in ("", "y", "yes", "j", "ja"):
+                subprocess.run([paru, "-S", "steamdepotdownloader-bin"])
+                dl_kind, dl_path = find_downloader()
+        if not dl_kind:
+            print("\nRun `./install.sh` (or `paru -S steamdepotdownloader-bin`), then retry.")
+            input("\nPress Enter to close…")
+            return
+
+    cfg = load_config()
+    cur_user = args.user or cfg.get("steam_user", "").strip() or detect_steam_account_name()
+    prompt = f"Steam Account Name (Login name, NOT display name / NOT SteamID) [{cur_user}]: " if cur_user else "Steam Account Name (Login name, NOT display name / NOT SteamID): "
+    entered = input(prompt).strip()
+    user = entered or cur_user
+    if not user:
+        print("Username cannot be empty.")
+        input("\nPress Enter to close…")
+        return
+
+    cfg["steam_user"] = user
+    save_config(cfg)
+    print(f"\nSaved Steam username: {user}")
+
+    if dl_kind == "depotdownloader":
+        print("\nChoose authentication method:")
+        print("  [1] QR Code (scan with Steam Mobile App — recommended)")
+        print("  [2] Password + Steam Guard code")
+        choice = input("Selection [1]: ").strip() or "1"
+
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="auth-", dir=str(CACHE_DIR)))
+        try:
+            cmd = [
+                dl_path,
+                "-app", APP_ID,
+                "-os", "windows",
+                "-manifest-only",
+                "-remember-password",
+                "-dir", str(tmp_dir),
+            ]
+            if choice == "1":
+                # DepotDownloader forbids passing -username together with -qr.
+                cmd.append("-qr")
+            else:
+                cmd += ["-username", user]
+            print("\nAuthenticating with Steam (refresh token will be cached for 1-click downloads)…\n")
+            r = subprocess.run(cmd)
+            if r.returncode == 0:
+                cfg["auth_verified"] = True
+                cfg["auth_verified_at"] = int(time.time())
+                save_config(cfg)
+                print("\nSuccess! Steam credentials cached. You can now download directly in the Workshop UI.")
+            else:
+                print("\nLogin did not complete cleanly (exit code", r.returncode, "). You can retry anytime.")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    else:
+        print("\nLogging in with steamcmd…\n")
+        subprocess.run([dl_path, "+login", user, "+quit"])
+
+    input("\nPress Enter to close…")
+
+
+def _interactive_qr_login(dl_path, cfg):
+    """Run one-shot interactive Steam QR sign-in in terminal during install/sync."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sync-auth-", dir=str(CACHE_DIR)))
+    logged_user = ""
+    try:
+        cmd = [
+            dl_path,
+            "-app", APP_ID,
+            "-os", "windows",
+            "-manifest-only",
+            "-remember-password",
+            "-qr",
+            "-dir", str(tmp_dir),
+        ]
+        print("\nScan the Steam QR code below with your Steam Mobile App to restore your Workshop wallpapers:\n", flush=True)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            m_u = re.search(r"Logging\s+'([^']+)'\s+into\s+Steam3", line, re.I)
+            if m_u:
+                logged_user = m_u.group(1).strip()
+            m_s = re.search(r"login\s+with\s+-username\s+(\S+)", line, re.I)
+            if m_s and not logged_user:
+                logged_user = m_s.group(1).strip()
+        rc = proc.wait()
+        if rc == 0:
+            final_user = logged_user or cfg.get("steam_user", "").strip() or detect_steam_account_name()
+            if final_user:
+                cfg["steam_user"] = final_user
+            cfg["auth_verified"] = True
+            cfg["auth_verified_at"] = int(time.time())
+            save_config(cfg)
+            return True
+        return False
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def cmd_sync(args):
+    """Download/install all missing wallpapers recorded in wallpapers/workshop.json."""
+    global _SUPPRESS_EMIT
+    json_mode = bool(getattr(args, "json", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    interactive = bool(getattr(args, "interactive", False))
+    allow_unauthed = bool(getattr(args, "allow_unauthed", False))
+
+    cfg = load_config()
+    auto_priv = bool(cfg.get("auto_private_mature", True))
+    strip_audio = bool(cfg.get("strip_audio", True))
+    manifest, missing = reconcile_manifest_with_installed()
+    total_manifest = len(manifest)
+
+    if not missing:
+        if json_mode:
+            emit({"event": "sync_done", "total": total_manifest, "synced": 0, "failed": 0, "skipped_auth": 0})
+        else:
+            if total_manifest > 0:
+                print(f"all {total_manifest} workshop wallpaper(s) already installed")
+            else:
+                print("no workshop wallpapers in wallpapers/workshop.json")
+        return
+
+    if dry_run:
+        if json_mode:
+            emit({"event": "sync_dry_run", "total": total_manifest, "pending": [m["id"] for m in missing]})
+        else:
+            for m in missing:
+                print(f"would download [{m['id']}] {m['title']} → wallpapers/{'Private' if m['bucket'] == 'private' else 'Dynamic'}/")
+        return
+
+    dl_kind, dl_path = find_downloader()
+    authed = has_cached_steam_auth(cfg)
+    needs_remote = [m for m in missing if find_local_steam_item(m["id"]) is None]
+
+    if needs_remote and not authed and interactive and sys.stdin.isatty() and dl_kind == "depotdownloader":
+        ans = input(
+            f"\n{len(needs_remote)} Workshop wallpaper(s) from dotfiles are missing locally.\n"
+            "Sign in with Steam QR code now to download them automatically? [Y/n] "
+        ).strip().lower()
+        if ans in ("", "y", "yes", "j", "ja"):
+            if _interactive_qr_login(dl_path, cfg):
+                cfg = load_config()
+                authed = has_cached_steam_auth(cfg)
+
+    steam_user = cfg.get("steam_user", "").strip() or detect_steam_account_name()
+    synced = 0
+    failed = 0
+    skipped_auth = 0
+    errors = []
+
+    if json_mode:
+        emit({"event": "sync_start", "total": len(missing)})
+
+    for idx, entry in enumerate(missing, 1):
+        wid = entry["id"]
+        title = entry["title"]
+        bucket = entry["bucket"]
+        rating = entry["rating"]
+        make_loop = bool(entry.get("loop", False))
+        local_dir = find_local_steam_item(wid)
+
+        if local_dir is None:
+            if not dl_kind or not authed:
+                skipped_auth += 1
+                continue
+
+        if json_mode:
+            emit({
+                "event": "sync_item",
+                "index": idx,
+                "total": len(missing),
+                "id": wid,
+                "title": title,
+                "bucket": bucket,
+                "message": f"Syncing ({idx}/{len(missing)}): {title}",
+            })
+        else:
+            print(f"[{idx}/{len(missing)}] {title} ({wid}) → {bucket}/…", flush=True)
+
+        staging_tmp = None
+        prev_suppress = _SUPPRESS_EMIT
+        try:
+            if not json_mode:
+                _SUPPRESS_EMIT = True
+
+            if local_dir is not None:
+                src_dir = local_dir
+            else:
+                CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                staging_tmp = Path(tempfile.mkdtemp(prefix=f"sync-{wid}-", dir=str(CACHE_DIR)))
+                if dl_kind == "depotdownloader":
+                    src_dir = download_with_depotdownloader(dl_path, steam_user, wid, staging_tmp)
+                else:
+                    src_dir = download_with_steamcmd(dl_path, steam_user, wid, staging_tmp)
+
+            out_path, out_bucket, out_title = import_item_dir(
+                wid,
+                src_dir,
+                dest_mode=bucket,
+                title_hint=title,
+                rating_hint=rating,
+                make_loop=make_loop,
+                strip_audio=strip_audio,
+                auto_private_mature=auto_priv,
+                preview_url=entry.get("preview_url", ""),
+                author_hint=entry.get("author", ""),
+                resolution_hint=entry.get("resolution", ""),
+            )
+            synced += 1
+            if json_mode:
+                emit({
+                    "event": "sync_item_done",
+                    "id": wid,
+                    "title": out_title,
+                    "path": str(out_path),
+                    "bucket": out_bucket,
+                })
+            else:
+                print(f"  ✓ {out_title} → wallpapers/{'Private' if out_bucket == 'private' else 'Dynamic'}/", flush=True)
+        except RuntimeError as e:
+            msg = str(e)
+            if msg.startswith("auth_required:"):
+                cfg["auth_verified"] = False
+                save_config(cfg)
+                authed = False
+                skipped_auth += 1
+                errors.append(f"{wid}: auth_required")
+            else:
+                failed += 1
+                errors.append(f"{wid}: {msg[:140]}")
+                if json_mode:
+                    emit({"event": "sync_item_error", "id": wid, "message": msg[:180]})
+                else:
+                    print(f"  ! failed ({wid}): {msg[:140]}", file=sys.stderr)
+        except Exception as e:
+            failed += 1
+            errors.append(f"{wid}: {str(e)[:140]}")
+            if json_mode:
+                emit({"event": "sync_item_error", "id": wid, "message": str(e)[:180]})
+            else:
+                print(f"  ! failed ({wid}): {str(e)[:140]}", file=sys.stderr)
+        finally:
+            _SUPPRESS_EMIT = prev_suppress
+            if staging_tmp and staging_tmp.exists():
+                shutil.rmtree(staging_tmp, ignore_errors=True)
+
+    if json_mode:
+        emit({
+            "event": "sync_done",
+            "total": len(missing),
+            "synced": synced,
+            "failed": failed,
+            "skipped_auth": skipped_auth,
+            "errors": errors[:10],
+        })
+    else:
+        if synced > 0:
+            print(f"synced {synced} workshop wallpaper(s)")
+        if skipped_auth > 0:
+            print(f"{skipped_auth} workshop wallpaper(s) pending Steam sign-in — open Wallpaper Workshop once to auto-sync")
+        if failed > 0 and not allow_unauthed:
+            sys.exit(1)
+        if skipped_auth > 0 and not allow_unauthed:
+            sys.exit(2)
+
+
+def cmd_ui(_args):
+    """Launch the standalone Wallpaper Workshop desktop window (single-instance)."""
+    qml = REPO / "config/quickshell/workshop/shell.qml"
+    if not qml.is_file():
+        sys.exit(f"missing {qml}")
+
+    # Check if already running; if so, raise it if kdotool is available and avoid duplicates
+    r = subprocess.run(
+        ["pgrep", "-f", r"quickshell.*/config/quickshell/workshop/shell\.qml"],
+        capture_output=True, text=True,
+    )
+    if r.returncode == 0 and r.stdout.strip():
+        kdotool = shutil.which("kdotool")
+        if kdotool:
+            subprocess.run(
+                [kdotool, "search", "--name", "Wallpaper Workshop", "windowactivate"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        return
+
+    rt = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+    log_path = rt / "sencium-workshop.log"
+    with open(log_path, "wb") as logf:
+        subprocess.Popen(
+            ["quickshell", "-p", str(qml)],
+            stdin=subprocess.DEVNULL,
+            stdout=logf,
+            stderr=logf,
+            start_new_session=True,
+        )
+
+
+def main():
+    p = argparse.ArgumentParser(prog="sencium-workshop")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("ui")
+    sub.add_parser("init")
+    sub.add_parser("status")
+
+    p_cfg = sub.add_parser("config")
+    p_cfg.add_argument("--steam-user", default=None)
+    p_cfg.add_argument("--api-key", default=None)
+    p_cfg.add_argument("--auto-private", default=None)
+    p_cfg.add_argument("--strip-audio", default=None)
+    p_cfg.add_argument("--filters-json", default=None)
+    p_cfg.add_argument("--reset-filters", action="store_true")
+
+    p_b = sub.add_parser("browse")
+    p_b.add_argument("--query", default="")
+    p_b.add_argument("--sort", default="trend", choices=["balanced", "trend", "popular", "toprated", "recent", "lastupdated"])
+    p_b.add_argument("--days", type=int, default=30)
+    p_b.add_argument("--type", default="video", choices=["video", "scene", "web", "application", "all"])
+    p_b.add_argument("--types", default=None)
+    p_b.add_argument("--resolution", default="")
+    p_b.add_argument("--resolutions", default="")
+    p_b.add_argument("--rating", default="everyone", choices=["everyone", "questionable", "mature", "all"])
+    p_b.add_argument("--ratings", default=None)
+    p_b.add_argument("--genre", default="")
+    p_b.add_argument("--genres", default="")
+    p_b.add_argument("--exclude-tags", default="")
+    p_b.add_argument("--approved", type=int, default=0)
+    p_b.add_argument("--audio-responsive", type=int, default=0)
+    p_b.add_argument("--hide-installed", type=int, default=0)
+    p_b.add_argument("--page", type=int, default=1)
+    p_b.add_argument("--per-page", type=int, default=30)
+
+    p_disc = sub.add_parser("discover")
+    p_disc.add_argument("--type", default="video", choices=["video", "scene", "web", "application", "all"])
+    p_disc.add_argument("--types", default=None)
+    p_disc.add_argument("--resolution", default="")
+    p_disc.add_argument("--resolutions", default="")
+    p_disc.add_argument("--rating", default="everyone", choices=["everyone", "questionable", "mature", "all"])
+    p_disc.add_argument("--ratings", default=None)
+    p_disc.add_argument("--exclude-tags", default="")
+    p_disc.add_argument("--hide-installed", type=int, default=0)
+    p_disc.add_argument("--refresh", type=int, default=0)
+
+    p_dl = sub.add_parser("download")
+    p_dl.add_argument("id")
+    p_dl.add_argument("--dest", default="auto", choices=["auto", "dynamic", "private"])
+    p_dl.add_argument("--title", default="")
+    p_dl.add_argument("--rating", default="")
+    p_dl.add_argument("--author", default="")
+    p_dl.add_argument("--resolution", default="")
+    p_dl.add_argument("--preview-url", default="")
+    p_dl.add_argument("--target", default="desktop", choices=["desktop", "lock", "both"])
+    p_dl.add_argument("--loop", type=int, default=0)
+    p_dl.add_argument("--apply", type=int, default=0)
+
+    p_del = sub.add_parser("delete")
+    p_del.add_argument("id")
+
+    sub.add_parser("installed")
+
+    p_imp = sub.add_parser("import-steam")
+    p_imp.add_argument("--dest", default="auto", choices=["auto", "dynamic", "private"])
+
+    p_log = sub.add_parser("login")
+    p_log.add_argument("--user", default="")
+
+    sub.add_parser("auth-qr")
+    sub.add_parser("logout")
+
+    p_sync = sub.add_parser("sync")
+    p_sync.add_argument("--dry-run", action="store_true")
+    p_sync.add_argument("--json", action="store_true")
+    p_sync.add_argument("--interactive", action="store_true")
+    p_sync.add_argument("--allow-unauthed", action="store_true")
+
+    args = p.parse_args()
+    dispatch = {
+        "ui": cmd_ui,
+        "init": cmd_init,
+        "status": cmd_status,
+        "config": cmd_config,
+        "browse": cmd_browse,
+        "discover": cmd_discover,
+        "download": cmd_download,
+        "delete": cmd_delete,
+        "installed": cmd_installed,
+        "import-steam": cmd_import_steam,
+        "login": cmd_login,
+        "auth-qr": cmd_auth_qr,
+        "logout": cmd_logout,
+        "sync": cmd_sync,
+    }
+    dispatch[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

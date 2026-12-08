@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Bitwarden
-Comment=Vault and SSH agent — must be running for ~/.bitwarden-ssh-agent.sock to exist
-Exec=bitwarden-desktop
-StartupNotify=false
-Terminal=false

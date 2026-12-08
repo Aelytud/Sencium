@@ -6,7 +6,6 @@
 # identical?) and skips or updates accordingly.
 #
 #   ./install.sh              Setup — installs or updates everything
-#   ./install.sh save         Pull the current system state back into the repo
 #   ./install.sh status       Show what has drifted (changes nothing)
 #   ./install.sh help         Options
 #
@@ -28,7 +27,9 @@ SYS_UPDATE=-1         # paru -Syu before installing?
 SET_LOGIN_SHELL=-1    # make fish the login shell?
 RESTART_PLASMA=-1     # allowed to stop and restart plasmashell?
 DO_REBOOT=-1          # reboot at the end?
-SKIP_APPS=0
+RGB=-1                # RGB setup (OpenRGB + effects)? -1 = ask (default: no)
+RGB_EXPLICIT=0        # RGB came from --rgb/--no-rgb or interactive prompt
+SKIP_APPS=-1          # -1 = ask (default: install apps)
 SKIP_PACKAGES=0
 SKIP_CONFIGS=0
 SKIP_WIDGETS=0
@@ -39,9 +40,9 @@ DRY_RUN=0
 # ======================================================================
 if [[ -t 1 ]]; then
     B=$'\e[1m'; DIM=$'\e[2m'; R=$'\e[0m'
-    RED=$'\e[31m'; GRN=$'\e[32m'; YLW=$'\e[33m'; BLU=$'\e[34m'
+    RED=$'\e[31m'; GRN=$'\e[32m'; YLW=$'\e[33m'; BLU=$'\e[34m'; CYN=$'\e[36m'; GRY=$'\e[90m'
 else
-    B=""; DIM=""; R=""; RED=""; GRN=""; YLW=""; BLU=""
+    B=""; DIM=""; R=""; RED=""; GRN=""; YLW=""; BLU=""; CYN=""; GRY=""
 fi
 
 WARNINGS=()
@@ -51,12 +52,20 @@ NEEDS_PLASMA_RESTART=0
 PLASMA_STOPPED=0    # plasmashell was stopped for writing -> must come back
 NEEDS_RELOGIN=0
 NEEDS_REBOOT=0      # e.g. after switching the login manager
+STEP_NUM=0
 
 say()   { printf '%s\n' "$*"; }
-step()  { printf '\n%s==>%s %s%s%s\n' "$BLU" "$R" "$B" "$*" "$R"; }
+step()  {
+    ((STEP_NUM++))
+    local title="$*"
+    local pad=$(( 44 - ${#title} ))
+    (( pad < 4 )) && pad=4
+    local line; printf -v line '%*s' "$pad" ''; line="${line// /─}"
+    printf '\n%s[%02d]%s %s%s%s %s%s%s\n' "$CYN$B" "$STEP_NUM" "$R" "$B" "$title" "$R" "$GRY" "$line" "$R"
+}
 ok()    { printf '  %s✓%s %s\n' "$GRN" "$R" "$*"; }
-skip()  { printf '  %s·%s %s\n' "$DIM" "$R" "$*"; }
-info()  { printf '  %s→%s %s\n' "$BLU" "$R" "$*"; }
+skip()  { printf '  %s·%s %s%s%s\n' "$DIM" "$R" "$DIM" "$*" "$R"; }
+info()  { printf '  %s→%s %s\n' "$CYN" "$R" "$*"; }
 warn()  { printf '  %s!%s %s\n' "$YLW" "$R" "$*"; WARNINGS+=("$*"); }
 err()   { printf '  %s✗%s %s\n' "$RED" "$R" "$*" >&2; WARNINGS+=("$*"); ((ERRORS++)); }
 note()  { CHANGED+=("$*"); }
@@ -123,20 +132,21 @@ PKGS_THEME=(
     tela-icon-theme
     miku-cursor-theme
     plasma6-wallpapers-smart-video-wallpaper-reborn
+    quickshell ffmpeg         # wallpaper switcher + its video thumbnails
+    steamdepotdownloader-bin  # Wallpaper Engine Workshop downloader (bin/sencium-workshop)
 )
 
-# Login screen: SDDM plus what SilentSDDM itself lists as dependencies
-# (virtual keyboard, image formats, multimedia backend for the background).
-# Plasma 6.7 does ship plasma-login-manager, but that one knows no SDDM
-# themes — hence the switch.
+# Login screen: SDDM with the custom Sencium Noir Qt6 theme (Wayland + KWin).
 PKGS_LOGIN=(
     sddm
-    qt6-svg qt6-virtualkeyboard qt6-multimedia qt6-multimedia-ffmpeg
-    qt6-imageformats
+    qt6-multimedia qt6-multimedia-ffmpeg
 )
 
-# Directory name under themes/sddm/ and value for Current= in the SDDM config.
-SDDM_THEME="silent"
+# RGB: OpenRGB server + key presses for sencium-rgbd. Only with RGB=1 —
+# a machine without RGB hardware gets neither the packages nor the services.
+PKGS_RGB=(
+    openrgb python-evdev
+)
 
 # Apps installed by hand on top of this setup.
 PKGS_APPS=(
@@ -146,14 +156,13 @@ PKGS_APPS=(
     obsidian onlyoffice-bin bitwarden
     discord element zapzap
     spotify audacity obs-studio krita
-    openrgb python-evdev      # RGB: OpenRGB server + key presses for sencium-rgbd
     steam modrinth-app
     nuvio-desktop-bin filezilla
     nordvpn-bin nordvpn-gui-bin
 )
 
 # ======================================================================
-# Config manifest — single source of truth for install *and* save
+# Config manifest — single source of truth
 # ======================================================================
 
 # App configs: symlink repo -> ~/.config. Changes land directly in the repo
@@ -172,44 +181,51 @@ LINKS=(
     # linked directory that doesn't matter — and keymap.json, tasks.json & co.
     # end up in the repo automatically later.
     "config/zed|.config/zed"
+    # Fix Chromium/Helium Wayland touchpad scroll overspeed.
+    "config/helium/helium-browser-flags.conf|.config/helium-browser-flags.conf"
+    # Map hardware Copilot key (XF86Assistant, unknown to Qt6) -> F23 for KGlobalAccel.
+    "config/xkb/rules/evdev|.config/xkb/rules/evdev"
+    "config/xkb/symbols/sencium|.config/xkb/symbols/sencium"
 )
 
 # KDE and GTK configs: copy, don't link. Plasma and kde-gtk-config rewrite
 # these files via temp+rename — a symlink would be gone afterwards.
-# Way back: `./install.sh save`.
 COPIES=(
     "config/kde/kdeglobals|.config/kdeglobals"
     "config/kde/kdedefaults/kdeglobals|.config/kdedefaults/kdeglobals"
+    "config/kde/breezerc|.config/breezerc"
+    "config/kde/ksmserverrc|.config/ksmserverrc"
     "config/kde/kwinrc|.config/kwinrc"
     "config/kde/plasmarc|.config/plasmarc"
     "config/kde/plasmashellrc|.config/plasmashellrc"
     "config/kde/ksplashrc|.config/ksplashrc"
     "config/kde/kcminputrc|.config/kcminputrc"
+    "config/kde/krunnerrc|.config/krunnerrc"
     "config/kde/plasma-org.kde.plasma.desktop-appletsrc|.config/plasma-org.kde.plasma.desktop-appletsrc"
     "config/kde/dolphinrc|.config/dolphinrc"
     "config/kde/konsolerc|.config/konsolerc"
     "config/kde/kglobalshortcutsrc|.config/kglobalshortcutsrc"
-    "config/kde/kscreenlockerrc|.config/kscreenlockerrc"
     "config/gtk/gtk-3.0/settings.ini|.config/gtk-3.0/settings.ini"
     "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
     "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
     "config/environment.d/10-bitwarden-ssh-agent.conf|.config/environment.d/10-bitwarden-ssh-agent.conf"
-    # Autostart, not a config in the strict sense: Bitwarden rewrites this
-    # file itself when its "start on login" switch is toggled — so copy it
-    # like the KDE files, giving `save` a way back.
-    "config/autostart/bitwarden.desktop|.config/autostart/bitwarden.desktop"
-    # Random wallpaper: launcher for the app menu/KRunner ("wp", "wallpaper")
-    # and autostart at login. Exec needs the absolute repo path —
-    # ~/.local/bin is not on the Plasma session's PATH.
-    "config/applications/sencium-wallpaper.desktop|.local/share/applications/sencium-wallpaper.desktop"
-    "config/autostart/sencium-wallpaper.desktop|.config/autostart/sencium-wallpaper.desktop"
-    # RGB presets for the app menu/KRunner ("rgb").
-    "config/applications/sencium-rgb-magma.desktop|.local/share/applications/sencium-rgb-magma.desktop"
-    "config/applications/sencium-rgb-off.desktop|.local/share/applications/sencium-rgb-off.desktop"
+    # Wallpaper, workshop, theme & AI switchers (Quickshell) — Meta+Shift+W / T / Copilot.
+    "config/applications/sencium-wallpaper-switcher.desktop|.local/share/applications/sencium-wallpaper-switcher.desktop"
+    "config/applications/sencium-wallpaper-switcher-private.desktop|.local/share/applications/sencium-wallpaper-switcher-private.desktop"
+    "config/applications/sencium-wallpaper-workshop.desktop|.local/share/applications/sencium-wallpaper-workshop.desktop"
+    "config/applications/sencium-theme-switcher.desktop|.local/share/applications/sencium-theme-switcher.desktop"
+    "config/applications/sencium-ai-ask.desktop|.local/share/applications/sencium-ai-ask.desktop"
     # Helium's own icon fills the whole 256 px, the Tela icons around it in the
     # panel only about 208 — this copy has the same margin. Tela has no Helium
     # icon, so the lookup falls through to hicolor, and ~/.local comes first.
     "icons/helium-browser.png|.local/share/icons/hicolor/256x256/apps/helium-browser.png"
+)
+
+# RGB presets for the app menu/KRunner ("rgb") — only deployed with RGB=1,
+# a launcher without the lights behind it would be useless.
+RGB_COPIES=(
+    "config/applications/sencium-rgb-magma.desktop|.local/share/applications/sencium-rgb-magma.desktop"
+    "config/applications/sencium-rgb-off.desktop|.local/share/applications/sencium-rgb-off.desktop"
 )
 
 # Bitwarden Desktop ships its own SSH agent. The socket path is fixed, but
@@ -220,11 +236,12 @@ BW_SSH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
 # placeholder __SENCIUM_DIR__ instead, replaced on deploy — so the repo also
 # works under a different path or user name.
 TEMPLATED=(
-    ".config/plasmarc"
     ".config/plasma-org.kde.plasma.desktop-appletsrc"
-    ".config/kscreenlockerrc"
-    ".local/share/applications/sencium-wallpaper.desktop"
-    ".config/autostart/sencium-wallpaper.desktop"
+    ".local/share/applications/sencium-wallpaper-switcher.desktop"
+    ".local/share/applications/sencium-wallpaper-switcher-private.desktop"
+    ".local/share/applications/sencium-wallpaper-workshop.desktop"
+    ".local/share/applications/sencium-theme-switcher.desktop"
+    ".local/share/applications/sencium-ai-ask.desktop"
     ".local/share/applications/sencium-rgb-magma.desktop"
     ".local/share/applications/sencium-rgb-off.desktop"
 )
@@ -233,6 +250,8 @@ TEMPLATED=(
 THEME_ASSETS=(
     "themes/aurorae/MoeDark|.local/share/aurorae/themes/MoeDark"
     "themes/look-and-feel/quarkssplashdarkerp6|.local/share/plasma/look-and-feel/quarkssplashdarkerp6"
+    "themes/look-and-feel/sencium.noir.desktop|.local/share/plasma/look-and-feel/sencium.noir.desktop"
+    "themes/plasma/SenciumGlass|.local/share/plasma/desktoptheme/SenciumGlass"
     "themes/cursors/volantes_light_cursors|.icons/volantes_light_cursors"
 )
 
@@ -241,6 +260,7 @@ WIDGET_SOURCES=(
     "widgets/nothing-kde-widgets|packages/*"
     "widgets/plasmusic-toolbar|src"
     "widgets/poor-nothing-kde-widgets|widgets/*"
+    "widgets|sencium-panel-delay"
 )
 
 # ======================================================================
@@ -268,7 +288,14 @@ substitute() {
 # never matches on a fresh machine, Plasma then ignores the desktops from the
 # repo and creates empty new ones. So the repo holds __SENCIUM_ACTIVITY__,
 # and the real ID goes in on deploy.
+CACHED_ACTIVITY=""
+CACHED_ACTIVITY_SET=0
+
 current_activity() {
+    if (( CACHED_ACTIVITY_SET )); then
+        printf '%s' "$CACHED_ACTIVITY"
+        return
+    fi
     local raw
     raw="$(gdbus call --session --dest org.kde.ActivityManager \
              --object-path /ActivityManager/Activities \
@@ -277,7 +304,21 @@ current_activity() {
     # Without a running session: first activity from the config.
     [[ -n "$raw" ]] || raw="$(sed -n '/^\[activities\]/,/^\[/{s/^\([0-9a-f-]\{36\}\)=.*/\1/p}' \
                                   "$HOME/.config/kactivitymanagerdrc" 2>/dev/null | head -1)"
+    CACHED_ACTIVITY="$raw"
+    CACHED_ACTIVITY_SET=1
     printf '%s' "$raw"
+}
+
+# Print wanted package names not currently installed (single pacman -Qq call).
+find_missing_packages() {
+    local -A installed=()
+    local p
+    while IFS= read -r p; do
+        installed["$p"]=1
+    done < <(pacman -Qq 2>/dev/null)
+    for p in "$@"; do
+        [[ -n "${installed[$p]:-}" ]] || printf '%s\n' "$p"
+    done
 }
 
 # No widgets from the repo belong on the desktop — what you put there is up to
@@ -439,12 +480,11 @@ install_packages() {
 
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}")
     (( SKIP_APPS )) || wanted+=("${PKGS_APPS[@]}")
+    (( RGB == 1 )) && wanted+=("${PKGS_RGB[@]}")
 
     local -a missing=()
     local p
-    for p in "${wanted[@]}"; do
-        pacman -Qq "$p" &>/dev/null || missing+=("$p")
-    done
+    mapfile -t missing < <(find_missing_packages "${wanted[@]}")
 
     # Update first, then install. The other way round, pacman resolves against
     # a stale local DB and asks for file versions that are long gone from the
@@ -498,7 +538,7 @@ install_packages() {
 }
 
 # ======================================================================
-# Step 1b — Force the Bitwarden extension in Helium
+# Step 1b — Force Bitwarden & SponsorBlock extensions in Helium
 # ======================================================================
 # Chromium's own mechanism instead of manual clicking in the browser: Helium
 # isn't rebranded as far as policies go — like Chromium it reads
@@ -512,37 +552,48 @@ install_packages() {
 # the extension never arrives (chrome://policy: failure_reason 25,
 # no_update_info). If prodversion is already in the base URL, Helium only
 # appends its own parameters and Google delivers. The value is Helium's
-# Chromium major version, so the extension's minimum_chrome_version fits —
+# Chromium major version, so each extension's minimum_chrome_version fits —
 # after a major Helium update the next run rewrites the policy accordingly.
 BW_EXT_ID="nngceckbapebfimnlniiiahkandclblb"
-BW_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
-BW_POLICY="/etc/chromium/policies/managed/sencium-bitwarden.json"
+HELIUM_EXT_IDS=(
+    "$BW_EXT_ID"                         # Bitwarden Password Manager
+    "mnjggcdmjocbbbhaepdhchncahnbgone"   # SponsorBlock for YouTube
+)
+HELIUM_EXT_UPDATE_URL="https://clients2.google.com/service/update2/crx"
+HELIUM_POLICY="/etc/chromium/policies/managed/sencium-extensions.json"
+HELIUM_LEGACY_POLICY="/etc/chromium/policies/managed/sencium-bitwarden.json"
 
-bw_policy_json() {
-    local major
+helium_policy_json() {
+    local major ver entries=() id
     major="$(helium-browser --version 2>/dev/null | sed -n 's/.*Chromium \([0-9]\+\)\..*/\1/p')"
-    printf '{"ExtensionInstallForcelist": ["%s;%s?prodversion=%s.0"]}' \
-        "$BW_EXT_ID" "$BW_EXT_UPDATE_URL" "${major:-156}"
+    ver="${major:-156}"
+    for id in "${HELIUM_EXT_IDS[@]}"; do
+        entries+=("\"${id};${HELIUM_EXT_UPDATE_URL}?prodversion=${ver}.0\"")
+    done
+    local IFS=","
+    printf '{"ExtensionInstallForcelist": [%s]}' "${entries[*]}"
 }
 
-install_helium_bitwarden_extension() {
-    step "Bitwarden extension (Helium)"
+install_helium_extensions() {
+    step "Helium extensions (Bitwarden, SponsorBlock)"
 
     if ! command -v helium-browser &>/dev/null; then
         skip "Helium not installed"
         return
     fi
 
-    local want; want="$(bw_policy_json)"
-    if [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]]; then
-        skip "$BW_POLICY set"
+    local want; want="$(helium_policy_json)"
+    if [[ "$(cat "$HELIUM_POLICY" 2>/dev/null)" == "$want" && ! -e "$HELIUM_LEGACY_POLICY" ]]; then
+        skip "$HELIUM_POLICY set"
     elif (( DRY_RUN )); then
-        info "dry-run: $BW_POLICY would force the Bitwarden extension"
-    elif sudo mkdir -p "$(dirname "$BW_POLICY")" && printf '%s\n' "$want" | sudo tee "$BW_POLICY" >/dev/null; then
-        ok "$BW_POLICY"; note "Bitwarden extension forced for Helium"
+        info "dry-run: $HELIUM_POLICY would force Bitwarden + SponsorBlock"
+    elif sudo mkdir -p "$(dirname "$HELIUM_POLICY")" \
+         && printf '%s\n' "$want" | sudo tee "$HELIUM_POLICY" >/dev/null \
+         && sudo rm -f "$HELIUM_LEGACY_POLICY"; then
+        ok "$HELIUM_POLICY"; note "Bitwarden & SponsorBlock extensions forced for Helium"
         info "takes effect the next time Helium starts"
     else
-        err "$BW_POLICY could not be written"
+        err "$HELIUM_POLICY could not be written"
     fi
 }
 
@@ -580,6 +631,54 @@ set_default_apps() {
         fi
     else
         skip "Thunderbird not installed"
+    fi
+}
+
+# ======================================================================
+# Step 1d — NordVPN daemon & group
+# ======================================================================
+# nordvpn-bin ships a sysusers entry for the nordvpn group and a systemd
+# service/socket, but leaves enabling nordvpnd and adding the user to the
+# nordvpn group to the user — otherwise the NordVPN GUI prompts to run those
+# commands manually on first launch.
+setup_nordvpn() {
+    step "NordVPN (daemon & group)"
+
+    if ! command -v nordvpn &>/dev/null; then
+        skip "NordVPN not installed"
+        return
+    fi
+
+    if ! getent group nordvpn &>/dev/null; then
+        if (( DRY_RUN )); then
+            info "dry-run: groupadd -r nordvpn"
+        elif sudo groupadd -r nordvpn; then
+            ok "nordvpn group created"; note "Created nordvpn group"
+        else
+            err "nordvpn group could not be created"
+            return
+        fi
+    fi
+
+    if id -nG "$USER" 2>/dev/null | tr ' ' '\n' | grep -qx nordvpn; then
+        skip "$USER already in nordvpn group"
+    elif (( DRY_RUN )); then
+        info "dry-run: usermod -aG nordvpn $USER"
+    elif sudo usermod -aG nordvpn "$USER"; then
+        ok "added $USER to nordvpn group"; note "Added $USER to nordvpn group"
+        NEEDS_RELOGIN=1
+    else
+        err "could not add $USER to nordvpn group"
+    fi
+
+    if systemctl is-enabled --quiet nordvpnd.service && systemctl is-active --quiet nordvpnd.service; then
+        skip "nordvpnd.service already enabled and running"
+    elif (( DRY_RUN )); then
+        info "dry-run: systemctl enable --now nordvpnd.service"
+    elif sudo systemctl enable --now nordvpnd.service &>/dev/null; then
+        ok "nordvpnd.service enabled"; note "Enabled nordvpnd.service"
+    else
+        err "nordvpnd.service could not be started — see: journalctl -u nordvpnd"
     fi
 }
 
@@ -688,7 +787,7 @@ install_widgets() {
                 if [[ "$action" == "-i" ]]; then
                     ok "$id installed"; note "Widget installed: $id"
                 else
-                    ok "$id updated"
+                    ok "$id updated"; note "Widget updated: $id"
                 fi
                 NEEDS_PLASMA_RESTART=1
                 ((count++))
@@ -722,6 +821,10 @@ install_themes() {
         mkdir -p "$(dirname "$dst")"
         if rsync -a --delete "$src/" "$dst/"; then
             ok "$(basename "$dst")"; note "Theme updated: $(basename "$dst")"
+            if [[ "$dst" == */plasma/desktoptheme/* ]]; then
+                rm -f "$HOME"/.cache/plasma_theme_*.kcache "$HOME"/.cache/plasma-svgelements-*
+                NEEDS_PLASMA_RESTART=1
+            fi
         else
             err "$(basename "$dst") failed"
         fi
@@ -756,6 +859,68 @@ install_themes() {
             err "$(basename "$f") failed"
         fi
     done
+
+    # Plasma 6.1+ loads lockscreen & logout QML from Plasma/Shell (org.kde.plasma.desktop)
+    # rather than LookAndFeel. Mirror system shell entries via symlinks and override
+    # contents/lockscreen + contents/logout with Sencium's unified OLED screens.
+    local sys_shell="/usr/share/plasma/shells/org.kde.plasma.desktop"
+    local usr_shell="$HOME/.local/share/plasma/shells/org.kde.plasma.desktop"
+    local lnf_src="$SENCIUM_DIR/themes/look-and-feel/sencium.noir.desktop/contents"
+    if [[ -d "$sys_shell/contents" && -d "$lnf_src/lockscreen" ]]; then
+        local shell_ok=1
+        [[ -L "$usr_shell/metadata.json" ]] || shell_ok=0
+        [[ -d "$usr_shell/contents/lockscreen" ]] && diff -rq "$lnf_src/lockscreen" "$usr_shell/contents/lockscreen" &>/dev/null || shell_ok=0
+        if [[ -d "$lnf_src/logout" ]]; then
+            [[ -d "$usr_shell/contents/logout" ]] && diff -rq "$lnf_src/logout" "$usr_shell/contents/logout" &>/dev/null || shell_ok=0
+        fi
+        if (( shell_ok )); then
+            skip "Plasma shell lockscreen & logout up to date"
+        elif (( DRY_RUN )); then
+            info "dry-run: Plasma shell lockscreen & logout overrides → $usr_shell"
+        else
+            mkdir -p "$usr_shell/contents"
+            ln -sfn "$sys_shell/metadata.json" "$usr_shell/metadata.json"
+            local item base
+            for item in "$sys_shell/contents"/*; do
+                base="$(basename "$item")"
+                [[ "$base" == "lockscreen" || "$base" == "logout" ]] && continue
+                ln -sfn "$item" "$usr_shell/contents/$base"
+            done
+            rsync -a --delete "$lnf_src/lockscreen/" "$usr_shell/contents/lockscreen/"
+            [[ -d "$lnf_src/logout" ]] && rsync -a --delete "$lnf_src/logout/" "$usr_shell/contents/logout/"
+            ok "Plasma shell lockscreen & logout → Sencium Noir"
+            note "Plasma shell lockscreen & logout updated"
+        fi
+    fi
+
+    # Suppress Smart Video Wallpaper's brief frame-0 "No video source" popup on lockscreen,
+    # and prevent DBusSignalMonitor from spawning gdbus_get_signal.sh on the lockscreen.
+    local sys_svw="/usr/share/plasma/wallpapers/luisbocanegra.smart.video.wallpaper.reborn"
+    local usr_svw="$HOME/.local/share/plasma/wallpapers/luisbocanegra.smart.video.wallpaper.reborn"
+    if [[ -f "$sys_svw/contents/ui/main.qml" ]]; then
+        local svw_ok=1
+        [[ -f "$usr_svw/contents/ui/main.qml" ]] \
+            && diff -q <(sed 's/visible: !main\.hasVideos$/visible: !main.hasVideos \&\& !main.isLoading/' "$sys_svw/contents/ui/main.qml") \
+                       "$usr_svw/contents/ui/main.qml" &>/dev/null || svw_ok=0
+        if [[ -f "$sys_svw/contents/ui/DBusSignalMonitor.qml" ]]; then
+            grep -q 'if (root\.enabled && root\.instanceId)' "$usr_svw/contents/ui/DBusSignalMonitor.qml" 2>/dev/null || svw_ok=0
+        fi
+        if (( svw_ok )); then
+            skip "video wallpaper lockscreen patches up to date"
+        elif (( DRY_RUN )); then
+            info "dry-run: patch smart.video.wallpaper.reborn for lockscreen"
+        else
+            mkdir -p "$usr_svw"
+            rsync -a --delete "$sys_svw/" "$usr_svw/"
+            sed -i 's/visible: !main\.hasVideos$/visible: !main.hasVideos \&\& !main.isLoading/' "$usr_svw/contents/ui/main.qml"
+            if [[ -f "$usr_svw/contents/ui/DBusSignalMonitor.qml" ]]; then
+                sed -i 's|^\([[:space:]]*\)runCommand\.exec(root\.monitorCmd);|\1if (root.enabled \&\& root.instanceId) { runCommand.exec(root.monitorCmd); }|' \
+                    "$usr_svw/contents/ui/DBusSignalMonitor.qml"
+            fi
+            ok "video wallpaper lockscreen patches applied"
+            note "Video wallpaper lockscreen patches applied"
+        fi
+    fi
 }
 
 # ======================================================================
@@ -805,7 +970,7 @@ deploy_links() {
 deploy_copies() {
     step "KDE/GTK configs (copies)"
 
-    local entry src dst target tmp
+    local entry src dst target tmp need_kglobalaccel=0 need_krunner=0
     for entry in "${COPIES[@]}"; do
         src="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; dst="$HOME/$target"
         [[ -f "$src" ]] || { warn "${entry%%|*} missing from the repo"; continue; }
@@ -817,7 +982,15 @@ deploy_copies() {
             rm -f "$tmp"; continue
         fi
 
-        if cmp -s "$tmp" "$dst"; then
+        local same=0
+        if [[ "$target" == .config/plasma-org.kde.plasma.desktop-appletsrc && -f "$dst" ]]; then
+            cmp -s "$tmp" <(strip_desktop_state < "$dst" 2>/dev/null) && same=1
+        elif cmp -s "$tmp" "$dst"; then
+            same=1
+        fi
+        if (( same )); then
+            # Ensure .desktop files stay world-readable for kbuildsycoca6.
+            [[ "$target" == *.desktop ]] && chmod 644 "$dst" 2>/dev/null || true
             skip "$target identical"
             rm -f "$tmp"; continue
         fi
@@ -839,7 +1012,9 @@ deploy_copies() {
         fi
 
         local mode=600
-        if [[ -f "$dst" ]]; then
+        if [[ "$target" == *.desktop ]]; then
+            mode=644
+        elif [[ -f "$dst" ]]; then
             # Keep the existing file's permissions instead of bending them.
             mode="$(stat -c '%a' "$dst" 2>/dev/null)" || mode=600
         fi
@@ -855,131 +1030,178 @@ deploy_copies() {
             ok "$target"; note "Config set: $target"
             case "$(basename "$target")" in
                 kdeglobals|kwinrc|kcminputrc) NEEDS_RELOGIN=1 ;;
+                krunnerrc) need_krunner=1 ;;
                 helium-browser.png)
                     # Plasma would keep drawing the old one from its icon cache.
                     rm -f "$HOME/.cache/icon-cache.kcache"
                     NEEDS_PLASMA_RESTART=1 ;;
-                kglobalshortcutsrc)
-                    # kglobalaccel keeps shortcuts in memory the way plasmashell
-                    # keeps panels — without a restart e.g. Meta+V (clipboard
-                    # history) stays on the old state. try-restart is a no-op
-                    # if the service isn't running.
-                    systemctl --user try-restart plasma-kglobalaccel.service &>/dev/null
-                    NEEDS_RELOGIN=1 ;;
+                kglobalshortcutsrc|*.desktop)
+                    need_kglobalaccel=1 ;;
             esac
         else
             err "$target failed"
         fi
         rm -f "$tmp"
     done
+
+    if (( need_kglobalaccel && ! DRY_RUN )); then
+        command -v kbuildsycoca6 &>/dev/null && kbuildsycoca6 --noincremental &>/dev/null || true
+        systemctl --user try-restart plasma-kglobalaccel.service &>/dev/null || true
+        NEEDS_RELOGIN=1
+    fi
+    if (( need_krunner && ! DRY_RUN )); then
+        systemctl --user try-restart plasma-krunner.service &>/dev/null || true
+    fi
+
+    # Clean up old autostart & session-restore entries if still present on the system.
+    local stale
+    for stale in "$HOME/.config/autostart/bitwarden.desktop" \
+                 "$HOME/.config/autostart/sencium-wallpaper.desktop" \
+                 "$HOME/.config/autostart/teams-for-linux.desktop"; do
+        [[ -e "$stale" || -L "$stale" ]] || continue
+        if (( DRY_RUN )); then
+            info "dry-run: remove stale autostart $(basename "$stale")"
+        elif rm -f "$stale"; then
+            ok "removed autostart $(basename "$stale")"
+            note "Removed autostart: $(basename "$stale")"
+        fi
+    done
+    local sr_state="$HOME/.local/state/plasmasessionrestorestaterc"
+    if [[ -f "$sr_state" ]] && grep -q "teams-for-linux" "$sr_state" 2>/dev/null; then
+        if (( DRY_RUN )); then
+            info "dry-run: clear teams-for-linux from Plasma session restore"
+        else
+            : > "$sr_state"
+            ok "removed MS Teams from Plasma session restore"
+        fi
+    fi
 }
 
 # ======================================================================
-# Step 5b — Login screen (SDDM)
+# Step 5b — Login screen (SDDM + Sencium Noir)
 # ======================================================================
-# Steps outside $HOME: theme to /usr/share/sddm/themes, selection to
-# /etc/sddm.conf.d, and the switch away from plasma-login-manager.
-install_sddm_theme() {
-    step "Login screen (SDDM)"
+LOGIN_BG="themes/sddm/sencium/backgrounds/smoky.jpg"
+SDDM_THEME_SRC="themes/sddm/sencium"
+SDDM_THEME_DST="/usr/share/sddm/themes/sencium"
+SDDM_CONF="/etc/sddm.conf.d/10-sencium.conf"
+LOGIN_HELPER="/usr/local/lib/sencium/sencium-login-wallpaper"
+LOGIN_POLICY="/usr/share/polkit-1/actions/org.sencium.login-wallpaper.policy"
+PAM_SYSTEM_AUTH="/etc/pam.d/system-auth"
 
-    local src="$SENCIUM_DIR/themes/sddm/$SDDM_THEME"
-    [[ -d "$src" ]] || { warn "themes/sddm/$SDDM_THEME missing from the repo"; return; }
+# cursorTheme from kcminputrc, or empty.
+cursor_theme() {
+    kreadconfig6 --file "$HOME/.config/kcminputrc" --group Mouse --key cursorTheme 2>/dev/null
+}
+
+sddm_conf_content() {
+    local cursor; cursor="$(cursor_theme)"
+    cat <<EOF
+[General]
+DisplayServer=wayland
+GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell,QT_ENABLE_HIGHDPI_SCALING=1
+Numlock=on
+
+[Wayland]
+CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
+
+[Theme]
+Current=sencium
+CursorTheme=${cursor:-volantes_light_cursors}
+EOF
+}
+
+install_login_screen() {
+    step "Login screen (SDDM · Sencium Noir)"
 
     if ! command -v sddm &>/dev/null; then
-        warn "sddm not installed — login theme skipped"
+        warn "sddm not installed — login screen skipped"
         return
     fi
 
-    # --- Theme files ---
-    # Read without sudo, otherwise even a dry-run would ask for the password.
-    local dst="/usr/share/sddm/themes/$SDDM_THEME"
-    if diff -rq "$src" "$dst" &>/dev/null; then
-        skip "$SDDM_THEME up to date"
+    local src dst pair f d
+
+    # --- Sencium Noir SDDM theme ---
+    src="$SENCIUM_DIR/$SDDM_THEME_SRC"
+    if [[ ! -d "$src" ]]; then
+        warn "$SDDM_THEME_SRC missing from the repo"
+    elif [[ -d "$SDDM_THEME_DST" ]] \
+         && diff -rq --exclude=theme.conf.user --exclude=backgrounds "$src" "$SDDM_THEME_DST" &>/dev/null \
+         && cmp -s "$src/backgrounds/smoky.jpg" "$SDDM_THEME_DST/backgrounds/smoky.jpg"; then
+        skip "SDDM theme up to date"
     elif (( DRY_RUN )); then
-        info "dry-run: $SDDM_THEME → $dst"
-    elif sudo rsync -a --delete "$src/" "$dst/"; then
-        ok "$SDDM_THEME → $dst"; note "SDDM theme installed: $SDDM_THEME"
+        info "dry-run: $SDDM_THEME_SRC → $SDDM_THEME_DST"
+    elif sudo mkdir -p "$SDDM_THEME_DST" \
+         && sudo rsync -a --no-owner --no-group --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
+                --exclude='theme.conf.user' --exclude='backgrounds/*' "$src/" "$SDDM_THEME_DST/" \
+         && sudo install -D -m 644 -o root -g root "$src/backgrounds/smoky.jpg" "$SDDM_THEME_DST/backgrounds/smoky.jpg"; then
+        ok "theme → $SDDM_THEME_DST"; note "SDDM theme updated"
     else
-        err "copying to $dst failed"
-        return
+        err "$SDDM_THEME_DST could not be installed"
     fi
 
-    # --- Fonts ---
-    # SilentSDDM doesn't load "RedHatDisplay" relative to the theme folder but
-    # by font family — so it has to be installed system-wide. SDDM runs
-    # without a user session and can't reach ~/.local/share/fonts.
-    local fdst="/usr/share/fonts/sencium-sddm"
-    if diff -rq "$src/fonts" "$fdst" &>/dev/null; then
-        skip "font up to date"
+    # --- /etc/sddm.conf.d/10-sencium.conf ---
+    local want; want="$(sddm_conf_content)"
+    if [[ "$(cat "$SDDM_CONF" 2>/dev/null)" == "$want" ]]; then
+        skip "$SDDM_CONF up to date"
     elif (( DRY_RUN )); then
-        info "dry-run: font → $fdst"
-    elif sudo rsync -a --delete "$src/fonts/" "$fdst/" && sudo fc-cache -f "$fdst" &>/dev/null; then
-        ok "font → $fdst"; note "SDDM font installed"
+        info "dry-run: write $SDDM_CONF"
+    elif sudo mkdir -p "$(dirname "$SDDM_CONF")" && printf '%s\n' "$want" | sudo tee "$SDDM_CONF" >/dev/null; then
+        ok "$SDDM_CONF"; note "SDDM config updated"
     else
-        warn "font install failed — the theme will show a fallback font"
+        err "$SDDM_CONF could not be written"
     fi
 
-    # --- Select the theme ---
-    # InputMethod/GreeterEnvironment aren't a nice-to-have: without them Qt
-    # Virtual Keyboard can't find its style under components/, see
-    # SilentSDDM's own install.sh (apply_theme).
-    local conf="/etc/sddm.conf.d/10-sencium.conf"
-    local want="[Theme]
-Current=$SDDM_THEME
+    # --- Helper for the wallpaper switcher ---
+    for pair in "login/sencium-login-wallpaper|$LOGIN_HELPER|755" \
+                "login/org.sencium.login-wallpaper.policy|$LOGIN_POLICY|644" \
+                "login/system-auth|$PAM_SYSTEM_AUTH|644"; do
+        IFS='|' read -r src dst f <<< "$pair"
+        if cmp -s "$SENCIUM_DIR/$src" "$dst"; then
+            skip "$(basename "$dst") up to date"
+        elif (( DRY_RUN )); then
+            info "dry-run: $(basename "$dst") → $dst"
+        elif sudo install -D -m "$f" -o root -g root "$SENCIUM_DIR/$src" "$dst"; then
+            ok "$(basename "$dst") → $dst"; note "$(basename "$dst") updated"
+        else
+            err "$dst could not be written"
+        fi
+    done
 
-[General]
-Numlock=on
-InputMethod=qtvirtualkeyboard
-GreeterEnvironment=QML2_IMPORT_PATH=$dst/components/,QT_IM_MODULE=qtvirtualkeyboard"
-    if [[ "$(cat "$conf" 2>/dev/null)" == "$want" ]]; then
-        skip "$conf set"
-    elif (( DRY_RUN )); then
-        info "dry-run: $conf would be set to $SDDM_THEME"
-    elif sudo mkdir -p /etc/sddm.conf.d && printf '%s\n' "$want" | sudo tee "$conf" >/dev/null; then
-        ok "$conf"; note "SDDM theme activated: $SDDM_THEME"
-    else
-        err "$conf could not be written"
+    # --- Cursor system-wide ---
+    local cursor; cursor="$(cursor_theme)"
+    if [[ -n "$cursor" && ! -d "/usr/share/icons/$cursor" ]]; then
+        src=""
+        for d in "$HOME/.icons/$cursor" "$HOME/.local/share/icons/$cursor"; do
+            [[ -d "$d/cursors" ]] && { src="$d"; break; }
+        done
+        if [[ -z "$src" ]]; then
+            skip "cursor $cursor not found locally"
+        elif (( DRY_RUN )); then
+            info "dry-run: cursor $cursor → /usr/share/icons"
+        elif sudo rsync -a "$src/" "/usr/share/icons/$cursor/"; then
+            ok "cursor $cursor → /usr/share/icons"
+        else
+            warn "cursor could not be installed system-wide"
+        fi
     fi
 
-    # --- NumLock on the login screen ---
-    # Numlock=on above only reaches an X11 greeter. Here the greeter runs on
-    # kwin_wayland (cachyos-kde-settings), and KWin takes NumLock from the
-    # kcminputrc of whoever runs it — for the greeter that's the sddm user.
-    local numrc="/var/lib/sddm/.config/kcminputrc"
-    if (( DRY_RUN )); then
-        info "dry-run: NumLock on at the login screen"
-    elif sudo grep -qx "NumLock=0" "$numrc" 2>/dev/null; then
-        skip "NumLock at the login screen already on"
-    elif sudo install -d -o sddm -g sddm "$(dirname "$numrc")" \
-         && sudo kwriteconfig6 --file "$numrc" --group Keyboard --key NumLock 0 \
-         && sudo chown sddm:sddm "$numrc"; then
-        ok "NumLock on at the login screen"; note "NumLock on at the login screen"
-    else
-        warn "NumLock at the login screen could not be set"
-    fi
-
-    # --- Switch the display manager ---
+    # --- Switch the display manager to SDDM ---
     local current_dm=""
     [[ -L /etc/systemd/system/display-manager.service ]] \
         && current_dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
-
-    # Without SDDM as login manager the theme would have no effect — so no
-    # question asked. The way back is the command printed below.
     if [[ "$current_dm" == "sddm.service" ]]; then
         skip "SDDM is already the login manager"
     elif (( DRY_RUN )); then
         info "dry-run: switch from ${current_dm:-?} to sddm.service"
     else
-        sudo systemctl disable plasmalogin.service &>/dev/null
+        [[ -n "$current_dm" ]] && sudo systemctl disable "$current_dm" &>/dev/null
         if sudo systemctl enable sddm.service &>/dev/null; then
             ok "SDDM enabled — takes effect on the next reboot"
-            info "way back: sudo systemctl disable sddm && sudo systemctl enable plasmalogin"
             note "Login manager switched to SDDM"
             NEEDS_REBOOT=1
         else
-            # Better the old login screen than none at all.
-            err "SDDM could not be enabled — restoring plasmalogin"
-            sudo systemctl enable plasmalogin.service &>/dev/null
+            err "sddm could not be enabled — restoring ${current_dm:-the old login manager}"
+            [[ -n "$current_dm" ]] && sudo systemctl enable "$current_dm" &>/dev/null
         fi
     fi
 }
@@ -1000,8 +1222,55 @@ RGB_UDEV="/etc/udev/rules.d/72-sencium-keyboard-privacy.rules"
 # See the comment in the unit: sets the devices up again after suspend.
 RGB_RESUME_UNIT="/etc/systemd/system/sencium-rgb-resume.service"
 
+# Everything install_rgb puts on the system, as far as it is there.
+rgb_leftovers() {
+    local f
+    for f in "$RGB_UNIT" "$RGB_RESUME_UNIT" "$RGB_UDEV" "$RGB_LIB" \
+             "${RGB_COPIES[@]/#*|/$HOME/}"; do
+        [[ -e "$f" ]] && printf '%s\n' "$f"
+    done
+}
+
+# --no-rgb on a machine that had the RGB setup: switch the services off and
+# remove sencium's own files. The packages (openrgb, python-evdev) stay —
+# remove them with paru -Rns if they're not needed for anything else.
+remove_rgb() {
+    local -a left; mapfile -t left < <(rgb_leftovers)
+    if (( ${#left[@]} == 0 )); then
+        skip "no RGB setup on this machine"; return
+    fi
+    if (( DRY_RUN )); then
+        info "dry-run: would disable the RGB services and remove: ${left[*]}"; return
+    fi
+    local unit
+    for unit in sencium-rgbd.service sencium-rgb-resume.service openrgb.service; do
+        systemctl is-enabled --quiet "$unit" 2>/dev/null || systemctl is-active --quiet "$unit" || continue
+        sudo systemctl disable --now "$unit" &>/dev/null && ok "$unit disabled"
+    done
+    local f
+    for f in "${left[@]}"; do
+        if [[ "$f" == "$HOME"/* ]]; then rm -rf "$f"; else sudo rm -rf "$f"; fi \
+            && ok "removed $f"
+    done
+    sudo systemctl daemon-reload
+    sudo udevadm control --reload &>/dev/null
+    note "RGB setup removed"
+    info "packages stay installed — if unused: paru -Rns ${PKGS_RGB[*]}"
+}
+
 install_rgb() {
     step "RGB (OpenRGB + sencium-rgbd)"
+
+    if (( RGB == 0 )); then
+        if (( RGB_EXPLICIT )); then
+            remove_rgb
+        else
+            skip "RGB disabled — skipped (enable with --rgb)"
+            [[ -n "$(rgb_leftovers)" ]] \
+                && warn "RGB setup from an earlier run is still there — remove it with --no-rgb"
+        fi
+        return
+    fi
 
     if ! command -v openrgb &>/dev/null; then
         skip "OpenRGB not installed"; return
@@ -1126,7 +1395,8 @@ apply_pointer_settings() {
     mapfile -t devs < <(printf '%s' "$list" | grep -o "'[^']*'" | tr -d "'")
     (( ${#devs[@]} )) || { warn "KWin reports no pointer devices"; return; }
 
-    local dev name vendor product touched=0 seen=0
+    local scroll_factor="0.35"
+    local dev name vendor product cur_sf touched=0 seen=0
     for dev in "${devs[@]}"; do
         # Keyboards and consumer-control devices are on the pointer list too,
         # but can't accelerate at all.
@@ -1145,6 +1415,12 @@ apply_pointer_settings() {
             else
                 info "dry-run: $name → no acceleration"
             fi
+            cur_sf="$(printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
+            if [[ "$cur_sf" == "$scroll_factor" ]]; then
+                skip "$name: scroll factor already $scroll_factor"
+            else
+                info "dry-run: $name → scroll factor $scroll_factor"
+            fi
             if (( is_touchpad )); then
                 if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
                     skip "$name: already scrolls naturally"
@@ -1160,6 +1436,9 @@ apply_pointer_settings() {
         kwriteconfig6 --file kcminputrc \
             --group Libinput --group "$vendor" --group "$product" --group "$name" \
             --key PointerAccelerationProfile 1
+        kwriteconfig6 --file kcminputrc \
+            --group Libinput --group "$vendor" --group "$product" --group "$name" \
+            --key ScrollFactor "$scroll_factor"
 
         if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
             skip "$name: already without acceleration"
@@ -1172,6 +1451,20 @@ apply_pointer_settings() {
             ((touched++))
         else
             err "$name: acceleration could not be turned off"
+        fi
+
+        cur_sf="$(printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
+        if [[ "$cur_sf" == "$scroll_factor" ]]; then
+            skip "$name: scroll factor already $scroll_factor"
+        elif gdbus call --session --dest org.kde.KWin \
+             --object-path "/org/kde/KWin/InputDevice/$dev" \
+             --method org.freedesktop.DBus.Properties.Set \
+             org.kde.KWin.InputDevice scrollFactor "<double $scroll_factor>" &>/dev/null; then
+            ok "$name: scroll factor $scroll_factor"
+            note "Scroll factor $scroll_factor: $name"
+            ((touched++))
+        else
+            err "$name: scroll factor could not be set"
         fi
 
         (( is_touchpad )) || continue
@@ -1194,8 +1487,7 @@ apply_pointer_settings() {
 
     (( seen )) || skip "no pointer device that supports acceleration"
     if (( touched )); then
-        info "The device entries are now in ~/.config/kcminputrc —"
-        info "  ./install.sh save pulls them into the repo."
+        info "The device entries are now saved in ~/.config/kcminputrc."
     fi
 }
 
@@ -1268,16 +1560,63 @@ restart_plasma() {
 apply_wallpaper() {
     step "Wallpaper"
 
+    # Initialize Wallpaper Workshop config & restore tracked Workshop wallpapers (wallpapers/workshop.json)
+    if [[ -x "$SENCIUM_DIR/bin/sencium-workshop" ]]; then
+        if (( DRY_RUN )); then
+            info "dry-run: initialize Wallpaper Workshop config"
+            "$SENCIUM_DIR/bin/sencium-workshop" sync --dry-run 2>/dev/null | while IFS= read -r line; do
+                [[ -n "$line" ]] && info "dry-run: $line"
+            done
+        else
+            local ws_out sync_line
+            ws_out="$("$SENCIUM_DIR/bin/sencium-workshop" init 2>/dev/null)" || ws_out=""
+            [[ -n "$ws_out" ]] && ok "workshop: $ws_out"
+            if [[ -f "$SENCIUM_DIR/wallpapers/workshop.json" ]]; then
+                if (( ! ASSUME_YES )) && [[ -t 0 ]]; then
+                    "$SENCIUM_DIR/bin/sencium-workshop" sync --interactive --allow-unauthed || true
+                else
+                    while IFS= read -r sync_line; do
+                        [[ -z "$sync_line" ]] && continue
+                        if [[ "$sync_line" == *"pending Steam sign-in"* ]]; then
+                            warn "workshop sync: $sync_line"
+                        else
+                            ok "workshop sync: $sync_line"
+                        fi
+                    done < <("$SENCIUM_DIR/bin/sencium-workshop" sync --allow-unauthed 2>/dev/null || true)
+                fi
+            fi
+        fi
+    fi
+
     # Which wallpaper plays is deliberately not in the repo (see
     # strip_desktop_state): bin/sencium-wallpaper picks a video from
     # wallpapers/Dynamic/ for every screen, or an image from
     # wallpapers/Static/ if there are no videos. Here and in the autostart
     # --keep only sets something if the desktops have nothing, so only
-    # "Shuffle Wallpaper" ever changes what is playing.
+    # the Quickshell switcher (Meta+Shift+W) changes what is playing.
     local tool="$SENCIUM_DIR/bin/sencium-wallpaper" out line
     [[ -x "$tool" ]] || { warn "bin/sencium-wallpaper missing from the repo"; return; }
+
+    # Lock screen: same background as the login screen — but only as long as
+    # nothing else was picked (switcher), otherwise every run would undo it.
+    # The file belongs to the switcher from then on, so it's not in COPIES.
+    local lockplugin
+    lockplugin="$(kreadconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin 2>/dev/null)" || lockplugin=""
+    if [[ -n "$lockplugin" ]] && [[ -n "$(kreadconfig6 --file kscreenlockerrc --group Greeter \
+            --group Wallpaper --group "$lockplugin" --group General --key Image 2>/dev/null)$(kreadconfig6 \
+            --file kscreenlockerrc --group Greeter --group Wallpaper --group "$lockplugin" \
+            --group General --key VideoUrls 2>/dev/null)" ]]; then
+        skip "lock screen: keeping the picked wallpaper"
+    elif (( DRY_RUN )); then
+        info "dry-run: lock screen → $(basename "$LOGIN_BG")"
+    elif "$tool" set "$SENCIUM_DIR/$LOGIN_BG" --lock &>/dev/null; then
+        ok "lock screen → $(basename "$LOGIN_BG")"; note "Lock screen background set"
+    else
+        warn "lock screen background could not be set"
+    fi
+
     if ! plasmashell_running; then
-        skip "no running Plasma session — happens at the next login (autostart)"
+        skip "no running Plasma session — run bin/sencium-wallpaper --keep once logged in"
         return
     fi
     if (( DRY_RUN )); then
@@ -1289,6 +1628,15 @@ apply_wallpaper() {
         while IFS= read -r line; do ok "$line"; done <<< "$out"
     else
         warn "wallpaper not set: $(printf '%s' "$out" | tail -1)"
+    fi
+
+    # Keep SDDM login screen wallpaper in sync if none has been written yet.
+    if [[ -d "$SDDM_THEME_DST" && ! -f "$SDDM_THEME_DST/theme.conf.user" ]]; then
+        local cur_wp=""
+        cur_wp="$("$tool" current 2>/dev/null)" || cur_wp=""
+        if [[ -n "$cur_wp" && -f "$cur_wp" ]]; then
+            "$tool" set "$cur_wp" --login &>/dev/null && ok "login screen → $(basename "$cur_wp")" || true
+        fi
     fi
 }
 
@@ -1350,8 +1698,7 @@ $end"
     if [[ -S "$BW_SSH_SOCK" ]]; then
         ok "agent socket reachable"
     else
-        warn "No agent socket — enable it in Bitwarden under Settings → SSH agent"
-        NEEDS_RELOGIN=1
+        skip "Bitwarden SSH agent socket inactive (enable in Bitwarden Settings → SSH agent)"
     fi
 }
 
@@ -1366,7 +1713,7 @@ $end"
 # these entries with a MAC (Secure Preferences), so setting them directly
 # works.
 HELIUM_PROFILE="$HOME/.config/net.imput.helium/Default"
-HELIUM_BG="wallpapers/Static/cubes-teal-magenta.jpg"
+HELIUM_BG="wallpapers/Static/crashed-spaceship-dark.jpeg"
 HELIUM_AUTOFILL_KEY="linux:Ctrl+Shift+L"
 
 helium_prefs_ok() {
@@ -1414,7 +1761,7 @@ setup_helium_profile() {
         return
     fi
     if pgrep -x helium &>/dev/null; then
-        warn "Helium is running — profile unchanged. Close Helium, then run ./install.sh again"
+        skip "Helium is open — close it once and re-run to sync background & autofill"
         return
     fi
 
@@ -1443,14 +1790,19 @@ setup_helium_profile() {
 finish() {
     step "Wrap-up"
 
-    # --- Summary ---
-    printf '\n%s%s%s\n' "$B" "─── Summary ───────────────────────────────────────" "$R"
+    # --- Custom Box-Drawn Sencium Summary Card ---
+    printf '\n'
+    printf '  %s╭─ %sSencium Summary%s %s──────────────────────────────╮%s\n' "$GRY" "$B$CYN" "$R" "$GRY" "$R"
+    printf '  %s│%s  %s✓ Changed:%s %-4d  %s! Warnings:%s %-4d  %s✗ Errors:%s %-3d%s│%s\n' \
+        "$GRY" "$R" "$GRN" "$R" "${#CHANGED[@]}" "$YLW" "$R" "${#WARNINGS[@]}" "$RED" "$R" "$ERRORS" "$GRY" "$R"
+    printf '  %s╰────────────────────────────────────────────────╯%s\n\n' "$GRY" "$R"
+
     if (( ${#CHANGED[@]} == 0 )); then
         ok "Nothing to do — the system already matched the repo."
     else
-        say "Changed (${#CHANGED[@]}):"
+        say "  ${B}Applied changes:${R}"
         local c
-        for c in "${CHANGED[@]}"; do printf '  %s•%s %s\n' "$GRN" "$R" "$c"; done
+        for c in "${CHANGED[@]}"; do printf '    %s•%s %s\n' "$GRN" "$R" "$c"; done
     fi
 
     if (( ${#WARNINGS[@]} )); then
@@ -1461,15 +1813,12 @@ finish() {
 
     if (( NEEDS_RELOGIN )); then
         printf '\n'
-        info "Log out and back in once for colour scheme, cursor and window decoration."
+        info "Log out and back in once for colour scheme, cursor, window decoration and group changes."
     fi
     if (( NEEDS_REBOOT )); then
         printf '\n'
         info "The new login screen only appears after a reboot."
     fi
-
-    printf '\n'
-    say "${DIM}Pull local changes back into the repo: ./install.sh save${R}"
 
     offer_reboot
 }
@@ -1488,111 +1837,21 @@ offer_reboot() {
 }
 
 # ======================================================================
-# Mode: save — system → repo
-# ======================================================================
-mode_save() {
-    banner
-    step "Pull the current system state into the repo"
-
-    local entry src dst target tmp f changed=0
-
-    # Read copied configs back (symlinks need nothing — they already point
-    # into the repo).
-    for entry in "${COPIES[@]}"; do
-        dst="$SENCIUM_DIR/${entry%%|*}"; target="${entry##*|}"; src="$HOME/$target"
-        if [[ ! -f "$src" ]]; then
-            skip "$target doesn't exist on the system"
-            continue
-        fi
-        tmp="$(mktemp)"
-        # Way back for templates: absolute repo path -> placeholder.
-        if is_templated "$target"; then
-            local activity content
-            activity="$(current_activity)"
-            content="$(substitute "$src" "$SENCIUM_DIR" "__SENCIUM_DIR__"; printf x)"; content="${content%x}"
-            [[ -n "$activity" ]] && content="${content//"$activity"/__SENCIUM_ACTIVITY__}"
-            if [[ "$target" == .config/plasma-org.kde.plasma.desktop-appletsrc ]]; then
-                printf '%s' "$content" | strip_desktop_state > "$tmp"
-            else
-                printf '%s' "$content" > "$tmp"
-            fi
-        else
-            cp "$src" "$tmp"
-        fi
-        if cmp -s "$tmp" "$dst"; then
-            skip "$target unchanged"
-        elif (( DRY_RUN )); then
-            info "dry-run: $target would be pulled into the repo"
-        else
-            mkdir -p "$(dirname "$dst")"
-            install -m 644 "$tmp" "$dst" && { ok "$target"; ((changed++)); }
-        fi
-        rm -f "$tmp"
-    done
-
-    # Read themes back
-    for entry in "${THEME_ASSETS[@]}"; do
-        dst="$SENCIUM_DIR/${entry%%|*}"; src="$HOME/${entry##*|}"
-        [[ -d "$src" ]] || continue
-        if diff -rq "$src" "$dst" &>/dev/null; then
-            skip "$(basename "$dst") unchanged"
-        elif (( DRY_RUN )); then
-            info "dry-run: $(basename "$dst") would be pulled in"
-        else
-            rsync -a --delete "$src/" "$dst/" && { ok "$(basename "$dst")"; ((changed++)); }
-        fi
-    done
-
-    # Colour and Konsole schemes: only maintain the ones the repo already
-    # knows — otherwise every store theme you try out lands in the repo unasked.
-    local pair
-    for pair in "themes/color-schemes/*.colors|.local/share/color-schemes" \
-                "themes/konsole/*|.local/share/konsole"; do
-        # shellcheck disable=SC2086  # the glob is meant to expand
-        for f in "$SENCIUM_DIR"/${pair%%|*}; do
-            [[ -f "$f" ]] || continue
-            src="$HOME/${pair##*|}/$(basename "$f")"
-            [[ -f "$src" ]] || continue
-            cmp -s "$src" "$f" && continue
-            (( DRY_RUN )) && { info "dry-run: $(basename "$f")"; continue; }
-            cp -f "$src" "$f" && { ok "$(basename "$f")"; ((changed++)); }
-        done
-    done
-
-    # Helium background: lives in the profile, not in a config file.
-    src="$HELIUM_PROFILE/background.jpg"; dst="$SENCIUM_DIR/$HELIUM_BG"
-    if [[ -f "$src" ]] && ! cmp -s "$src" "$dst"; then
-        if (( DRY_RUN )); then
-            info "dry-run: Helium background would be pulled in"
-        else
-            cp -f "$src" "$dst" && { ok "Helium background"; ((changed++)); }
-        fi
-    fi
-
-    printf '\n'
-    if (( changed )); then
-        ok "$changed file(s) pulled into the repo."
-        info "Now review and commit: git -C $SENCIUM_DIR status"
-    else
-        ok "The repo already matched the system."
-    fi
-    printf '\n'
-    say "${DIM}Note: linked configs (alacritty, micro, fastfetch, fish, zed)"
-    say "live in the repo anyway and need no save.${R}"
-}
-
-# ======================================================================
 # Mode: status
 # ======================================================================
 mode_status() {
     banner
     DRY_RUN=1
 
+    resolve_rgb
+    (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+
     step "Packages"
-    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_APPS[@]}")
+    local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}" "${PKGS_APPS[@]}")
+    (( RGB == 1 )) && wanted+=("${PKGS_RGB[@]}")
     local p entry src dst target tmp dir glob pkg id want
     local -a missing=()
-    for p in "${wanted[@]}"; do pacman -Qq "$p" &>/dev/null || missing+=("$p"); done
+    mapfile -t missing < <(find_missing_packages "${wanted[@]}")
     if (( ${#missing[@]} )); then
         warn "missing (${#missing[@]}): ${missing[*]}"
     else
@@ -1669,18 +1928,24 @@ mode_status() {
         (( found )) || skip "no pointer device that supports acceleration"
     fi
 
-    step "Login screen (SDDM)"
+    step "Login screen (SDDM · Sencium Noir)"
     if ! command -v sddm &>/dev/null; then
         warn "sddm not installed"
     else
-        diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME" "/usr/share/sddm/themes/$SDDM_THEME" &>/dev/null \
-            && ok "theme $SDDM_THEME installed" || warn "theme $SDDM_THEME missing / differs"
-        diff -rq "$SENCIUM_DIR/themes/sddm/$SDDM_THEME/fonts" "/usr/share/fonts/sencium-sddm" &>/dev/null \
-            && ok "font installed" || warn "font missing / differs"
-        grep -qx "Current=$SDDM_THEME" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
-            && ok "theme selected" || warn "theme not selected (Current=)"
-        grep -qx "Numlock=on" /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null \
-            && ok "NumLock on" || warn "NumLock not set (Numlock=)"
+        [[ -f "$SDDM_THEME_DST/Main.qml" ]] \
+            && ok "Sencium Noir theme installed" || warn "Sencium Noir theme not installed in $SDDM_THEME_DST"
+        [[ "$(cat "$SDDM_CONF" 2>/dev/null)" == "$(sddm_conf_content)" ]] \
+            && ok "$SDDM_CONF matches" || warn "$SDDM_CONF missing / differs"
+        cmp -s "$SENCIUM_DIR/login/sencium-login-wallpaper" "$LOGIN_HELPER" \
+            && cmp -s "$SENCIUM_DIR/login/org.sencium.login-wallpaper.policy" "$LOGIN_POLICY" \
+            && ok "switcher may set the login background" \
+            || warn "login wallpaper helper missing / differs"
+        cmp -s "$SENCIUM_DIR/login/system-auth" "$PAM_SYSTEM_AUTH" \
+            && ok "progressive login lockout (30s → 1m → 10m) configured" \
+            || warn "$PAM_SYSTEM_AUTH differs (no progressive lockout)"
+        local cursor; cursor="$(cursor_theme)"
+        [[ -z "$cursor" || -d "/usr/share/icons/$cursor" ]] \
+            && ok "cursor available to the greeter" || warn "cursor $cursor not in /usr/share/icons"
     fi
     if [[ -L /etc/systemd/system/display-manager.service ]] \
        && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == "sddm.service" ]]; then
@@ -1689,18 +1954,54 @@ mode_status() {
         warn "login manager is not SDDM"
     fi
 
-    step "Bitwarden extension (Helium)"
+    step "Helium extensions (Bitwarden, SponsorBlock)"
     if ! command -v helium-browser &>/dev/null; then
         skip "Helium not installed"
     else
-        want="$(bw_policy_json)"
-        [[ "$(cat "$BW_POLICY" 2>/dev/null)" == "$want" ]] \
+        want="$(helium_policy_json)"
+        [[ "$(cat "$HELIUM_POLICY" 2>/dev/null)" == "$want" && ! -e "$HELIUM_LEGACY_POLICY" ]] \
             && ok "forced" || warn "policy missing / differs"
     fi
 
+    step "NordVPN"
+    if ! command -v nordvpn &>/dev/null; then
+        skip "NordVPN not installed"
+    else
+        if id -nG "$USER" 2>/dev/null | tr ' ' '\n' | grep -qx nordvpn; then
+            ok "$USER in nordvpn group"
+        else
+            warn "$USER not in nordvpn group"
+        fi
+        if systemctl is-enabled --quiet nordvpnd.service && systemctl is-active --quiet nordvpnd.service; then
+            ok "nordvpnd.service enabled and running"
+        else
+            warn "nordvpnd.service not enabled / running"
+        fi
+    fi
+
+    step "Wallpaper Workshop"
+    if [[ -x "$SENCIUM_DIR/bin/sencium-workshop" && -f "$SENCIUM_DIR/wallpapers/workshop.json" ]]; then
+        local ws_json ws_total ws_pending
+        ws_json="$("$SENCIUM_DIR/bin/sencium-workshop" status 2>/dev/null)" || ws_json=""
+        ws_total="$(printf '%s' "$ws_json" | jq -r '.manifest_count // 0' 2>/dev/null || echo 0)"
+        ws_pending="$(printf '%s' "$ws_json" | jq -r '.pending_sync_count // 0' 2>/dev/null || echo 0)"
+        if (( ws_total == 0 )); then
+            skip "no Workshop wallpapers tracked in wallpapers/workshop.json"
+        elif (( ws_pending == 0 )); then
+            ok "all $ws_total tracked Workshop wallpaper(s) installed"
+        else
+            warn "$ws_pending of $ws_total tracked Workshop wallpaper(s) missing — run bin/sencium-workshop sync"
+        fi
+    else
+        skip "no wallpapers/workshop.json manifest"
+    fi
+
     step "RGB"
-    if ! command -v openrgb &>/dev/null; then
-        skip "OpenRGB not installed"
+    if (( RGB == 0 )); then
+        skip "RGB off on this machine"
+        [[ -n "$(rgb_leftovers)" ]] && warn "RGB setup still installed — ./install.sh --no-rgb removes it"
+    elif ! command -v openrgb &>/dev/null; then
+        warn "OpenRGB not installed"
     else
         local f
         for f in "${RGB_FILES[@]}" ; do
@@ -1755,8 +2056,7 @@ mode_status() {
 
     printf '\n'
     if (( ${#WARNINGS[@]} )); then
-        say "${YLW}${#WARNINGS[@]} difference(s) — ./install.sh brings the system in line,"
-        say "./install.sh save pulls the system state into the repo instead.${R}"
+        say "${YLW}${#WARNINGS[@]} difference(s) — ./install.sh brings the system in line.${R}"
         # Like `git diff --exit-code`: difference -> exit code 1, so the call
         # can be hooked into your own scripts.
         ERRORS=1
@@ -1768,33 +2068,84 @@ mode_status() {
 # ======================================================================
 # Mode: setup (default)
 # ======================================================================
-# Only one real question left: whether to reboot at the end. Everything else
-# runs with a sensible default without asking — each of these defaults can
-# still be overridden up front with a CLI flag (see usage()).
+# Used by status mode (defaults to off unless --rgb is explicitly passed).
+resolve_rgb() {
+    (( RGB != -1 )) && return
+    RGB=0
+}
+
 collect_answers() {
-    (( UPDATE_WIDGETS == -1 )) && UPDATE_WIDGETS=0
-    if (( UPDATE_WIDGETS == 1 )) && widgets_dirty; then
-        warn "widgets/ has uncommitted changes — upstream sync skipped"
-        UPDATE_WIDGETS=0
+    step "Setup options"
+
+    if (( SKIP_PACKAGES )); then
+        SYS_UPDATE=0
+        SKIP_APPS=1
+    else
+        if (( SYS_UPDATE == -1 )); then
+            if ask "Run system update (paru -Syu) first?" y; then
+                SYS_UPDATE=1
+            else
+                SYS_UPDATE=0
+            fi
+        fi
+
+        if (( SKIP_APPS == -1 )); then
+            if ask "Install desktop applications (Helium, Zed, Discord, Spotify, etc.)?" y; then
+                SKIP_APPS=0
+            else
+                SKIP_APPS=1
+            fi
+        fi
     fi
 
-    if (( SYS_UPDATE == -1 )); then
-        (( SKIP_PACKAGES )) && SYS_UPDATE=0 || SYS_UPDATE=1
+    if (( RGB == -1 )); then
+        if ask "Set up RGB lighting (OpenRGB + effects)?" n; then
+            RGB=1
+        else
+            RGB=0
+        fi
+        RGB_EXPLICIT=1
+    fi
+    (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+
+    if (( SKIP_WIDGETS )); then
+        UPDATE_WIDGETS=0
+    elif (( UPDATE_WIDGETS == -1 )); then
+        if widgets_dirty; then
+            UPDATE_WIDGETS=0
+        elif ask "Pull widget sources from upstream first?" n; then
+            UPDATE_WIDGETS=1
+        else
+            UPDATE_WIDGETS=0
+        fi
+    elif (( UPDATE_WIDGETS == 1 )) && widgets_dirty; then
+        warn "widgets/ has uncommitted changes — upstream sync skipped"
+        UPDATE_WIDGETS=0
     fi
 
     if (( SET_LOGIN_SHELL == -1 )); then
         if (( SKIP_PACKAGES )) || login_shell_is_fish; then
             SET_LOGIN_SHELL=0
-        else
+        elif ask "Make fish the default login shell?" y; then
             SET_LOGIN_SHELL=1
+        else
+            SET_LOGIN_SHELL=0
         fi
     fi
 
-    (( RESTART_PLASMA == -1 )) && RESTART_PLASMA=1
+    if (( RESTART_PLASMA == -1 )); then
+        if (( SKIP_CONFIGS )) || ! plasmashell_running; then
+            RESTART_PLASMA=1
+        elif ask "Restart plasmashell to apply panel & taskbar configs?" y; then
+            RESTART_PLASMA=1
+        else
+            RESTART_PLASMA=0
+        fi
+    fi
 
     if (( DO_REBOOT == -1 )); then
-        explain "The login screen and a changed login shell only take effect" \
-                "after a reboot. A countdown runs before rebooting."
+        explain "The SDDM login screen and a changed login shell take effect" \
+                "after a reboot. A 10s countdown runs before rebooting."
         if ask "Reboot at the end?" n; then
             DO_REBOOT=1
         else
@@ -1818,8 +2169,9 @@ mode_setup() {
     fi
 
     (( SKIP_PACKAGES )) || install_packages
-    (( SKIP_PACKAGES || SKIP_APPS )) || install_helium_bitwarden_extension
+    (( SKIP_PACKAGES || SKIP_APPS )) || install_helium_extensions
     (( SKIP_PACKAGES || SKIP_APPS )) || set_default_apps
+    (( SKIP_PACKAGES || SKIP_APPS )) || setup_nordvpn
     (( UPDATE_WIDGETS == 1 )) && refresh_widgets_from_upstream
     (( SKIP_WIDGETS )) || install_widgets
     if ! (( SKIP_CONFIGS )); then
@@ -1835,8 +2187,8 @@ mode_setup() {
     if ! (( SKIP_CONFIGS )); then
         # The only step that needs root — without the package step there's no
         # sudo ticket, so the login screen is left out too.
-        (( SKIP_PACKAGES )) || install_sddm_theme
-        (( SKIP_PACKAGES || SKIP_APPS )) || install_rgb
+        (( SKIP_PACKAGES )) || install_login_screen
+        (( SKIP_PACKAGES )) || install_rgb
         apply_wallpaper
         setup_ssh_agent
         setup_helium_profile
@@ -1848,16 +2200,13 @@ usage() {
     cat <<EOF
 sencium — install / update
 
-  ./install.sh                Installs or updates everything
-  ./install.sh save           Pulls the system state back into the repo
+  ./install.sh                Installs or updates everything (prompts up front)
   ./install.sh status         Shows differences, changes nothing
   ./install.sh help           This overview
 
-Runs unattended — the only question is whether to reboot at the end. Each
-of the defaults that are otherwise set automatically can be overridden up
-front with a flag:
+All prompts are asked once up front and can be pre-answered with flags:
 
-  -y, --yes                   Don't ask the reboot question either (default: no)
+  -y, --yes                   Take all defaults without prompting (RGB: off, reboot: off)
       --update-widgets        Pull widget sources from upstream first
       --no-update-widgets     Use the repo state (default)
       --sys-update            Run 'paru -Syu' first (default)
@@ -1869,6 +2218,8 @@ front with a flag:
                               left out then
       --reboot                Reboot at the end
       --no-reboot             Don't reboot, without asking
+      --rgb                   Set up OpenRGB + the effects
+      --no-rgb                No RGB (default); removes an existing RGB setup
 
 More options:
       --skip-apps             Core + theming only, no applications
@@ -1880,8 +2231,7 @@ More options:
 
 Updating: just 'git pull && ./install.sh'. Every step is idempotent —
 packages via --needed, plasmoids via kpackagetool6 -u, configs only when
-different. No backups: the repo is the source of truth — './install.sh save'
-first if the system holds changes you want to keep.
+different.
 
 Exit code: 0 if everything went fine, 1 on errors. 'status' returns 1 as
 soon as repo and system differ — handy for your own scripts.
@@ -1894,7 +2244,6 @@ EOF
 MODE="setup"
 while (( $# )); do
     case "$1" in
-        save)                 MODE="save" ;;
         status)               MODE="status" ;;
         help|-h|--help)       usage; exit 0 ;;
         -y|--yes)             ASSUME_YES=1 ;;
@@ -1908,6 +2257,8 @@ while (( $# )); do
         --no-restart-plasma)  RESTART_PLASMA=0 ;;
         --reboot)             DO_REBOOT=1 ;;
         --no-reboot)          DO_REBOOT=0 ;;
+        --rgb)                RGB=1; RGB_EXPLICIT=1 ;;
+        --no-rgb)             RGB=0; RGB_EXPLICIT=1 ;;
         --skip-apps)          SKIP_APPS=1 ;;
         --skip-packages)      SKIP_PACKAGES=1 ;;
         --skip-configs)       SKIP_CONFIGS=1 ;;
@@ -1919,7 +2270,6 @@ while (( $# )); do
 done
 
 case "$MODE" in
-    save)   mode_save ;;
     status) mode_status ;;
     *)      mode_setup ;;
 esac

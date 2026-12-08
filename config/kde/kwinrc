@@ -5,11 +5,19 @@ Id_3=c42d90a1-8e23-429f-91cd-0285e901e56d
 Number=3
 Rows=1
 
+[Effect-blur]
+BlurStrength=10
+NoiseStrength=2
+
 [Effect-overview]
-BorderActivate=5
+BorderActivate=9
+
+[Plugins]
+blurEnabled=true
 
 [ElectricBorders]
-BottomRight=ShowDesktop
+BottomLeft=None
+BottomRight=None
 
 [Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][7a24d998-2895-4505-b968-749282756c93]
 padding=4

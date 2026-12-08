@@ -11,5 +11,6 @@ widgets/nothing-kde-widgets/2-packaged/*.plasmoid
 widgets/plasmusic-toolbar/dist/
 
 wallpapers/Dynamic/
+wallpapers/Private/
 
 __pycache__/

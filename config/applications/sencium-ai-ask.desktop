@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ask AI (Antigravity)
+GenericName=AI Assistant
+Comment=Ask Gemini Antigravity a quick question from anywhere
+Exec=__SENCIUM_DIR__/bin/sencium-switcher ai
+Icon=__SENCIUM_DIR__/icons/antigravity.png
+Terminal=false
+StartupNotify=false
+X-KDE-StartupNotify=false
+Categories=Utility;
+Keywords=ai;gemini;antigravity;copilot;ask;assistant;
+X-KDE-Shortcuts=F23;Meta+Shift+F23

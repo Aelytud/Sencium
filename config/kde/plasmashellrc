@@ -1,7 +1,7 @@
 [PlasmaViews][Panel 46]
-floating=1
+floating=0
 panelLengthMode=0
-panelVisibility=0
+panelVisibility=2
 shell=org.kde.plasma.desktop
 
 [PlasmaViews][Panel 46][Defaults]

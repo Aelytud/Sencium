@@ -23,19 +23,15 @@ differ. A run with no changes simply reports "nothing to do".
 
 | Command | Effect |
 | --- | --- |
-| `./install.sh` | Installs or updates everything |
+| `./install.sh` | Installs or updates everything (asks options once up front) |
 | `./install.sh status` | Shows differences between repo and system, changes nothing |
-| `./install.sh save` | Pulls the current system state back into the repo |
 | `./install.sh help` | All options |
 
-Runs unattended, no questions — except one: whether to reboot at the end
-(default: no). Everything else runs with a sensible default (system update
-first, fish as login shell, plasmashell restart, repo state of the widgets
-instead of an upstream sync), but can still be changed up front with a flag
-(`--sys-update`/`--no-sys-update`, `--restart-plasma`/`--no-restart-plasma`,
+All setup questions are asked once up front and can also be pre-answered with
+flags (`--sys-update`/`--no-sys-update`, `--skip-apps`, `--restart-plasma`/`--no-restart-plasma`,
 `--reboot`/`--no-reboot`, `--login-shell`/`--no-login-shell`,
-`--update-widgets`). `-y` takes the default for the reboot question too.
-`./install.sh help` shows everything.
+`--update-widgets`, `--rgb`/`--no-rgb`). `-y` takes all defaults without
+prompting (RGB: off, reboot: off). `./install.sh help` shows everything.
 
 Useful flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (then runs
 entirely without sudo), `--skip-widgets`, `--skip-configs`.
@@ -50,34 +46,36 @@ Font, [Geist][5], `wl-clipboard` for pasting images into Claude Code …),
 theming (`tela-icon-theme`, `volantes-cursors`, `miku-cursor-theme`, video
 wallpaper support) and the applications: Firefox, [Helium][6], Thunderbird,
 VS Code, Zed, Antigravity, Claude Code, Obsidian, OnlyOffice, Bitwarden,
-Discord, Element, ZapZap, Spotify, Audacity, OBS, Krita, OpenRGB (see RGB
-below), Steam, Modrinth, Nuvio, FileZilla, NordVPN.
+Discord, Element, ZapZap, Spotify, Audacity, OBS, Krita, Steam, Modrinth,
+Nuvio, FileZilla, NordVPN. OpenRGB only on machines with RGB hardware (see
+RGB below).
 
-In Helium the Bitwarden extension installs itself — via the Chromium policy
-`ExtensionInstallForcelist`. Like Chromium, Helium reads policies from
-`/etc/chromium/policies/managed/`, no manual store visit needed. The update
+In Helium the Bitwarden and SponsorBlock extensions install themselves — via
+the Chromium policy `ExtensionInstallForcelist`. Like Chromium, Helium reads
+policies from `/etc/chromium/policies/managed/`, no manual store visit needed. The update
 URL in the policy carries `prodversion` itself: Helium leaves the parameter
 out of its update check, and without it Google answers "noupdate" and the
 extension would never arrive. Helium also becomes the default browser
 (`xdg-settings`/`xdg-mime`, `BrowserApplication` in `kdeglobals`) and
 Thunderbird the default mail client (`xdg-mime`, `x-scheme-handler/mailto` +
-`message/rfc822`).
+`message/rfc822`). For NordVPN, `install.sh` adds the user to the `nordvpn`
+group and enables `nordvpnd.service` automatically so the GUI works right after
+re-login without manual terminal commands.
 
 **Plasma widgets** from `widgets/` — [nothing-kde-widgets][1] (clocks,
-battery, date, media, photo, weather), [plasmusic-toolbar][2] and
-[poor-nothing-kde-widgets][3] (audio, calendar, CPU, RAM, notes). They are
-only installed — the script puts none on the desktop. `save` deliberately
-leaves desktop widgets out, so none ends up on every machine through the repo
-after all; the ones used in the panel (plasmusic-toolbar) of course stay.
+battery, date, media, photo, weather), [plasmusic-toolbar][2],
+[poor-nothing-kde-widgets][3] (audio, calendar, CPU, RAM, notes) and
+`sencium-panel-delay` (keeps the auto-hiding panel visible for 10 s after the
+pointer leaves it). Desktop widgets are left machine-local; only the panel
+widgets (`plasmusic-toolbar`, `sencium-panel-delay`) are wired into the panel.
 
-**Themes** from `themes/` — Aurorae window decoration *MoeDark*, splash
-screen *quarkssplashdarkerp6*, colour schemes *BlackGlass* and *Mulberry*.
-*BlackGlass* is active in Plasma; Konsole only uses the bundled *Sencium*
-profile for the font (MesloLGS Nerd Font), without a colour scheme of its
-own. *Mulberry* ships as a Plasma scheme but isn't selected. *MoeDark* ships
-and is installed too, but the active window decoration is Breeze (`kwinrc`)
-— if you want *MoeDark*, pick it by hand in System Settings under Window
-Decorations.
+**Themes** from `themes/` — Plasma glass theme *SenciumGlass*, Global/Lock/Logout
+theme *Sencium Noir* (`sencium.noir.desktop`), SDDM login theme *Sencium Noir*
+(`themes/sddm/sencium`), Aurorae window decoration *MoeDark*, splash screen
+*quarkssplashdarkerp6*, and colour schemes (*BlackGlass*, *NothingRed*,
+*MagmaEmber*, *TokyoNight*, *CatppuccinMocha*, *EverforestDark*, *Mulberry*,
+*PaperLight*). *BlackGlass* and Breeze window decorations are active by default;
+Konsole uses the bundled *Sencium* profile for MesloLGS Nerd Font.
 
 **Font** — the general UI font is [Geist][5], the system font of Nothing OS 5
 (`kdeglobals`: `font`, `menuFont`, `toolBarFont`, `smallestReadableFont`).
@@ -94,14 +92,13 @@ CachyOS's default config.
 switch on Wayland; so `install.sh` asks KWin for the connected pointers and
 sets each one to the *flat* profile.
 
-**Login screen** — SDDM with the theme `silent` ([SilentSDDM][4]), see below.
+**Login screen** — SDDM with the custom *Sencium Noir* Qt6 theme (Wayland + KWin), matching the lock screen; see below.
 
 **Configs** — see below.
 
 [1]: https://github.com/jaxparrow07/nothing-kde-widgets
 [2]: https://github.com/ccatterina/plasmusic-toolbar
 [3]: https://github.com/Letaryat/poor-nothing-kde-widgets
-[4]: https://github.com/uiriansan/SilentSDDM
 [5]: https://vercel.com/font
 [6]: https://helium.computer
 
@@ -110,8 +107,10 @@ sets each one to the *flat* profile.
 Two ways, because KDE doesn't behave like a normal program:
 
 **Symlink** (`~/.config/X` → repo) for app configs: `alacritty`, `micro`,
-`fastfetch` and `zed`. Changes to them land in the repo immediately and show
-up in `git status` — no copying back needed.
+`fastfetch`, `zed` and `helium-browser-flags.conf` (enables
+`WaylandUnscaledTouchpadScrolling` so websites scroll at natural speed instead
+of Chromium's Wayland overspeed multiplier). Changes to them land in the repo
+immediately and show up in `git status` — no copying back needed.
 
 Nothing from the Helium profile (`~/.config/net.imput.helium`) is in the repo
 on purpose: it holds cookies, history and logins. What Helium needs in terms
@@ -119,12 +118,11 @@ of setup — Bitwarden extension, default browser, a spot in the taskbar — is
 set by `install.sh` or the KDE configs.
 
 `install.sh` still sets two things in the profile specifically: the new-tab
-background (`wallpapers/Static/cubes-teal-magenta.jpg` → `background.jpg`)
+background (`wallpapers/Static/crashed-spaceship-dark.jpeg` → `background.jpg`)
 and `Ctrl+Shift+L` for Bitwarden's autofill. Bitwarden suggests the key, but
 Helium leaves it empty. Because Helium rewrites its `Preferences` on exit,
-this only happens while the browser is closed — otherwise there's a warning
-and the next run catches up. `save` pulls a changed background back into the
-repo.
+this only happens while the browser is closed — otherwise it is skipped until
+the next run.
 
 A symlink replaces the whole directory. If the live version has files that
 are missing from the repo, they'd be gone afterwards — so the script leaves
@@ -146,19 +144,13 @@ icons: since Nerd Fonts v3 the latter live in their own codepoint range and
 render double-width or not at all in many terminals — the old symbols have
 existed since Nerd Fonts v1 and reliably fit in one cell.
 
-**Copy** for KDE and GTK files: `kdeglobals`, `kwinrc`, `plasmarc`,
-`plasmashellrc`, `ksplashrc`, `kcminputrc`, the panel layout file
-`plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`,
-`kglobalshortcutsrc`, `kscreenlockerrc`, `gtk-3.0`/`gtk-4.0/settings.ini`,
-`xsettingsd.conf`, `autostart/bitwarden.desktop` and the wallpaper launchers.
-Plasma and `kde-gtk-config` rewrite these files on exit via temp+rename — a
-symlink would be broken afterwards. So the way back is explicit:
-
-```bash
-./install.sh save   # system → repo
-git diff            # review
-git commit -am "…"
-```
+**Copy** for KDE and GTK files: `kdeglobals`, `breezerc`, `ksmserverrc`, `kwinrc`,
+`plasmarc`, `plasmashellrc`, `ksplashrc`, `kcminputrc`, `krunnerrc`, the panel
+layout file `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`,
+`kglobalshortcutsrc`, `gtk-3.0`/`gtk-4.0/settings.ini`, `xsettingsd.conf` and
+the Quickshell switcher `.desktop` launchers. Plasma and `kde-gtk-config`
+rewrite these files on exit via temp+rename — a symlink would be broken
+afterwards.
 
 Special case Dolphin: which side panels are open is stored as a binary blob
 in `~/.local/state/dolphinstaterc`, along with window sizes Dolphin keeps
@@ -168,8 +160,7 @@ places, info, terminal). So `install.sh` sets the state from
 saved its own. After that the file belongs to Dolphin.
 
 There are no backups: the repo is the source of truth, and `install.sh`
-overwrites what differs. If the system holds changes you want to keep, run
-`./install.sh save` first. The one exception is a linked directory with files
+overwrites what differs. The one exception is a linked directory with files
 the repo doesn't have — it's left alone and the files are named.
 
 ### Panels
@@ -186,19 +177,20 @@ Whether `plasmashell` may be touched defaults to yes (`--no-restart-plasma`
 turns it off). A no means: the panel config is left out — writing without a
 restart would produce exactly the state the detour is meant to prevent.
 
-The repo has one panel at the bottom (Kickoff, icon tasks, plasmusic-toolbar,
-system tray with clipboard, clock in 24h format — pinned are System
-Settings, Konsole, Dolphin, Zed, Bitwarden, Steam, Discord, Helium and
-Spotify). Pull the current state from the system into the repo:
-`./install.sh save`.
+The repo has one panel at the bottom using the *SenciumGlass* Plasma theme,
+auto-hiding after a 10 s delay via `sencium-panel-delay` (on an OLED a panel
+that's always visible would burn in): Kickoff, icon tasks, `plasmusic-toolbar`,
+system tray with clipboard, and 24h clock (`dd.MM.yyyy`) — pinned are System
+Settings, Konsole, Dolphin, Zed, Bitwarden, Steam, Discord, Helium and Spotify.
 
 ### Random wallpaper
 
 Which wallpaper plays is not in the repo — `bin/sencium-wallpaper` picks it:
 one video from `wallpapers/Dynamic/` via *Smart Video Wallpaper Reborn*,
 looping, the same on every screen. It only changes by hand. Reboots, logins and
-`install.sh` keep it; they only set one if a screen has none of the videos
-(`--keep`), for example on a fresh install.
+`install.sh` keep it; they only set one if a screen shows nothing from the
+repo (`--keep`), for example on a fresh install. To pick one yourself, use
+the wallpaper switcher (below).
 
 * Whatever is playing right now doesn't come up again straight away.
 * The pick is drawn from the half of the videos that have gone longest
@@ -206,25 +198,116 @@ looping, the same on every screen. It only changes by hand. Reboots, logins and
   so every video comes round in turn, without the order becoming predictable.
 
 If the folder holds no videos, it uses random images from
-`wallpapers/Static/`. To shuffle by hand: "Shuffle Wallpaper" in the app
-menu or KRunner (also found via `wp`), or `bin/sencium-wallpaper` in the
-terminal (`-n` only shows what it would pick).
+`wallpapers/Static/`. To switch wallpapers, open the Quickshell switcher
+with `Meta+Shift+W` (or `bin/sencium-wallpaper` in a terminal; `-n` only
+shows what it would pick).
 
-`wallpapers/Dynamic/` is not in the repo (`.gitignore`) — the videos are too
-big for git and have to be copied there by hand on a new machine. `save`
-leaves out the desktops' wallpaper settings, otherwise every shuffle would put
-a different video into the diff.
+`wallpapers/Dynamic/` is not in the repo (`.gitignore`) — video files are too
+big for git, and `install.sh` does not download any wallpapers automatically.
+Drop your own video files into `wallpapers/Dynamic/` or download them via the
+Wallpaper Workshop store (`bin/sencium-workshop`). `bin/sencium-video-loop`
+can crossfade the start and end of short clips into seamless loops.
+
+### Wallpaper switcher
+
+`Meta+Shift+W` (or "Wallpaper Switcher" in the app menu / KRunner) opens an
+overlay with every wallpaper from the repo, built with
+[Quickshell](https://quickshell.org/) (`config/quickshell/wallpaper/shell.qml`).
+The selected live wallpaper plays right in its tile; the one on the desktop
+is marked *Current*.
+
+* **All / Live / Static** — everything, only the videos from
+  `wallpapers/Dynamic/` or only the images from `wallpapers/Static/`.
+* **Apply to: Desktop / Lock / Both** — *Lock* means lock screen **and** login
+  screen, *Both* means all three. The choice is remembered as the default
+  (`~/.local/state/sencium/switcher-target`) and can be changed any time.
+* Click selects, **double-click applies and closes**.
+
+| Key | Effect |
+| --- | --- |
+| `←` `→` / `A` `D` | glide through wallpapers |
+| `↑` `↓` / `W` `S` | jump to top / bottom menu bar |
+| `Enter` / `E` | apply and close |
+| `Tab` / `1` `2` `3` | All / Live / Static |
+| `Shift+Tab` | Desktop → Lock → Both |
+| `/` / `Ctrl+F` | filter by name |
+| `R` | jump to a random wallpaper |
+| `Esc` / `Q` | close |
+
+Built as a centered edge-to-edge slanted parallelogram ribbon with frame-synced
+kinetic scrolling, cached JPEG thumbnails and a persistent low-latency live
+video preview.
+
+Live wallpapers work on the lock and login screen too: Smart Video Wallpaper
+Reborn handles the lock screen and SDDM's *Sencium Noir* theme plays the same
+video/image (with an instant `poster.jpg` frame extracted by `ffmpeg`). Updating
+`/usr/share/sddm/themes/sencium/` needs root, so `install.sh` installs a small
+root-owned helper (`login/sencium-login-wallpaper` → `/usr/local/lib/sencium/`)
+and a polkit action (`login/org.sencium.login-wallpaper.policy`) that lets the
+logged-in local user run that helper without a password. The helper reads the
+file with the caller's own rights, verifies it is a real image or video, and
+writes `theme.conf.user`. From a remote or inactive session polkit still asks
+for the admin password.
+
+### Wallpaper Workshop (Store)
+
+Open **"Wallpaper Workshop"** from the app menu / KRunner, press `B` (or click
+*Store*) in the Wallpaper Switcher, or run `bin/sencium-workshop ui`. It opens
+a standalone Quickshell desktop window (`config/quickshell/workshop/shell.qml` +
+`bin/sencium-workshop`) styled to match Sencium's active theme, with Wallpaper
+Engine's **Workshop / Installed** tabs and collapsible **Filter Results**
+sidebar.
+
+* **Browsing** works out of the box without a Steam API key. Default filters
+  match Wallpaper Engine (`Popular · This Week`, `Video`, `Everyone`,
+  collapsible filter sidebar) and are automatically saved in
+  `~/.config/sencium/workshop.json` (use **Reset** to return to defaults).
+* **Downloading** requires owning *Wallpaper Engine* on Steam: click
+  **Setup / Steam** in the top right → **Steam QR / Guard Login (Terminal)**
+  once to cache a DepotDownloader refresh token (or import already-subscribed
+  videos from your local Steam Workshop folder).
+* Click any card to open the right inspector (**Apply to: Desktop / Lock /
+  Both**, **Save to: Dynamic / Private**, **Seamless crossfade loop**,
+  **Download & Apply** / **Download Only**). Double-click downloads and applies
+  (or applies immediately if installed). Mature (`18+`) wallpapers route to
+  `wallpapers/Private/` automatically by default.
+
+| Key | Effect |
+| --- | --- |
+| `/` / `Ctrl+F` | focus search |
+| `F` | toggle Filter Results sidebar |
+| `Tab` | switch between Workshop & Installed |
+| `←` `→` `↑` `↓` / `W` `A` `S` `D` | navigate cards |
+| `Enter` | download & apply (or apply if installed) |
+| `W` | open local Wallpaper Switcher |
+| `Esc` | close dropdown / inspector / modal |
+| `Ctrl+Q` | quit |
+
+### Theme switcher & AI overlay
+
+All Quickshell overlays share `bin/sencium-switcher` (single-instance toggle):
+
+* **Theme Switcher (`Meta+Shift+T`)** — `config/quickshell/theme/shell.qml` +
+  `bin/sencium-theme`: switches full presets or individual Plasma colour
+  schemes, icon themes, cursors, window decorations, Alacritty and Micro
+  colours.
+* **Ask AI (`Copilot` / `F23`)** — `config/quickshell/ai/shell.qml` +
+  `bin/sencium-ai`: keyboard-first overlay for Google Antigravity (`agy` CLI)
+  with model/mode/effort/workspace pickers, session resume, clipboard and
+  screenshot attachments (`config/xkb/` maps the hardware Copilot key to `F23`).
 
 ### NumLock
 
-NumLock is on from the login screen onwards. The session takes it from
-`kcminputrc` (`[Keyboard] NumLock=0`). The login screen is a separate KWin
-running as the `sddm` user, so `install.sh` sets the same key in
-`/var/lib/sddm/.config/kcminputrc`, plus `Numlock=on` in the SDDM config for an
-X11 greeter. A running session doesn't pick up a change to the key: it takes
-effect at the next login.
+NumLock is on from the login screen onwards: `/etc/sddm.conf.d/10-sencium.conf`
+sets `Numlock=on` for SDDM, and `kcminputrc` (`[Keyboard] NumLock=0`) keeps it
+on in the Plasma session.
 
 ### RGB
+
+Optional — off by default (`install.sh` asks up front, or pass `--rgb` to
+enable it). `--no-rgb` switches it off and removes an existing setup (services,
+udev rule, `/usr/local/lib/sencium/rgb`, launchers); the packages stay,
+`paru -Rns openrgb python-evdev` removes them if needed.
 
 OpenRGB's own system service (`openrgb.service`, runs as root) owns the
 devices — RAM, GPU, mainboard, the Commander Core with pump and fans, the
@@ -279,10 +362,9 @@ nothing to open.
 
 ### Path placeholders
 
-`plasmarc`, the panel config and the wallpaper launchers contain repo paths.
-The repo holds `__SENCIUM_DIR__` instead; on deploy the real repo path goes
-in, on `save` it's replaced back. That way the repo also works under a
-different path or user name.
+The panel config and the `.desktop` launchers contain repo paths. The repo holds
+`__SENCIUM_DIR__` instead; on deploy the real repo path goes in, so the repo
+also works under a different path or user name.
 
 Likewise the panel config holds `__SENCIUM_ACTIVITY__` instead of the
 activity ID. Plasma rolls the ID anew on every install; a hard-coded ID never
@@ -291,57 +373,19 @@ the ones from the repo.
 
 ## Login screen
 
-`themes/sddm/silent` is [SilentSDDM][4], preset *default*, vendored from the
-upstream repo — but trimmed to exactly that one preset: of the 16 bundled
-colour variants only `configs/default.conf` is included, of the backgrounds
-only `smoky.jpg` (+ `default.jpg` as fallback in case the first image doesn't
-load), none of the three video presets (`ken.mp4`, `rei.mp4`, `silvia.mp4`).
-That turns 42 MB of upstream repo into 2.9 MB in the repo. `components/`,
-`icons/` and `fonts/` (Red Hat Display) are included in full, the theme needs
-them regardless of the chosen preset.
+The login screen at boot is SDDM running on Wayland + KWin with the custom
+*Sencium Noir* Qt6 theme (`themes/sddm/sencium` → `/usr/share/sddm/themes/sencium`,
+configured via `/etc/sddm.conf.d/10-sencium.conf`), visually matching the
+*Sencium Noir* Plasma lock screen (`themes/look-and-feel/sencium.noir.desktop`).
+Default background is `themes/sddm/sencium/backgrounds/smoky.jpg`; picking a
+wallpaper in the switcher updates both lock and login screens in sync.
 
-Unlike the previous theme, SilentSDDM doesn't load its font from its own
-folder but by the font name `RedHatDisplay` — SDDM runs without a user
-session and can't reach `~/.local/share/fonts`. So `install.sh` additionally
-copies `themes/sddm/silent/fonts/` to `/usr/share/fonts/sencium-sddm/` and
-rebuilds the font cache.
+The cursor theme lives in `~/.icons`, out of the greeter's reach, so
+`install.sh` copies it to `/usr/share/icons` as well.
 
-To use a different preset: adjust `metadata.desktop` in the theme folder
-(`ConfigFile=configs/…`) and put the desired `.conf` from the
-[upstream repo][4] into `themes/sddm/silent/configs/` — background and fonts
-are already there.
-
-**Careful, this is a system change.** Plasma 6.7 ships `plasma-login-manager`,
-which knows no SDDM themes. So `install.sh` installs SDDM, puts theme and
-fonts under `/usr/share/`, writes `/etc/sddm.conf.d/10-sencium.conf` (theme
-selection plus `InputMethod=qtvirtualkeyboard`, without which the theme's
-virtual keyboard can't find its style) and switches the login manager without
-asking — without the switch the theme would have no effect. Together with the
-Bitwarden extension policy (see above) these are the only steps outside
-`$HOME`; both need root and stay off with `--skip-packages`. If SDDM can't be
-enabled, `plasmalogin` is restored immediately.
-
-The lock screen (lock/sleep, a different QML system than the SDDM greeter)
-shows the same background as the login screen — `config/kde/kscreenlockerrc`
-points to `smoky.jpg` from the theme so both match. The rest of the look
-(clock, password field) stays Plasma default; that would have to be rebuilt in
-Plasma's own look-and-feel format — the SDDM theme's QML can't be reused
-directly.
-
-Preview it without switching anything:
-
-```bash
-sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/silent
-```
-
-Back to the KDE greeter:
-
-```bash
-sudo systemctl disable sddm && sudo systemctl enable plasmalogin
-```
-
-If no login screen appears at all after a reboot: switch to a TTY with
-`Ctrl+Alt+F2` and run the command above.
+**Careful, this is a system change.** `install.sh` enables `sddm.service`
+automatically (needs root, skipped with `--skip-packages`). If `sddm` can't be
+enabled, the previous display manager is restored immediately.
 
 ## SSH keys from Bitwarden
 
@@ -353,7 +397,6 @@ places:
 | --- | --- |
 | `config/environment.d/10-bitwarden-ssh-agent.conf` | systemd user session → all GUI programs, IDEs, git tools |
 | `~/.ssh/config` → `IdentityAgent` | ssh and git, independent of environment variables |
-| `config/autostart/bitwarden.desktop` | starts Bitwarden at login — without the running app there's no socket at all |
 
 The shell stays untouched — `ssh` reads `IdentityAgent` from its config, no
 `SSH_AUTH_SOCK` is needed in the terminal for that.
@@ -390,17 +433,13 @@ URLs are in `widgets/upstream.tsv`.
   instead of a blob in the repo. Flat-Remix is currently not in use and isn't
   installed.
 * **Miku cursor** via AUR (`miku-cursor-theme`).
-* **Wallpaper videos** (`wallpapers/Dynamic/`) — too big for git.
+* **Wallpaper videos** (`wallpapers/Dynamic/`) — too big for git; add your own
+  or fetch them via the Wallpaper Workshop store.
 * Everything machine-specific: Wi-Fi profiles, accounts, caches, `kwalletrc`.
 
 The active cursor `volantes_light_cursors`, on the other hand, ships
 pre-rendered in the repo (2.8 MB): its AUR build renders the cursors with
 Inkscape and dies without a D-Bus session on a `Gio::DBus::Error`.
-
-## Planned
-
-Wallpaper/config/theme switcher with [Quickshell](https://quickshell.outfoxxed.me/).
-Still open, so no structure for it in the repo yet — just a reminder here.
 
 ## By hand after the first run
 

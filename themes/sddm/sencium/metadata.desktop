@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Sencium Glass
+Description=OLED frosted glass SDDM theme with kinetic password input, interactive user carousel, and live video wallpaper support
+Author=Sencium
+Copyright=(c) 2026 Sencium
+License=MIT
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+QtVersion=6

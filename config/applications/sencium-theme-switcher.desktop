@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Theme Switcher
+GenericName=Choose Theme
+Comment=Switch Sencium colour schemes, icon themes, cursors and window decorations
+Exec=__SENCIUM_DIR__/bin/sencium-switcher theme
+Icon=preferences-desktop-theme
+Terminal=false
+StartupNotify=false
+X-KDE-StartupNotify=false
+Categories=Utility;
+Keywords=theme;color;colour;icons;cursor;switcher;sencium;
+X-KDE-Shortcuts=Meta+Shift+T

@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Sencium"
+            }
+        ],
+        "Category": "Plasma Theme",
+        "Description": "Sleek rounded translucent OLED glass theme for KDE Plasma 6 that adapts dynamically to your active color scheme.",
+        "EnabledByDefault": true,
+        "Id": "SenciumGlass",
+        "License": "MIT",
+        "Name": "Sencium Glass",
+        "Version": "1.0.0"
+    },
+    "X-Plasma-API": "5.0"
+}

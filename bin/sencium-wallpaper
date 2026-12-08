@@ -17,13 +17,34 @@ instead (Plasma's image plugin).
 The video only changes when asked to, by running this without --keep ("Shuffle
 Wallpaper" in the app menu). Boots, logins and install.sh all use --keep.
 
+Besides the shuffle it is the backend of the Quickshell switcher
+(config/quickshell/wallpaper): `list` hands it the wallpapers, `set` applies
+one to the desktop, the lock screen and/or the login screen.
+
 Usage: sencium-wallpaper            shuffle
        sencium-wallpaper --dry-run  only show the pick
        sencium-wallpaper --wait     wait for plasmashell
        sencium-wallpaper --keep     keep what is playing; only sets something
-                                    if a screen has none of the videos
+                                    if a screen has no wallpaper from the repo
+       sencium-wallpaper list [--live|--static] [--private]
+                                    JSON for the switcher: the wallpapers
+                                    (path, name, kind, thumb), what the desktop
+                                    shows and the default target; creates
+                                    missing thumbnails (--private reads
+                                    wallpapers/Private/ instead)
+       sencium-wallpaper set FILE [--target desktop|lock|both]
+                                    apply FILE; "lock" means lock *and* login
+                                    screen (the login part runs through
+                                    pkexec, no password). Without --target:
+                                    the saved default
+       sencium-wallpaper current    print the active desktop wallpaper path
+       sencium-wallpaper target [desktop|lock|both]
+                                    show / save the default target
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import hashlib
 import json
 import os
 import random
@@ -35,15 +56,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DYNAMIC = REPO / "wallpapers" / "Dynamic"
 STATIC = REPO / "wallpapers" / "Static"
+PRIVATE = REPO / "wallpapers" / "Private"
 VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 
 VIDEO_PLUGIN = "luisbocanegra.smart.video.wallpaper.reborn"
 IMAGE_PLUGIN = "org.kde.image"
 
+LOCK_RC = "kscreenlockerrc"
+
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "sencium" / "thumbs"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium"
 HISTORY = STATE / "wallpaper-history"
 HISTORY_MAX = 200
+TARGET_FILE = STATE / "switcher-target"
+FAVORITES_FILE = STATE / "wallpaper-favorites.json"
+FAVORITES_LOCK = STATE / "wallpaper-favorites.lock"
+TARGETS = ("desktop", "lock", "both")
 
 
 def plasma(script):
@@ -86,7 +115,7 @@ def screens():
 
 def load_history():
     try:
-        return HISTORY.read_text().split("\n")
+        return [line for line in HISTORY.read_text().splitlines() if line]
     except FileNotFoundError:
         return []
 
@@ -114,21 +143,27 @@ def pick(pool, count, current, history):
     return chosen
 
 
+def plugin_for(path):
+    return VIDEO_PLUGIN if Path(path).suffix.lower() in VIDEO_EXT else IMAGE_PLUGIN
+
+
+def wallpaper_settings(path):
+    """The plugin's config keys for one file — the same on desktop, lock and login."""
+    if plugin_for(path) == VIDEO_PLUGIN:
+        # ChangeWallpaperMode 0 = never change: the one video loops until
+        # something sets the next one.
+        return {"VideoUrls": json.dumps([{
+                    "filename": "file://" + path, "enabled": True, "duration": 0,
+                    "customDuration": 0, "playbackRate": 0,
+                    "alternativePlaybackRate": 0, "loop": True,
+                }]),
+                "ChangeWallpaperMode": 0, "RandomMode": False}
+    return {"Image": "file://" + path}
+
+
 def apply(assignment, plugin):
     """assignment: {screen index: file}"""
-    if plugin == VIDEO_PLUGIN:
-        def entry(path):
-            return json.dumps([{
-                "filename": "file://" + path, "enabled": True, "duration": 0,
-                "customDuration": 0, "playbackRate": 0,
-                "alternativePlaybackRate": 0, "loop": True,
-            }])
-        # ChangeWallpaperMode 0 = never change: the one video loops until
-        # this script sets the next one.
-        settings = {s: {"VideoUrls": entry(p), "ChangeWallpaperMode": 0,
-                        "RandomMode": False} for s, p in assignment.items()}
-    else:
-        settings = {s: {"Image": "file://" + p} for s, p in assignment.items()}
+    settings = {s: wallpaper_settings(p) for s, p in assignment.items()}
 
     plasma(f"""
         var plugin = {json.dumps(plugin)};
@@ -144,17 +179,331 @@ def apply(assignment, plugin):
     """)
 
 
+def files(folder, exts):
+    if not folder.is_dir():
+        return []
+    return sorted(str(p) for p in folder.iterdir()
+                  if p.is_file() and p.suffix.lower() in exts
+                  and not p.name.startswith("."))   # downloads in progress
+
+
+def files_recursive(folder, exts):
+    if not folder.is_dir():
+        return []
+    out = []
+    for root_dir, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in sorted(names):
+            if name.startswith("."):
+                continue
+            p = Path(root_dir) / name
+            if p.suffix.lower() in exts:
+                out.append(str(p))
+    return out
+
+
+def thumbnail(path, is_video=True):
+    """A cached 520 px JPEG thumbnail for a video or static image."""
+    st = os.stat(path)
+    key = hashlib.sha1(f"v2:{path}:{st.st_mtime_ns}".encode()).hexdigest()
+    thumb = CACHE / f"{key}.jpg"
+    if not thumb.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE / f".{key}.{os.getpid()}.tmp.jpg"
+        vf = "scale='min(520,iw)':-2"
+        cmds = (
+            [["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)],
+             ["ffmpeg", "-v", "error", "-y", "-ss", "0", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)]]
+            if is_video else
+            [["ffmpeg", "-v", "error", "-y", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)]]
+        )
+        ok = False
+        for cmd in cmds:
+            r = subprocess.run(cmd, capture_output=True)
+            if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, thumb)
+                ok = True
+                break
+        if not ok:
+            tmp.unlink(missing_ok=True)
+            return None if is_video else path
+    return str(thumb)
+
+
+def video_duration(path):
+    """Cached video duration in integer seconds via ffprobe (0 on failure)."""
+    st = os.stat(path)
+    key = hashlib.sha1(f"dur:{path}:{st.st_mtime_ns}".encode()).hexdigest()
+    cache_file = CACHE / f"{key}.dur"
+    if cache_file.exists():
+        try:
+            return int(cache_file.read_text().strip())
+        except ValueError:
+            pass
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True,
+        )
+        secs = max(0, int(round(float(r.stdout.strip()))))
+    except (ValueError, FileNotFoundError):
+        secs = 0
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(f"{secs}\n")
+    except OSError:
+        pass
+    return secs
+
+
+def get_target():
+    try:
+        t = TARGET_FILE.read_text().strip()
+    except FileNotFoundError:
+        t = ""
+    return t if t in TARGETS else "both"
+
+
+def cmd_target(args):
+    if args:
+        if args[0] not in TARGETS:
+            sys.exit(f"target must be one of: {', '.join(TARGETS)}")
+        STATE.mkdir(parents=True, exist_ok=True)
+        TARGET_FILE.write_text(args[0] + "\n")
+    print(get_target())
+
+
+def load_favorites():
+    try:
+        data = json.loads(FAVORITES_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return {str(p) for p in data if isinstance(p, str) and p}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    return set()
+
+
+def save_favorites(favs):
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = FAVORITES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted(favs), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, FAVORITES_FILE)
+
+
+def cmd_favorite(args):
+    """Toggle or set favourite state for a wallpaper file."""
+    usage = "usage: sencium-wallpaper favorite FILE [--set 0|1]"
+    set_val = None
+    cleaned = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--set" and i + 1 < len(args):
+            set_val = args[i + 1] in ("1", "true", "yes", "on")
+            i += 2
+        else:
+            cleaned.append(args[i])
+            i += 1
+    if len(cleaned) != 1:
+        sys.exit(usage)
+    path = str(Path(cleaned[0]).resolve())
+
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(FAVORITES_LOCK, "w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        favs = load_favorites()
+        if set_val is None:
+            is_fav = path not in favs
+        else:
+            is_fav = bool(set_val)
+        if is_fav:
+            favs.add(path)
+        else:
+            favs.discard(path)
+        save_favorites(favs)
+    print(json.dumps({"path": path, "favorite": is_fav, "count": len(favs)}, ensure_ascii=False))
+
+
+def cmd_list(args):
+    private = "--private" in args
+    favs = load_favorites()
+    items = []
+    if private:
+        if "--static" not in args:
+            items += [(v, "live") for v in files_recursive(PRIVATE, VIDEO_EXT)]
+        if "--live" not in args:
+            items += [(i, "static") for i in files_recursive(PRIVATE, IMAGE_EXT)]
+    else:
+        if "--static" not in args:
+            items += [(v, "live") for v in files(DYNAMIC, VIDEO_EXT)]
+        if "--live" not in args:
+            items += [(i, "static") for i in files(STATIC, IMAGE_EXT)]
+
+    def build_entry(item):
+        p, kind = item
+        is_vid = (kind == "live")
+        resolved = str(Path(p).resolve())
+        return {
+            "path": p,
+            "name": Path(p).stem,
+            "kind": kind,
+            "thumb": thumbnail(p, is_video=is_vid),
+            "duration": video_duration(p) if is_vid else 0,
+            "size": os.path.getsize(p),
+            "favorite": (p in favs) or (resolved in favs),
+        }
+
+    workers = min(8, os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        out = list(pool.map(build_entry, items))
+
+    try:
+        current = next((cur for _, cur in screens() if cur), "")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        current = ""
+    print(json.dumps({
+        "target": get_target(),
+        "private": private,
+        "current": current,
+        "walls": out,
+    }))
+
+
+def kwrite(groups, key, value, file=LOCK_RC, sudo=()):
+    cmd = [*sudo, "kwriteconfig6", "--file", file]
+    for g in groups:
+        cmd += ["--group", g]
+    subprocess.run(cmd + ["--key", key, str(value).lower() if isinstance(value, bool) else str(value)],
+                   check=True)
+
+
+def save_lock_poster(path):
+    """Save an instant still frame for the lock screen's startup veil (no init flash)."""
+    poster = CACHE.parent / "lock-poster.jpg"
+    tmp = CACHE.parent / f".lock-poster.{os.getpid()}.jpg"
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        is_vid = plugin_for(path) == VIDEO_PLUGIN
+        cmds = (
+            [["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-q:v", "3", str(tmp)],
+             ["ffmpeg", "-v", "error", "-y", "-ss", "0", "-i", path, "-frames:v", "1", "-q:v", "3", str(tmp)]]
+            if is_vid else
+            [["ffmpeg", "-v", "error", "-y", "-i", path, "-frames:v", "1", "-q:v", "3", str(tmp)]]
+        )
+        for cmd in cmds:
+            r = subprocess.run(cmd, capture_output=True)
+            if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, poster)
+                return
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+def set_lock(path):
+    """kscreenlockerrc — read on every lock, so no reload needed."""
+    plugin = plugin_for(path)
+    kwrite(["Greeter"], "WallpaperPlugin", plugin)
+    settings = dict(wallpaper_settings(path))
+    if plugin == VIDEO_PLUGIN:
+        # Disable window-watching subprocesses (gdbus_get_signal.sh), 4K blur & audio on lockscreen
+        # so kscreenlocker_greet starts instantly and never lags or hangs.
+        settings.update({
+            "PauseMode": 3,                 # Never pause (no TasksModel/gdbus polling)
+            "BlurMode": 5,                  # Never blur (no 4K shader pass)
+            "MuteMode": 5,                  # Always muted (no PipeWire sink)
+            "CheckWindowsActiveScreen": False,
+        })
+    for k, v in settings.items():
+        kwrite(["Greeter", "Wallpaper", plugin, "General"], k, v)
+    save_lock_poster(path)
+
+
+# Root-owned copy of login/sencium-login-wallpaper, installed by install.sh
+# together with a polkit action that lets the logged-in user run it without a
+# password prompt.
+LOGIN_HELPER = "/usr/local/lib/sencium/sencium-login-wallpaper"
+
+
+def set_login(path):
+    """The login screen runs as its own user and its config is in /etc — the
+    helper does that part as root (see login/sencium-login-wallpaper)."""
+    if not os.access(LOGIN_HELPER, os.X_OK):
+        raise RuntimeError("login helper missing — run ./install.sh once")
+    try:
+        r = subprocess.run(["pkexec", LOGIN_HELPER, path], capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("timed out")
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "cancelled")
+
+
+def cmd_set(args):
+    usage = "usage: sencium-wallpaper set FILE [--target desktop|lock|both]"
+    target = None
+    if "--target" in args:
+        i = args.index("--target")
+        if i + 1 >= len(args) or args[i + 1] not in TARGETS:
+            sys.exit(usage)
+        target = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    # The single flags stay for scripts (install.sh sets the lock screen alone).
+    targets = {a for a in args if a in ("--desktop", "--lock", "--login")}
+    if not targets:
+        target = target or get_target()
+        targets = {"--desktop"} if target == "desktop" else {"--lock", "--login"}
+        if target == "both":
+            targets.add("--desktop")
+    paths = [a for a in args if not a.startswith("--")]
+    if len(paths) != 1 or not Path(paths[0]).is_file():
+        sys.exit(usage)
+    path = str(Path(paths[0]).resolve())
+    done = []
+    if "--desktop" in targets:
+        scr = screens()
+        if not scr:
+            sys.exit("plasmashell not reachable — is a Plasma session running?")
+        apply({idx: path for idx, _ in scr}, plugin_for(path))
+        STATE.mkdir(parents=True, exist_ok=True)
+        HISTORY.write_text("\n".join((load_history() + [path])[-HISTORY_MAX:]))
+        done.append("desktop")
+    if "--lock" in targets:
+        set_lock(path)
+        done.append("lock screen")
+    if "--login" in targets:
+        try:
+            set_login(path)
+            done.append("login screen")
+        except RuntimeError as e:
+            print(f"login screen not changed: {e}", file=sys.stderr)
+    print(f"{Path(path).name} → {', '.join(done) or 'nothing'}")
+
+
+def cmd_current():
+    try:
+        cur = next((c for _, c in screens() if c), "")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        cur = ""
+    if cur:
+        print(cur)
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["list"]:
+        return cmd_list(args[1:])
+    if args[:1] == ["set"]:
+        return cmd_set(args[1:])
+    if args[:1] == ["target"]:
+        return cmd_target(args[1:])
+    if args[:1] in (["favorite"], ["fav"]):
+        return cmd_favorite(args[1:])
+    if args[:1] == ["current"]:
+        return cmd_current()
+
     dry = "--dry-run" in args or "-n" in args
     wait = "--wait" in args
     keep = "--keep" in args
-
-    def files(folder, exts):
-        if not folder.is_dir():
-            return []
-        return sorted(str(p) for p in folder.iterdir()
-                      if p.is_file() and p.suffix.lower() in exts)
 
     pool, plugin = files(DYNAMIC, VIDEO_EXT), VIDEO_PLUGIN
     if not pool:
@@ -182,7 +531,10 @@ def main():
 
     history = load_history()
     playing = {cur for _, cur in scr}
-    if keep and len(playing) == 1 and playing <= set(pool):
+    # Anything from the repo counts — also an image or private wallpaper picked in the switcher.
+    known = (set(files(DYNAMIC, VIDEO_EXT)) | set(files(STATIC, IMAGE_EXT))
+             | set(files_recursive(PRIVATE, VIDEO_EXT | IMAGE_EXT)))
+    if keep and len(playing) == 1 and playing <= known:
         print(f"all {len(scr)} screens: keeping {Path(next(iter(playing))).name}")
         return
 

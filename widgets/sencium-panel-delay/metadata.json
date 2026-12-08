@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Category": "Utilities",
+        "Description": "Keeps an auto-hiding Plasma panel visible for a configurable delay after the pointer leaves it",
+        "Icon": "preferences-desktop-display",
+        "Id": "sencium-panel-delay",
+        "License": "MIT",
+        "Name": "Sencium Panel Auto-Hide Delay",
+        "Version": "1.0.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

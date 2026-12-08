@@ -62,3 +62,11 @@ bindings = [
 { key = "C", mods = "Control|Shift", mode = "Vi", action = "ClearSelection" },
 { key = "Key0", mods = "Control", action = "ResetFontSize" },
 ]
+
+# >>> sencium-theme >>>
+[colors.primary]
+background = "#101012"
+foreground = "#ffffff"
+[colors.cursor]
+cursor = "#f4f4f5"
+# <<< sencium-theme <<<

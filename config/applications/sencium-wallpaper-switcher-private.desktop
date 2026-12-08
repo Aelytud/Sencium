@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Switcher (Private)
+Exec=__SENCIUM_DIR__/bin/sencium-switcher wallpaper-private
+Icon=preferences-desktop-wallpaper
+Terminal=false
+StartupNotify=false
+X-KDE-StartupNotify=false
+NoDisplay=true
+X-KDE-Shortcuts=Meta+§;Meta+Shift+§;Meta+Alt+Shift+W

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- sencium: the wallpaper switcher may set the login screen's wallpaper
+     without a password prompt — but only for the logged-in local user, and
+     only through this one root-owned helper (see login/sencium-login-wallpaper). -->
+<policyconfig>
+  <vendor>sencium</vendor>
+  <action id="org.sencium.login-wallpaper">
+    <description>Set the login screen wallpaper</description>
+    <message>Changing the login screen wallpaper needs your password</message>
+    <icon_name>preferences-desktop-wallpaper</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/sencium/sencium-login-wallpaper</annotate>
+  </action>
+</policyconfig>

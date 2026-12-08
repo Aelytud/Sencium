@@ -1,0 +1,10 @@
+// Map hardware Copilot key (Shift+Super+F23 -> XF86Assistant) and KEY_ASSISTANT
+// to F23, because Qt6 does not yet have a Qt::Key for XKB_KEY_XF86Assistant.
+partial alphanumeric_keys
+xkb_symbols "copilot" {
+    replace key <FK23> {
+        type[Group1] = "PC_SHIFT_SUPER_LEVEL2",
+        symbols[Group1] = [ XF86TouchpadOff, F23 ]
+    };
+    replace key <I591> { [ F23 ] };
+};

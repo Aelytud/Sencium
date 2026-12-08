@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# sencium-login-wallpaper — set the login screen's wallpaper. Runs as root.
+#
+# Updates the Sencium Noir SDDM theme so picking any static or live wallpaper
+# in the switcher keeps login and lock in sync.
+#
+# Usage: pkexec /usr/local/lib/sencium/sencium-login-wallpaper /abs/path/file
+set -euo pipefail
+
+die() { echo "sencium-login-wallpaper: $*" >&2; exit 1; }
+
+[[ -n "${PKEXEC_UID:-}" ]] || die "run this through pkexec"
+user="$(id -nu "$PKEXEC_UID")" || die "unknown caller"
+(( $# == 1 )) || die "usage: sencium-login-wallpaper /absolute/path"
+src="$1"
+[[ "$src" == /* ]] || die "path must be absolute"
+
+name="$(basename -- "$src")"
+[[ "$name" != .* && "$name" =~ ^[^/\"\\[:cntrl:]]+$ ]] || die "unsupported file name: $name"
+case "${name,,}" in
+    *.mp4|*.webm|*.mkv|*.mov)         plugin="luisbocanegra.smart.video.wallpaper.reborn"; want="video/" ;;
+    *.jpg|*.jpeg|*.png|*.webp)        plugin="org.kde.image"; want="image/" ;;
+    *) die "not an image or video: $name" ;;
+esac
+
+tmp="$(mktemp /tmp/sencium-login-wp.XXXXXX)"
+trap 'rm -f "$tmp"' EXIT
+runuser -u "$user" -- head -c 1073741824 -- "$src" > "$tmp" || die "can't read $src"
+mime="$(file -b --mime-type -- "$tmp")"
+[[ "$mime" == "$want"* ]] || die "$name is $mime, not ${want%/}"
+
+# --- Sencium SDDM theme ---
+sddm_theme="/usr/share/sddm/themes/sencium"
+[[ -d "$sddm_theme" ]] || die "no login theme installed — run ./install.sh once"
+
+bg_dir="$sddm_theme/backgrounds"
+install -d -m 755 "$bg_dir"
+find "$bg_dir" -mindepth 1 -maxdepth 1 ! -name 'smoky.jpg' -delete
+install -m 644 "$tmp" "$bg_dir/$name"
+# Extract an instant poster frame for live video wallpapers so boot never flashes black.
+if [[ "$want" == "video/" ]] && command -v ffmpeg &>/dev/null; then
+    poster_tmp="$(mktemp /tmp/sencium-login-poster.XXXXXX.jpg)"
+    if ffmpeg -v error -y -ss 1 -i "$bg_dir/$name" -frames:v 1 -q:v 3 "$poster_tmp" 2>/dev/null \
+       || ffmpeg -v error -y -ss 0 -i "$bg_dir/$name" -frames:v 1 -q:v 3 "$poster_tmp" 2>/dev/null; then
+        install -m 644 "$poster_tmp" "$bg_dir/poster.jpg"
+    fi
+    rm -f "$poster_tmp"
+fi
+printf '[General]\nbackground=%s\n' "$name" > "$sddm_theme/theme.conf.user"
+chmod 644 "$sddm_theme/theme.conf.user"
+echo "login screen → $name"

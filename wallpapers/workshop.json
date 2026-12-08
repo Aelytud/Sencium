@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "2970331102",
+      "title": "雨 樱【 Rain Sakura 】- 4K",
+      "bucket": "dynamic",
+      "rating": "Everyone",
+      "loop": false,
+      "author": "liquid",
+      "resolution": "3840 x 2160",
+      "preview_url": "https://images.steamusercontent.com/ugc/2039610698676685265/A4EA5FBF9434F25FEEC0BD1B28E771A20E14DD2C/"
+    },
+    {
+      "id": "3850600693",
+      "title": "「江阔云低，断雁叫西风 · 锁暝 / Suoming」- 4K 60帧",
+      "bucket": "private",
+      "rating": "Everyone",
+      "loop": false,
+      "author": "sTh",
+      "resolution": "3840 x 2160",
+      "preview_url": "https://images.steamusercontent.com/ugc/15108661926660954485/EDA425F7C3A175EAF7151F4924A36DD83EE9EC79/"
+    }
+  ]
+}

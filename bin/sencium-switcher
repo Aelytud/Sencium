@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# sencium-switcher — atomic single-instance toggle launcher for Quickshell overlays.
+# Guarantees only one overlay is ever open, debounces key-bounce, never collides
+# with stale Quickshell IPC locks, and cleanly toggles closed on repeat hotkey.
+#
+# Usage: sencium-switcher wallpaper | wallpaper-private | workshop | theme | ai
+set -uo pipefail
+
+MODE="${1:-wallpaper}"
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+RT="${XDG_RUNTIME_DIR:-/tmp}"
+LOCK="$RT/sencium-switcher.lock"
+STATE="$RT/sencium-switcher.state"
+LOG="$RT/sencium-switcher.log"
+
+case "$MODE" in
+    wallpaper)
+        QML="$REPO/config/quickshell/wallpaper/shell.qml"
+        EXTRA_ENV=()
+        ;;
+    wallpaper-private)
+        QML="$REPO/config/quickshell/wallpaper/shell.qml"
+        EXTRA_ENV=(SENCIUM_WALLPAPER_PRIVATE=1)
+        ;;
+    workshop)
+        # Standalone desktop app — close any active overlay first, then launch/focus app.
+        QML=""
+        EXTRA_ENV=()
+        ;;
+    theme)
+        QML="$REPO/config/quickshell/theme/shell.qml"
+        EXTRA_ENV=()
+        ;;
+    ai)
+        QML="$REPO/config/quickshell/ai/shell.qml"
+        EXTRA_ENV=()
+        ;;
+    *)
+        echo "usage: sencium-switcher wallpaper|wallpaper-private|workshop|theme|ai" >&2
+        exit 1
+        ;;
+esac
+
+exec 9>"$LOCK"
+flock -x 9
+
+now_ms=$(date +%s%3N 2>/dev/null || echo 0)
+prev_pid=""
+prev_mode=""
+prev_ts=0
+if [[ -f "$STATE" ]]; then
+    read -r prev_pid prev_mode prev_ts < "$STATE" 2>/dev/null || true
+fi
+[[ "$prev_ts" =~ ^[0-9]+$ ]] || prev_ts=0
+
+# Collect every running sencium Quickshell overlay PID (state file + pgrep net).
+alive=0
+declare -a pids=()
+if [[ -n "$prev_pid" ]] && kill -0 "$prev_pid" 2>/dev/null; then
+    pids+=("$prev_pid")
+    alive=1
+fi
+while IFS= read -r p; do
+    if [[ -n "$p" && "$p" != "$prev_pid" ]]; then
+        pids+=("$p")
+        alive=1
+    fi
+done < <(pgrep -f "quickshell.*/config/quickshell/(wallpaper|theme|ai)/shell\.qml" 2>/dev/null || true)
+
+if (( alive )); then
+    # Wallpaper switcher stays open on repeat shortcut press (do nothing if already open).
+    if [[ "$prev_mode" == "$MODE" && ( "$MODE" == "wallpaper" || "$MODE" == "wallpaper-private" ) ]]; then
+        exit 0
+    fi
+
+    # Ignore accidental key-bounce within 220ms of opening the same overlay.
+    if [[ "$prev_mode" == "$MODE" ]] && (( now_ms > 0 && prev_ts > 0 && (now_ms - prev_ts) < 220 )); then
+        exit 0
+    fi
+
+    for p in "${pids[@]}"; do
+        kill -TERM "$p" 2>/dev/null || true
+    done
+    # Wait up to 350ms for clean Wayland layer-surface teardown.
+    for _ in 1 2 3 4 5 6 7 8 9; do
+        still=0
+        for p in "${pids[@]}"; do
+            kill -0 "$p" 2>/dev/null && still=1
+        done
+        (( still == 0 )) && break
+        sleep 0.04
+    done
+    for p in "${pids[@]}"; do
+        kill -KILL "$p" 2>/dev/null || true
+    done
+    rm -f "$STATE"
+
+    # Pressing the exact same hotkey while open toggles Theme/AI overlays closed.
+    if [[ "$prev_mode" == "$MODE" ]]; then
+        exit 0
+    fi
+    # Tiny pause so KWin finishes releasing exclusive layer-shell keyboard grab.
+    sleep 0.04
+else
+    rm -f "$STATE"
+fi
+
+if [[ "$MODE" == "workshop" ]]; then
+    "$REPO/bin/sencium-workshop" ui
+    exit 0
+fi
+
+# Launch fresh single instance WITHOUT --no-duplicate (our flock + PID teardown
+# guarantees uniqueness and avoids Quickshell's stale-IPC silent launch refusals).
+# Backgrounded `setsid` execs quickshell in-place, so $! is the exact PID immediately.
+env "${EXTRA_ENV[@]}" setsid quickshell -p "$QML" >"$LOG" 2>&1 9>&- < /dev/null &
+new_pid=$!
+printf '%s %s %s\n' "$new_pid" "$MODE" "$now_ms" > "$STATE"

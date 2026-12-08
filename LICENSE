@@ -26,11 +26,4 @@ Not covered by this:
   https://github.com/varlesh/volantes-cursors) and is shipped pre-rendered,
   because the AUR build fails without a D-Bus session.
 
-- themes/sddm/silent is a trimmed copy of SilentSDDM
-  (https://github.com/uiriansan/SilentSDDM, GPL-3.0-or-later, uiriansan) —
-  only the "default" preset, see README. Its own LICENSE file is included.
-  The bundled font Red Hat Display (fonts/) is licensed under the SIL
-  Open Font License 1.1 (see fonts/OFL.txt), Copyright The Red Hat
-  Project Authors.
-
 This project is not affiliated with Nothing Technology Limited.

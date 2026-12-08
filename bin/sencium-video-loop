@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# sencium-video-loop — turn a clip into a seamless loop.
+#
+# Video wallpapers loop forever, and most stock clips are 10–20 s long: at the
+# end the player jumps hard back to the first frame, which you notice every
+# few seconds. This bakes the seam away. The first FADE seconds are cut off
+# the front and blended over the last FADE seconds instead, so the last frame
+# runs straight into the first one:
+#
+#   source:  [ head 0..F ][ main F..L                         ]
+#   output:  [ main F..L-F            ][ main L-F..L × head 0..F ]
+#            ↑ starts at source time F    ↑ ends at source time F
+#
+# The result is FADE seconds shorter than the source, without audio, H.264
+# (plays everywhere, also on the login screen), up to 3840 px (4K) wide.
+#
+# Usage: sencium-video-loop SRC OUT [FADE seconds, default 1.5]
+set -euo pipefail
+
+src="$1"; out="$2"; fade="${3:-1.5}"
+len="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$src")"
+offset="$(awk -v l="$len" -v f="$fade" 'BEGIN { o = l - 2 * f; if (o <= 0) exit 1; printf "%.3f", o }')" \
+    || { echo "$src is too short for a ${fade}s crossfade" >&2; exit 1; }
+
+ffmpeg -nostdin -v error -y -i "$src" -filter_complex "
+    [0:v]scale='min(3840,iw)':-2,split[a][b];
+    [a]trim=start=$fade,setpts=PTS-STARTPTS[main];
+    [b]trim=end=$fade,setpts=PTS-STARTPTS[head];
+    [main][head]xfade=transition=fade:duration=$fade:offset=$offset,format=yuv420p[v]" \
+    -map '[v]' -an -c:v libx264 -crf 20 -preset medium -movflags +faststart "$out"

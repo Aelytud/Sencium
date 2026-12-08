@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Sencium"
+            }
+        ],
+        "Description": "Sencium Noir Global Theme — calm centered clock idle lock screen with architectural OLED password ribbon matching SDDM.",
+        "Id": "sencium.noir.desktop",
+        "License": "MIT",
+        "Name": "Sencium Noir",
+        "Version": "1.0.0"
+    }
+}

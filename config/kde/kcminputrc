@@ -3,17 +3,34 @@ NumLock=0
 
 [Libinput][10248][262][ASUF1205:00 2808:0106 Mouse]
 PointerAccelerationProfile=1
+ScrollFactor=0.35
 
 [Libinput][10248][262][ASUF1205:00 2808:0106 Touchpad]
 NaturalScroll=true
 PointerAccelerationProfile=1
+ScrollFactor=0.35
+
+[Libinput][1267][13037][ELAN012A:00 04F3:32ED Mouse]
+PointerAccelerationProfile=1
+ScrollFactor=0.35
+
+[Libinput][1267][13037][ELAN012A:00 04F3:32ED Touchpad]
+NaturalScroll=true
+PointerAccelerationProfile=1
+ScrollFactor=0.35
+
+[Libinput][1267][17448][ELAN2514:00 04F3:4428 Mouse]
+PointerAccelerationProfile=1
+ScrollFactor=0.35
 
 [Libinput][2][7][SynPS/2 Synaptics TouchPad]
 NaturalScroll=true
+ScrollFactor=0.35
 
 [Libinput][20812][34897][c̪USB Keyboardȉ USB Keyboardȉ Mouse]
 PointerAcceleration=-0.940
 PointerAccelerationProfile=1
+ScrollFactor=0.35
 
 [Libinput][2821][6582][ASUSTek Computer Inc. N-KEY Device]
 PointerAccelerationProfile=1
@@ -23,6 +40,7 @@ PointerAccelerationProfile=1
 
 [Libinput][7805][11820][ROCCAT ROCCAT Kone Aimo 16K Mouse]
 PointerAccelerationProfile=1
+ScrollFactor=0.35
 
 [Mouse]
 cursorTheme=volantes_light_cursors

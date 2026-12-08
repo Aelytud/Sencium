@@ -52,6 +52,13 @@ wallpaperplugin=org.kde.image
 immutability=1
 plugin=org.kde.plasma.panelspacer
 
+[Containments][46][Applets][165]
+immutability=1
+plugin=sencium-panel-delay
+
+[Containments][46][Applets][165][Configuration][General]
+delaySeconds=10
+
 [Containments][46][Applets][135]
 activityId=
 formfactor=0
@@ -141,11 +148,27 @@ plugin=plasmusic-toolbar
 
 [Containments][46][Applets][155][Configuration]
 popupHeight=400
-popupWidth=560
+popupWidth=520
 
 [Containments][46][Applets][155][Configuration][ConfigDialog]
 DialogHeight=630
 DialogWidth=810
+
+[Containments][46][Applets][155][Configuration][General]
+albumCoverRadius=4
+colorsFromAlbumCover=false
+fallbackToIconWhenArtNotAvailable=true
+iconInPanel=true
+maxSongWidthInPanel=180
+mediaProgressInPanel=true
+panelBackgroundRadius=4
+playPauseControlInPanel=true
+showWhenNoMedia=false
+skipBackwardControlInPanel=false
+skipForwardControlInPanel=true
+songTextInPanel=true
+textScrollingEnabled=true
+useAlbumCoverAsPanelIcon=true
 
 [Containments][46][Applets][158]
 immutability=1
@@ -156,6 +179,8 @@ popupHeight=451
 popupWidth=560
 
 [Containments][46][Applets][158][Configuration][Appearance]
+customDateFormat=dd.MM.yyyy
+dateFormat=custom
 use24hFormat=2
 
 [Containments][46][Applets][158][Configuration][ConfigDialog]
@@ -167,16 +192,21 @@ immutability=1
 plugin=org.kde.plasma.kickoff
 
 [Containments][46][Applets][47][Configuration]
-popupHeight=509
-popupWidth=685
+popupHeight=540
+popupWidth=680
 
 [Containments][46][Applets][47][Configuration][ConfigDialog]
 DialogHeight=630
 DialogWidth=810
 
 [Containments][46][Applets][47][Configuration][General]
+alphaSort=true
+applicationsDisplay=1
+compactMode=true
+favoritesDisplay=0
 favoritesPortedToKAstats=true
 icon=__SENCIUM_DIR__/icons/start-here-cachyos.svg
+showActionButtonCaptions=false
 systemFavorites=suspend\\,hibernate\\,reboot\\,shutdown
 
 [Containments][46][Applets][49]
@@ -191,7 +221,7 @@ DialogWidth=810
 launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:dev.zed.Zed.desktop,applications:bitwarden.desktop,applications:steam.desktop,applications:discord.desktop,applications:helium.desktop,applications:spotify.desktop
 
 [Containments][46][General]
-AppletOrder=47;49;134;155;153;135;158
+AppletOrder=47;49;134;155;165;153;135;158
 
 [ScreenMapping]
 itemsOnDisabledScreens=

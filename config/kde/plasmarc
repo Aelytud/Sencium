@@ -1,5 +1,2 @@
 [Theme]
-name=default
-
-[Wallpapers]
-usersWallpapers=__SENCIUM_DIR__/wallpapers/cherry-swamp.png,__SENCIUM_DIR__/wallpapers/crashed-spaceship-dark.jpeg,__SENCIUM_DIR__/wallpapers/meshscape.jpeg,__SENCIUM_DIR__/wallpapers/sky-blossom.png
+name=SenciumGlass

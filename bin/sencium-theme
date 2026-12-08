@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""sencium-theme — complete desktop theme backend for Meta+Shift+T.
+
+Supports full end-to-end Sencium theme presets (Plasma colours, icons, cursors,
+window decoration, Alacritty terminal, Micro editor, Sencium AI accent state,
+and optional matching wallpaper) plus individual component tabs with real
+extracted icon and Xcursor PNG previews.
+
+Usage: sencium-theme list
+       sencium-theme apply-preset ID [--with-wallpaper]
+       sencium-theme set color|icon|cursor|decor VALUE
+"""
+
+import configparser
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+HOME = Path.home()
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "sencium"
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "sencium"
+THEME_STATE = STATE / "theme.json"
+
+PRESETS = [
+    {
+        "id": "blackglass",
+        "name": "Black Glass",
+        "tagline": "OLED Charcoal Monochrome",
+        "colorScheme": "BlackGlass",
+        "iconTheme": "Tela-black",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-mocha",
+        "wallpaper": "wallpapers/Dynamic/rain-on-glass.mp4",
+        "fallbackWallpaper": "wallpapers/Static/crashed-spaceship-dark.jpeg",
+        "light": False,
+        "colors": {"bg": "#101012", "view": "#1a1a1e", "surface": "#28282e", "accent": "#f4f4f5", "fg": "#ffffff"},
+    },
+    {
+        "id": "nothing-red",
+        "name": "Nothing Red",
+        "tagline": "Pitch-Black OLED & Crimson",
+        "colorScheme": "NothingRed",
+        "iconTheme": "Tela-red",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-mocha",
+        "wallpaper": "wallpapers/Dynamic/blood-red-moon.mp4",
+        "fallbackWallpaper": "wallpapers/Static/Evangelion.png",
+        "light": False,
+        "colors": {"bg": "#0a0a0c", "view": "#121215", "surface": "#1c1c21", "accent": "#d71921", "fg": "#f5f5f7"},
+    },
+    {
+        "id": "magma-ember",
+        "name": "Magma Ember",
+        "tagline": "Obsidian & Magma Orange",
+        "colorScheme": "MagmaEmber",
+        "iconTheme": "Tela-orange",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-mocha",
+        "wallpaper": "wallpapers/Dynamic/heart-of-the-singularity.mp4",
+        "fallbackWallpaper": "wallpapers/Static/LostattackWächter.png",
+        "light": False,
+        "colors": {"bg": "#100c0a", "view": "#18120f", "surface": "#261c17", "accent": "#ff6a1a", "fg": "#f8efe8"},
+    },
+    {
+        "id": "tokyo-night",
+        "name": "Tokyo Night",
+        "tagline": "Midnight Indigo & Electric Blue",
+        "colorScheme": "TokyoNight",
+        "iconTheme": "Tela-blue",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-macchiato",
+        "wallpaper": "wallpapers/Dynamic/tokyo-midnight-rain.mp4",
+        "fallbackWallpaper": "wallpapers/Static/Night_City.png",
+        "light": False,
+        "colors": {"bg": "#16161e", "view": "#1a1b26", "surface": "#24283b", "accent": "#7aa2f7", "fg": "#c0caf5"},
+    },
+    {
+        "id": "catppuccin-mocha",
+        "name": "Catppuccin Mocha",
+        "tagline": "Warm Espresso & Lavender",
+        "colorScheme": "CatppuccinMocha",
+        "iconTheme": "Tela-dracula",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-mocha",
+        "wallpaper": "wallpapers/Dynamic/cyberpunk-tokyo-city.mp4",
+        "fallbackWallpaper": "wallpapers/Static/Dreamy-Aesthetic-Home-Under-Moonlight.png",
+        "light": False,
+        "colors": {"bg": "#181825", "view": "#1e1e2e", "surface": "#313244", "accent": "#cba6f7", "fg": "#cdd6f4"},
+    },
+    {
+        "id": "everforest",
+        "name": "Everforest Dark",
+        "tagline": "Pine Charcoal & Sage Moss",
+        "colorScheme": "EverforestDark",
+        "iconTheme": "Tela-green",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-frappe",
+        "wallpaper": "wallpapers/Static/Resthouse.png",
+        "fallbackWallpaper": "wallpapers/Static/Lowpoly_Street.png",
+        "light": False,
+        "colors": {"bg": "#1e2326", "view": "#272e33", "surface": "#2e383c", "accent": "#a7c080", "fg": "#d3c6aa"},
+    },
+    {
+        "id": "mulberry",
+        "name": "Mulberry",
+        "tagline": "Deep Plum Velvet & MoeDark",
+        "colorScheme": "Mulberry",
+        "iconTheme": "Tela-purple",
+        "cursorTheme": "volantes_light_cursors",
+        "decor": "aurorae:MoeDark",
+        "microScheme": "catppuccin-mocha",
+        "wallpaper": "wallpapers/Dynamic/neon-fog.mp4",
+        "fallbackWallpaper": "wallpapers/Static/sky-blossom.png",
+        "light": False,
+        "colors": {"bg": "#1a131c", "view": "#231a26", "surface": "#322437", "accent": "#c97ca6", "fg": "#f2e9f0"},
+    },
+    {
+        "id": "paper-light",
+        "name": "Paper Light",
+        "tagline": "Minimalist Daylight & Carbon Ink",
+        "colorScheme": "PaperLight",
+        "iconTheme": "Tela-black-light",
+        "cursorTheme": "capitaine-cursors",
+        "decor": "breeze",
+        "microScheme": "catppuccin-latte",
+        "wallpaper": "wallpapers/Static/Pstel-Window.png",
+        "fallbackWallpaper": "wallpapers/Static/Classroom.png",
+        "light": True,
+        "colors": {"bg": "#f4f4f1", "view": "#ffffff", "surface": "#e4e4de", "accent": "#18181b", "fg": "#18181b"},
+    },
+]
+
+ICON_ACCENTS = {
+    "black": "#d4d4d8", "dark": "#a1a1aa", "grey": "#9ca3af", "light": "#f4f4f5",
+    "red": "#ef4444", "orange": "#fb923c", "yellow": "#facc15", "green": "#4ade80",
+    "manjaro": "#2dd4bf", "blue": "#60a5fa", "nord": "#88c0d0", "purple": "#c084fc",
+    "dracula": "#bd93f9", "pink": "#f472b6", "brown": "#a16207",
+}
+
+
+def rgb_to_hex(val, fallback="#202024"):
+    try:
+        parts = [int(x.strip()) for x in val.split(",")[:3]]
+        if len(parts) == 3:
+            return "#{:02x}{:02x}{:02x}".format(*[max(0, min(255, c)) for c in parts])
+    except Exception:
+        pass
+    return fallback
+
+
+def write_png_rgba(path, width, height, rgba_bytes):
+    """Minimal pure-Python RGBA PNG writer (zero external deps)."""
+    def chunk(tag, data):
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+    raw = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw.append(0)
+        raw.extend(rgba_bytes[y * stride:(y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def extract_cursor_png(theme_dir):
+    """Extract the real largest arrow cursor frame from an Xcursor file to a cached PNG."""
+    out_dir = CACHE / "cursor-previews"
+    out_png = out_dir / f"{theme_dir.name}.png"
+    if out_png.is_file() and out_png.stat().st_size > 0:
+        return str(out_png)
+
+    cursor_file = None
+    for cand in ("left_ptr", "default", "arrow", "top_left_arrow"):
+        p = theme_dir / "cursors" / cand
+        if p.is_file():
+            cursor_file = p
+            break
+    if not cursor_file:
+        # Take any regular file inside cursors/
+        cdir = theme_dir / "cursors"
+        if cdir.is_dir():
+            for p in sorted(cdir.iterdir()):
+                if p.is_file():
+                    cursor_file = p
+                    break
+    if not cursor_file:
+        return ""
+
+    try:
+        data = cursor_file.read_bytes()
+        if len(data) < 16 or data[:4] != b"Xcur":
+            return ""
+        header_len, _ver, ntoc = struct.unpack_from("<III", data, 4)
+        best = None
+        off = header_len
+        for _ in range(ntoc):
+            if off + 12 > len(data):
+                break
+            ctype, subtype, pos = struct.unpack_from("<III", data, off)
+            off += 12
+            if ctype == 0xFFFD0002:  # XCURSOR_IMAGE_TYPE
+                if best is None or subtype > best[0]:
+                    best = (subtype, pos)
+        if not best:
+            return ""
+        _, pos = best
+        if pos + 36 > len(data):
+            return ""
+        _chdr, _ct, _st, _cv, w, h, _xh, _yh, _delay = struct.unpack_from("<IIIIIIIII", data, pos)
+        pix_off = pos + 36
+        if w <= 0 or h <= 0 or w > 256 or h > 256 or pix_off + w * h * 4 > len(data):
+            return ""
+        # Xcursor stores premultiplied ARGB in little-endian (B, G, R, A byte order)
+        rgba = bytearray(w * h * 4)
+        for i in range(w * h):
+            b, g, r, a = data[pix_off + i * 4:pix_off + i * 4 + 4]
+            if a > 0 and a < 255:
+                r = min(255, (r * 255) // a)
+                g = min(255, (g * 255) // a)
+                b = min(255, (b * 255) // a)
+            rgba[i * 4:i * 4 + 4] = bytes((r, g, b, a))
+        write_png_rgba(out_png, w, h, rgba)
+        return str(out_png)
+    except Exception:
+        return ""
+
+
+def find_sample_icons(theme_dir):
+    """Find 3 real SVG/PNG icons reliably across Tela, Breeze, Adwaita, etc."""
+    buckets = [
+        ("folder.svg", "default-folder.svg", "inode-directory.svg", "folder-blue.svg", "folder-black.svg", "user-home.svg", "folder.png"),
+        ("utilities-terminal.svg", "konsole.svg", "alacritty.svg", "org.kde.konsole.svg", "terminal.svg", "utilities-terminal.png"),
+        ("system-file-manager.svg", "org.kde.dolphin.svg", "dolphin.svg", "firefox.svg", "web-browser.svg", "preferences-system.svg", "system-file-manager.png"),
+    ]
+    preferred_roots = [
+        "scalable/places", "scalable/apps", "places/scalable", "apps/scalable",
+        "places/64", "apps/64", "places/48", "apps/48", "places/32", "apps/32",
+        "64x64/places", "64x64/apps", "48x48/places", "48x48/apps", "32x32/places", "32x32/apps",
+        "64/places", "64/apps", "48/places", "48/apps", "32/places", "32/apps",
+        "symbolic/places", "symbolic/apps",
+    ]
+
+    def search_in(tdir):
+        found = []
+        for names in buckets:
+            hit = None
+            for rel in preferred_roots:
+                b = tdir / rel
+                if not b.is_dir():
+                    continue
+                for n in names:
+                    p = b / n
+                    if p.is_file():
+                        hit = str(p)
+                        break
+                if hit:
+                    break
+            if hit and hit not in found:
+                found.append(hit)
+        # Fallback: pick first 3 scalable/48 SVGs if still short
+        if len(found) < 3:
+            for rel in preferred_roots:
+                b = tdir / rel
+                if not b.is_dir():
+                    continue
+                for p in sorted(b.iterdir()):
+                    if p.is_file() and p.suffix in (".svg", ".png") and str(p) not in found:
+                        found.append(str(p))
+                        if len(found) >= 3:
+                            break
+                if len(found) >= 3:
+                    break
+        return found
+
+    icons = search_in(theme_dir)
+    # Follow Inherits= if theme only overrides a subset (e.g. Tela-*-light/dark)
+    if len(icons) < 3:
+        idx = theme_dir / "index.theme"
+        if idx.is_file():
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                cp.read(idx, encoding="utf-8")
+                inherits = [x.strip() for x in cp.get("Icon Theme", "Inherits", fallback="").split(",") if x.strip()]
+                for parent_name in inherits:
+                    for base in (HOME / ".local/share/icons", Path("/usr/share/icons")):
+                        pd = base / parent_name
+                        if pd.is_dir():
+                            for p in search_in(pd):
+                                if p not in icons:
+                                    icons.append(p)
+                                    if len(icons) >= 3:
+                                        break
+                        if len(icons) >= 3:
+                            break
+                    if len(icons) >= 3:
+                        break
+            except Exception:
+                pass
+    return icons[:3]
+
+
+def cached_wall_thumb(rel_path, fallback_rel=""):
+    """Return cached 520px JPEG thumb path for a preset's wallpaper if available."""
+    for rel in (rel_path, fallback_rel):
+        if not rel:
+            continue
+        p = REPO / rel
+        if not p.is_file():
+            continue
+        st = os.stat(p)
+        key = hashlib.sha1(f"v2:{p}:{st.st_mtime_ns}".encode()).hexdigest()
+        thumb = CACHE / "thumbs" / f"{key}.jpg"
+        if thumb.is_file():
+            return str(thumb)
+        if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+            return str(p)
+    return ""
+
+
+def parse_color_scheme(path):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(path, encoding="utf-8")
+    except Exception:
+        return None
+    name = cp.get("General", "Name", fallback=path.stem)
+    bg = rgb_to_hex(cp.get("Colors:Window", "BackgroundNormal", fallback=""), "#18181b")
+    view = rgb_to_hex(cp.get("Colors:View", "BackgroundNormal", fallback=""), "#222226")
+    surface = rgb_to_hex(cp.get("Colors:Button", "BackgroundNormal", fallback=""), "#303036")
+    accent = rgb_to_hex(
+        cp.get("Colors:Selection", "BackgroundNormal", fallback="")
+        or cp.get("Colors:Window", "DecorationFocus", fallback=""),
+        "#7aa2f7",
+    )
+    fg = rgb_to_hex(cp.get("Colors:Window", "ForegroundNormal", fallback=""), "#f4f4f5")
+    return {
+        "id": path.stem,
+        "name": name,
+        "path": str(path),
+        "colors": {"bg": bg, "view": view, "surface": surface, "accent": accent, "fg": fg},
+    }
+
+
+def list_color_schemes():
+    seen = {}
+    for d in (REPO / "themes/color-schemes", HOME / ".local/share/color-schemes", Path("/usr/share/color-schemes")):
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.colors")):
+            if p.stem in seen:
+                continue
+            parsed = parse_color_scheme(p)
+            if parsed:
+                seen[p.stem] = parsed
+    repo_ids = [p["colorScheme"] for p in PRESETS]
+    return sorted(seen.values(), key=lambda x: (repo_ids.index(x["id"]) if x["id"] in repo_ids else 999, x["name"].lower()))
+
+
+def list_icon_themes():
+    seen = {}
+    for base in (HOME / ".local/share/icons", Path("/usr/share/icons")):
+        if not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if not d.is_dir() or d.name in seen or d.name in ("default", "hicolor", "locolor"):
+                continue
+            idx = d / "index.theme"
+            if not idx.is_file():
+                continue
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                cp.read(idx, encoding="utf-8")
+            except Exception:
+                continue
+            if not cp.has_option("Icon Theme", "Directories"):
+                continue
+            if cp.getboolean("Icon Theme", "Hidden", fallback=False):
+                continue
+            label = cp.get("Icon Theme", "Name", fallback=d.name)
+            low = d.name.lower()
+            accent = "#d4d4d8"
+            for k, col in ICON_ACCENTS.items():
+                if k in low:
+                    accent = col
+                    break
+            samples = find_sample_icons(d)
+            if not samples:
+                continue
+            seen[d.name] = {
+                "id": d.name,
+                "name": label,
+                "accent": accent,
+                "samples": samples,
+                "dark": "dark" in low or "black" in low or "dracula" in low,
+            }
+    return sorted(seen.values(), key=lambda x: (0 if x["id"].startswith("Tela") else 1, x["name"].lower()))
+
+
+def list_cursor_themes():
+    seen = {}
+    for base in (HOME / ".icons", HOME / ".local/share/icons", Path("/usr/share/icons")):
+        if not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if not d.is_dir() or d.name in seen or not (d / "cursors").is_dir():
+                continue
+            label = d.name
+            for f in (d / "index.theme", d / "cursor.theme"):
+                if f.is_file():
+                    cp = configparser.ConfigParser(interpolation=None, strict=False)
+                    try:
+                        cp.read(f, encoding="utf-8")
+                        label = cp.get("Icon Theme", "Name", fallback=label)
+                        break
+                    except Exception:
+                        pass
+            seen[d.name] = {
+                "id": d.name,
+                "name": label,
+                "preview": extract_cursor_png(d),
+            }
+    return sorted(seen.values(), key=lambda x: x["name"].lower())
+
+
+def list_decors():
+    out = [
+        {"id": "breeze", "name": "Breeze", "tagline": "Native Plasma 6 window chrome",
+         "library": "org.kde.breeze", "theme": "", "buttons": []},
+    ]
+    for base in (HOME / ".local/share/aurorae/themes", REPO / "themes/aurorae", Path("/usr/share/aurorae/themes")):
+        if not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if not d.is_dir():
+                continue
+            did = f"aurorae:{d.name}"
+            if any(x["id"] == did for x in out):
+                continue
+            btns = [str(d / b) for b in ("minimize.svg", "maximize.svg", "close.svg") if (d / b).is_file()]
+            out.append({
+                "id": did,
+                "name": d.name,
+                "tagline": "Aurorae custom window chrome",
+                "library": "org.kde.kwin.aurorae",
+                "theme": f"__aurorae__svg__{d.name}",
+                "buttons": btns,
+            })
+    return out
+
+
+def kwrite(file, groups, key, value):
+    cmd = ["kwriteconfig6", "--file", file]
+    for g in groups:
+        cmd += ["--group", g]
+    cmd += ["--key", key, value]
+    subprocess.run(cmd, check=False)
+
+
+def read_ini_key(path, group, key, default=""):
+    """Fast pure-Python KDE INI reader (~0.1ms vs subprocess kreadconfig6)."""
+    try:
+        in_group = False
+        header = f"[{group}]"
+        for raw in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_group = (line == header)
+                continue
+            if in_group and "=" in line:
+                k, _, v = line.partition("=")
+                if k.strip() == key:
+                    return v.strip() or default
+    except OSError:
+        pass
+    return default
+
+
+def current_state():
+    cfg = HOME / ".config"
+    lib = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "library", "org.kde.breeze")
+    theme = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "theme", "")
+    decor = "breeze"
+    if lib == "org.kde.kwin.aurorae" and theme.startswith("__aurorae__svg__"):
+        decor = "aurorae:" + theme.removeprefix("__aurorae__svg__")
+    return {
+        "colorScheme": read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "BlackGlass"),
+        "iconTheme": read_ini_key(cfg / "kdeglobals", "Icons", "Theme", "Tela-black"),
+        "cursorTheme": read_ini_key(cfg / "kcminputrc", "Mouse", "cursorTheme", "volantes_light_cursors"),
+        "decor": decor,
+    }
+
+
+def is_light_hex(hex_color):
+    h = (hex_color or "").lstrip("#")
+    if len(h) != 6:
+        return False
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 145
+    except ValueError:
+        return False
+
+
+def save_theme_state(preset_or_colors):
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        THEME_STATE.write_text(json.dumps(preset_or_colors, indent=2) + "\n")
+    except OSError:
+        pass
+
+
+def ensure_local_color_scheme(scheme_id):
+    src = REPO / "themes/color-schemes" / f"{scheme_id}.colors"
+    dst = HOME / ".local/share/color-schemes" / f"{scheme_id}.colors"
+    try:
+        if src.is_file() and (not dst.exists() or src.read_bytes() != dst.read_bytes()):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    except OSError:
+        pass
+
+
+def find_color_scheme(scheme_id):
+    for d in (REPO / "themes/color-schemes", HOME / ".local/share/color-schemes", Path("/usr/share/color-schemes")):
+        p = d / f"{scheme_id}.colors"
+        if p.is_file():
+            return parse_color_scheme(p)
+    return None
+
+
+def apply_color(scheme_id):
+    ensure_local_color_scheme(scheme_id)
+    r = subprocess.run(["plasma-apply-colorscheme", scheme_id], capture_output=True, text=True)
+    if r.returncode != 0:
+        p = HOME / ".local/share/color-schemes" / f"{scheme_id}.colors"
+        if p.is_file():
+            subprocess.run(["plasma-apply-colorscheme", str(p)], capture_output=True)
+    # Persist parsed palette (including light flag) for Sencium AI window & overlays
+    cs = find_color_scheme(scheme_id)
+    if cs:
+        save_theme_state({
+            "id": cs["id"],
+            "name": cs["name"],
+            "light": is_light_hex(cs["colors"].get("bg", "")),
+            **cs["colors"],
+        })
+
+
+def apply_icon(icon_id):
+    changer = Path("/usr/lib/plasma-changeicons")
+    if changer.is_file():
+        subprocess.run([str(changer), icon_id], capture_output=True)
+    else:
+        kwrite("kdeglobals", ["Icons"], "Theme", icon_id)
+
+
+def apply_cursor(cursor_id):
+    subprocess.run(["plasma-apply-cursortheme", cursor_id], capture_output=True)
+
+
+def apply_decor(decor_id):
+    if decor_id == "breeze":
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "library", "org.kde.breeze")
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "theme", "")
+    elif decor_id.startswith("aurorae:"):
+        name = decor_id.split(":", 1)[1]
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "library", "org.kde.kwin.aurorae")
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "theme", f"__aurorae__svg__{name}")
+    subprocess.run(
+        ["gdbus", "call", "--session", "--dest", "org.kde.KWin",
+         "--object-path", "/KWin", "--method", "org.kde.KWin.reconfigure"],
+        capture_output=True,
+    )
+
+
+def sync_alacritty(colors):
+    cfg = REPO / "config/alacritty/alacritty.toml"
+    if not cfg.is_file():
+        return
+    txt = cfg.read_text(encoding="utf-8")
+    block = (
+        "\n# >>> sencium-theme >>>\n"
+        "[colors.primary]\n"
+        f'background = "{colors["bg"]}"\n'
+        f'foreground = "{colors["fg"]}"\n'
+        "[colors.cursor]\n"
+        f'cursor = "{colors["accent"]}"\n'
+        "# <<< sencium-theme <<<\n"
+    )
+    pattern = re.compile(r"\n?# >>> sencium-theme >>>.*?# <<< sencium-theme <<<\n?", re.S)
+    if pattern.search(txt):
+        new_txt = pattern.sub(block, txt)
+    else:
+        new_txt = txt.rstrip() + "\n" + block
+    try:
+        cfg.write_text(new_txt, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def sync_micro(scheme_name):
+    cfg = REPO / "config/micro/settings.json"
+    if not cfg.is_file() or not scheme_name:
+        return
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        data["colorscheme"] = scheme_name
+        cfg.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def cmd_list():
+    repo_cs = REPO / "themes/color-schemes"
+    if repo_cs.is_dir():
+        for p in repo_cs.glob("*.colors"):
+            ensure_local_color_scheme(p.stem)
+    icons = list_icon_themes()
+    icon_map = {x["id"]: x["samples"] for x in icons}
+    enriched_presets = []
+    for p in PRESETS:
+        ep = dict(p)
+        ep["wallThumb"] = cached_wall_thumb(p.get("wallpaper", ""), p.get("fallbackWallpaper", ""))
+        ep["iconSamples"] = icon_map.get(p["iconTheme"], [])
+        enriched_presets.append(ep)
+    print(json.dumps({
+        "current": current_state(),
+        "presets": enriched_presets,
+        "colors": list_color_schemes(),
+        "icons": icons,
+        "cursors": list_cursor_themes(),
+        "decors": list_decors(),
+    }))
+
+
+def cmd_apply_preset(args):
+    with_wp = "--with-wallpaper" in args
+    ids = [a for a in args if not a.startswith("--")]
+    if len(ids) != 1:
+        sys.exit("usage: sencium-theme apply-preset ID [--with-wallpaper]")
+    p = next((x for x in PRESETS if x["id"] == ids[0]), None)
+    if not p:
+        sys.exit(f"unknown preset: {ids[0]}")
+
+    apply_color(p["colorScheme"])
+    if p.get("iconTheme"):
+        apply_icon(p["iconTheme"])
+    if p.get("cursorTheme"):
+        apply_cursor(p["cursorTheme"])
+    if p.get("decor"):
+        apply_decor(p["decor"])
+    sync_alacritty(p["colors"])
+    sync_micro(p.get("microScheme", ""))
+    save_theme_state({"id": p["id"], "name": p["name"], "light": p.get("light", False), **p["colors"]})
+
+    if with_wp:
+        wp_tool = REPO / "bin/sencium-wallpaper"
+        for rel in (p.get("wallpaper", ""), p.get("fallbackWallpaper", "")):
+            if rel and (REPO / rel).is_file() and wp_tool.is_file():
+                subprocess.Popen([str(wp_tool), "set", str(REPO / rel), "--target", "desktop"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                break
+    print(f"preset → {p['name']}")
+
+
+def cmd_set(args):
+    if len(args) != 2:
+        sys.exit("usage: sencium-theme set color|icon|cursor|decor VALUE")
+    kind, val = args
+    if kind == "color":
+        apply_color(val)
+    elif kind == "icon":
+        apply_icon(val)
+    elif kind == "cursor":
+        apply_cursor(val)
+    elif kind == "decor":
+        apply_decor(val)
+    else:
+        sys.exit(f"unknown kind: {kind}")
+    print(f"{kind} → {val}")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "list":
+        return cmd_list()
+    if args[0] == "apply-preset":
+        return cmd_apply_preset(args[1:])
+    if args[0] == "set":
+        return cmd_set(args[1:])
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

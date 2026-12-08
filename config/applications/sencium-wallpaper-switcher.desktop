@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Switcher
+GenericName=Choose Wallpaper
+Comment=Pick a live or static wallpaper for desktop, lock and login screen
+Exec=__SENCIUM_DIR__/bin/sencium-switcher wallpaper
+Icon=preferences-desktop-wallpaper
+Terminal=false
+StartupNotify=false
+X-KDE-StartupNotify=false
+Categories=Utility;
+Keywords=wallpaper;wp;background;switcher;lock;login;
+X-KDE-Shortcuts=Meta+Shift+W

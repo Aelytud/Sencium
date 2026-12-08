@@ -299,3 +299,15 @@ show-on-mouse-pos=Meta+V,Meta+V,Show Clipboard Items at Mouse Position
 switch to next activity=none,none,Switch to Next Activity
 switch to previous activity=none,none,Switch to Previous Activity
 toggle do not disturb=none,none,Toggle do not disturb
+
+[services][sencium-wallpaper-switcher.desktop]
+_launch=Meta+Shift+W
+
+[services][sencium-wallpaper-switcher-private.desktop]
+_launch=Meta+§\tMeta+Shift+§\tMeta+Alt+Shift+W
+
+[services][sencium-theme-switcher.desktop]
+_launch=Meta+Shift+T
+
+[services][sencium-ai-ask.desktop]
+_launch=F23\tMeta+Shift+F23
