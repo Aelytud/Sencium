@@ -32,7 +32,7 @@ void main() {
     vec2 f = fract(q) - 0.5;
 
     float order = (id.x / COLS + id.y / ROWS) * 0.5;
-    float t = clamp((p - order * 0.55 - hash(id) * 0.08) / 0.4, 0.0, 1.0);
+    float t = clamp((p - order * 0.45 - hash(id) * 0.08) / 0.4, 0.0, 1.0);
     float sx = sin(t * 1.5707963);              // tile width while it turns
 
     // A little perspective: the far edge shrinks while the tile turns

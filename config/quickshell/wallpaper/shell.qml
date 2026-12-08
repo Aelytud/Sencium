@@ -57,7 +57,7 @@ ShellRoot {
 
     // Apply animations (shaders/*.frag). Each apply picks one at random, never
     // the one used last time; the last one is remembered across launches.
-    readonly property var applyAnimations: ["slantreveal", "tiles", "scan", "shards", "flip", "slide", "cascade"]
+    readonly property var applyAnimations: ["slantreveal", "tiles", "shards", "flip", "slide", "cascade"]
     property string applyAnimation: "slantreveal"
     readonly property string lastAnimFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
                                            + "/sencium/last-apply-animation"
@@ -300,12 +300,15 @@ ShellRoot {
         privateListProc.running = true
     }
 
-    // Apply: the tile expands to full screen and crossfades into the wallpaper
+    // Apply. Lock and login change right away; the desktop only once the
+    // reveal covers the whole screen, so until then the parts not yet revealed
+    // still show the old wallpaper underneath.
     function apply(path) {
         if (!path || closing || applying) return
         const wall = shown.find(w => w.path === path) || selectedWall
         appliedWall = wall
         setter.command = [backend, "set", path, "--target", target]
+        desktopSetter.command = [backend, "set", path, "--desktop"]
 
         if (target === "lock") {
             // Desktop wallpaper doesn't change: apply, show the toast and close
@@ -316,6 +319,10 @@ ShellRoot {
             return
         }
 
+        if (target === "both") {
+            setter.command = [backend, "set", path, "--lock", "--login"]
+            setter.startDetached()
+        }
         pickApplyAnimation()
         applying = true
         applySequence.start()
@@ -395,6 +402,15 @@ ShellRoot {
     }
 
     Process { id: setter }
+
+    // Sets the desktop once the reveal is complete; the cover stays until
+    // Plasma has switched (plus its own short crossfade), then fades out.
+    Process {
+        id: desktopSetter
+        onExited: settleTimer.start()
+    }
+    Timer { id: settleTimer; interval: 900; onTriggered: applyOutro.start() }
+    Timer { id: setterTimeout; interval: 6000; onTriggered: if (!applyOutro.running) applyOutro.start() }
     Process { id: saver }
     Process { id: favSaver }
     Process { id: workshopLauncher }
@@ -449,7 +465,6 @@ ShellRoot {
     // 3) our cover fades into the real wallpaper underneath
     SequentialAnimation {
         id: applySequence
-        ScriptAction { script: setter.startDetached() }
         ParallelAnimation {
             NumberAnimation {
                 target: root
@@ -476,12 +491,17 @@ ShellRoot {
                 easing.type: Easing.Linear
             }
         }
+        ScriptAction { script: { desktopSetter.running = true; setterTimeout.start() } }
+    }
+
+    SequentialAnimation {
+        id: applyOutro
         NumberAnimation {
             target: root
             property: "applyFadeOut"
             from: 0.0
             to: 1.0
-            duration: 280
+            duration: 380
             easing.type: Easing.InOutCubic
         }
         ScriptAction { script: { sharedMediaPlayer.stop(); Qt.quit() } }

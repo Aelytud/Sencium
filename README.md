@@ -243,9 +243,11 @@ is marked *Current*.
 * **Top bar** — search, the selected wallpaper's name with type, length and
   size (a red dot marks the one in use), favourite, position. **Bottom bar**
   — filters, target, shuffle, store. Both are reachable with `↑` / `↓`.
-* Applying plays one of seven reveal animations made of pieces (`shaders/`:
-  slanted strips, tiles, scan line, shards, flipping tiles, sliding strips,
-  falling tiles), picked at random and never the same twice in a row.
+* Applying plays one of six reveal animations made of pieces (`shaders/`:
+  slanted strips, tiles, shards, flipping tiles, sliding strips, falling
+  tiles), picked at random and never the same twice in a row. The old
+  wallpaper stays visible wherever the new one isn't revealed yet; the desktop
+  switches underneath once the reveal covers the screen.
 
 | Key | Effect |
 | --- | --- |
