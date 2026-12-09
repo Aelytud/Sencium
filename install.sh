@@ -108,6 +108,8 @@ explain() {
 #   apps=yes|no           install the desktop applications
 #   ai_shortcut=Meta+A    key for the AI overlay instead of Copilot/F23;
 #                         taken away from any other action that holds it
+#   mouse_scroll_factor=1.0       scroll speed multiplier for mice (default: 1.0)
+#   touchpad_scroll_factor=0.35   scroll speed multiplier for touchpads (default: 0.35)
 SETTINGS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/sencium/install.conf"
 declare -A SETTINGS=()
 
@@ -1549,11 +1551,13 @@ install_rgb() {
 }
 
 # ======================================================================
-# Step 5c — Pointer acceleration & scroll direction
+# Step 5c — Pointer acceleration, scroll speed & direction
 # ======================================================================
 # The pointer should follow the hand, not the speed: profile "flat" instead
-# of "adaptive". The touchpad should also scroll naturally (content follows
-# the fingers, like on a phone). KDE has no global switch for this — on
+# of "adaptive". Touchpads scroll naturally (content follows the fingers, like
+# on a phone) at ScrollFactor 0.35, while mice keep KDE's default ScrollFactor
+# 1.0 (both can be overridden per machine via touchpad_scroll_factor and
+# mouse_scroll_factor in install.conf). KDE has no global switch for this — on
 # Wayland the setting is tied to vendor ID, product ID and device name. A
 # device list in the repo would only be right for exactly this machine, so we
 # ask KWin at runtime for the pointers actually connected.
@@ -1574,8 +1578,26 @@ kwin_input_prop() {
     printf '%s' "$raw"
 }
 
+kwin_is_touchpad() {
+    local dev="$1" name="$2"
+    [[ "$(kwin_input_prop "$dev" touchpad)" == true ]] && return 0
+    [[ "$name" == *[Tt]ouch[Pp]ad* && "$(kwin_input_prop "$dev" supportsNaturalScroll)" == true ]]
+}
+
+expected_scroll_factor() {
+    local is_touchpad="$1" val def
+    if (( is_touchpad )); then
+        def="0.35"
+        val="$(setting touchpad_scroll_factor)"
+    else
+        def="1.0"
+        val="$(setting mouse_scroll_factor)"
+    fi
+    [[ "$val" =~ ^[0-9]+([.][0-9]+)?$ ]] && printf '%s' "$val" || printf '%s' "$def"
+}
+
 apply_pointer_settings() {
-    step "Pointer acceleration & scroll direction"
+    step "Pointer acceleration, scroll speed & direction"
 
     if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
         skip "no running session — applies on the next run from the desktop"
@@ -1596,8 +1618,7 @@ apply_pointer_settings() {
     mapfile -t devs < <(printf '%s' "$list" | grep -o "'[^']*'" | tr -d "'")
     (( ${#devs[@]} )) || { warn "KWin reports no pointer devices"; return; }
 
-    local scroll_factor="0.35"
-    local dev name vendor product cur_sf touched=0 seen=0
+    local dev name vendor product target_sf want_sf cur_sf touched=0 seen=0
     for dev in "${devs[@]}"; do
         # Keyboards and consumer-control devices are on the pointer list too,
         # but can't accelerate at all.
@@ -1608,7 +1629,10 @@ apply_pointer_settings() {
         # Touchpad only — on a mouse the wheel would otherwise run backwards,
         # nobody here wants that.
         local is_touchpad=0
-        [[ "$name" == *[Tt]ouchpad* && "$(kwin_input_prop "$dev" supportsNaturalScroll)" == true ]] && is_touchpad=1
+        kwin_is_touchpad "$dev" "$name" && is_touchpad=1
+        target_sf="$(expected_scroll_factor "$is_touchpad")"
+        want_sf="$(LC_NUMERIC=C printf '%.2f' "$target_sf" 2>/dev/null)"
+        cur_sf="$(LC_NUMERIC=C printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
 
         if (( DRY_RUN )); then
             if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
@@ -1616,11 +1640,10 @@ apply_pointer_settings() {
             else
                 info "dry-run: $name → no acceleration"
             fi
-            cur_sf="$(printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
-            if [[ "$cur_sf" == "$scroll_factor" ]]; then
-                skip "$name: scroll factor already $scroll_factor"
+            if [[ "$cur_sf" == "$want_sf" ]]; then
+                skip "$name: scroll factor already $target_sf"
             else
-                info "dry-run: $name → scroll factor $scroll_factor"
+                info "dry-run: $name → scroll factor $target_sf"
             fi
             if (( is_touchpad )); then
                 if [[ "$(kwin_input_prop "$dev" naturalScroll)" == true ]]; then
@@ -1637,9 +1660,6 @@ apply_pointer_settings() {
         kwriteconfig6 --file kcminputrc \
             --group Libinput --group "$vendor" --group "$product" --group "$name" \
             --key PointerAccelerationProfile 1
-        kwriteconfig6 --file kcminputrc \
-            --group Libinput --group "$vendor" --group "$product" --group "$name" \
-            --key ScrollFactor "$scroll_factor"
 
         if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
             skip "$name: already without acceleration"
@@ -1654,18 +1674,29 @@ apply_pointer_settings() {
             err "$name: acceleration could not be turned off"
         fi
 
-        cur_sf="$(printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
-        if [[ "$cur_sf" == "$scroll_factor" ]]; then
-            skip "$name: scroll factor already $scroll_factor"
+        if [[ "$cur_sf" == "$want_sf" ]]; then
+            skip "$name: scroll factor already $target_sf"
         elif gdbus call --session --dest org.kde.KWin \
              --object-path "/org/kde/KWin/InputDevice/$dev" \
              --method org.freedesktop.DBus.Properties.Set \
-             org.kde.KWin.InputDevice scrollFactor "<double $scroll_factor>" &>/dev/null; then
-            ok "$name: scroll factor $scroll_factor"
-            note "Scroll factor $scroll_factor: $name"
+             org.kde.KWin.InputDevice scrollFactor "<double $target_sf>" &>/dev/null; then
+            ok "$name: scroll factor $target_sf"
+            note "Scroll factor $target_sf: $name"
             ((touched++))
         else
             err "$name: scroll factor could not be set"
+        fi
+
+        # Persist after the D-Bus call so deleting default 1.0 isn't undone if
+        # KWin writes ScrollFactor=1 into kcminputrc on value change.
+        if [[ "$want_sf" == "1.00" ]]; then
+            kwriteconfig6 --file kcminputrc \
+                --group Libinput --group "$vendor" --group "$product" --group "$name" \
+                --key ScrollFactor --delete
+        else
+            kwriteconfig6 --file kcminputrc \
+                --group Libinput --group "$vendor" --group "$product" --group "$name" \
+                --key ScrollFactor "$target_sf"
         fi
 
         (( is_touchpad )) || continue
@@ -2067,7 +2098,7 @@ mode_status() {
     step "Machine settings"
     if [[ -f "$SETTINGS_FILE" ]]; then
         local k
-        for k in panel rgb apps ai_shortcut; do
+        for k in panel rgb apps ai_shortcut mouse_scroll_factor touchpad_scroll_factor; do
             [[ -n "$(setting "$k")" ]] && ok "$k = $(setting "$k")"
         done
     else
@@ -2142,15 +2173,22 @@ mode_status() {
               --object-path /org/kde/KWin/InputDevice \
               --method org.kde.KWin.InputDeviceManager.ListPointers 2>/dev/null \
             | grep -o "'[^']*'" | tr -d "'")
-        local dev name found=0
+        local dev name found=0 is_touchpad target_sf want_sf cur_sf
         for dev in "${devs[@]}"; do
             [[ "$(kwin_input_prop "$dev" supportsPointerAccelerationProfileFlat)" == true ]] || continue
             found=1
             name="$(kwin_input_prop "$dev" name)"
-            if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" == true ]]; then
-                ok "$name"
-            else
+            is_touchpad=0
+            kwin_is_touchpad "$dev" "$name" && is_touchpad=1
+            target_sf="$(expected_scroll_factor "$is_touchpad")"
+            want_sf="$(LC_NUMERIC=C printf '%.2f' "$target_sf" 2>/dev/null)"
+            cur_sf="$(LC_NUMERIC=C printf '%.2f' "$(kwin_input_prop "$dev" scrollFactor)" 2>/dev/null)"
+            if [[ "$(kwin_input_prop "$dev" pointerAccelerationProfileFlat)" != true ]]; then
                 warn "$name: acceleration still on"
+            elif [[ "$cur_sf" != "$want_sf" ]]; then
+                warn "$name: scroll factor $cur_sf (expected $want_sf)"
+            else
+                ok "$name (scroll $target_sf)"
             fi
         done
         (( found )) || skip "no pointer device that supports acceleration"

@@ -42,10 +42,12 @@ machine keeps its own answers. Flags update them, `--reconfigure` asks again,
 and the file can be edited by hand:
 
 ```ini
-panel=oled            # normal = always visible, oled = auto-hide
-rgb=no                # OpenRGB + effects
-apps=yes              # install the desktop applications
-ai_shortcut=Meta+A    # optional: key for the AI overlay (see below)
+panel=oled                    # normal = always visible, oled = auto-hide
+rgb=no                        # OpenRGB + effects
+apps=yes                      # install the desktop applications
+ai_shortcut=Meta+A            # optional: key for the AI overlay (see below)
+mouse_scroll_factor=1.0       # optional: scroll speed multiplier for mice
+touchpad_scroll_factor=0.35   # optional: scroll speed multiplier for touchpads
 ```
 
 Useful flags: `-n` (dry-run), `--skip-apps`, `--skip-packages` (then runs
@@ -105,7 +107,9 @@ CachyOS's default config.
 
 **Pointer acceleration** — off. KDE stores it per device, there's no global
 switch on Wayland; so `install.sh` asks KWin for the connected pointers and
-sets each one to the *flat* profile.
+sets each one to the *flat* profile. Touchpads also get natural scrolling and a
+`0.35` scroll factor, while mice stay at KDE's default `1.0` (both can be
+overridden per machine in `~/.config/sencium/install.conf`).
 
 **Login screen** — SDDM with the custom *Sencium Noir* Qt6 theme (Wayland + KWin), matching the lock screen; see below.
 
