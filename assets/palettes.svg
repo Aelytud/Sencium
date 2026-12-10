@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 168" width="840" height="168" role="img" aria-label="Sencium theme presets">
+  <rect x="0.5" y="0.5" width="839" height="167" rx="12" fill="#0a0a0c" stroke="#222226"/>
+  <rect x="18" y="14" width="192" height="64" rx="8" fill="#101012" stroke="#28282e" stroke-width="1"/>
+  <rect x="27" y="26" width="3.5" height="40" rx="1.75" fill="#f4f4f5"/>
+  <text x="39" y="41" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Black Glass</text>
+  <text x="39" y="61" fill="#ffffff" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#f4f4f5</text>
+  <circle cx="161.0" cy="57.5" r="4" fill="#101012" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="172.0" cy="57.5" r="4" fill="#1a1a1e" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="183.0" cy="57.5" r="4" fill="#28282e" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="194.0" cy="57.5" r="4" fill="#f4f4f5" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="222" y="14" width="192" height="64" rx="8" fill="#0a0a0c" stroke="#1c1c21" stroke-width="1"/>
+  <rect x="231" y="26" width="3.5" height="40" rx="1.75" fill="#d71921"/>
+  <text x="243" y="41" fill="#f5f5f7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Nothing Red</text>
+  <text x="243" y="61" fill="#f5f5f7" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#d71921</text>
+  <circle cx="365.0" cy="57.5" r="4" fill="#0a0a0c" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="376.0" cy="57.5" r="4" fill="#121215" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="387.0" cy="57.5" r="4" fill="#1c1c21" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="398.0" cy="57.5" r="4" fill="#d71921" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="426" y="14" width="192" height="64" rx="8" fill="#100c0a" stroke="#261c17" stroke-width="1"/>
+  <rect x="435" y="26" width="3.5" height="40" rx="1.75" fill="#ff6a1a"/>
+  <text x="447" y="41" fill="#f8efe8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Magma Ember</text>
+  <text x="447" y="61" fill="#f8efe8" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#ff6a1a</text>
+  <circle cx="569.0" cy="57.5" r="4" fill="#100c0a" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="580.0" cy="57.5" r="4" fill="#18120f" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="591.0" cy="57.5" r="4" fill="#261c17" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="602.0" cy="57.5" r="4" fill="#ff6a1a" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="630" y="14" width="192" height="64" rx="8" fill="#16161e" stroke="#24283b" stroke-width="1"/>
+  <rect x="639" y="26" width="3.5" height="40" rx="1.75" fill="#7aa2f7"/>
+  <text x="651" y="41" fill="#c0caf5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Tokyo Night</text>
+  <text x="651" y="61" fill="#c0caf5" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#7aa2f7</text>
+  <circle cx="773.0" cy="57.5" r="4" fill="#16161e" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="784.0" cy="57.5" r="4" fill="#1a1b26" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="795.0" cy="57.5" r="4" fill="#24283b" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="806.0" cy="57.5" r="4" fill="#7aa2f7" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="18" y="90" width="192" height="64" rx="8" fill="#181825" stroke="#313244" stroke-width="1"/>
+  <rect x="27" y="102" width="3.5" height="40" rx="1.75" fill="#cba6f7"/>
+  <text x="39" y="117" fill="#cdd6f4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Catppuccin Mocha</text>
+  <text x="39" y="137" fill="#cdd6f4" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#cba6f7</text>
+  <circle cx="161.0" cy="133.5" r="4" fill="#181825" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="172.0" cy="133.5" r="4" fill="#1e1e2e" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="183.0" cy="133.5" r="4" fill="#313244" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="194.0" cy="133.5" r="4" fill="#cba6f7" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="222" y="90" width="192" height="64" rx="8" fill="#1e2326" stroke="#2e383c" stroke-width="1"/>
+  <rect x="231" y="102" width="3.5" height="40" rx="1.75" fill="#a7c080"/>
+  <text x="243" y="117" fill="#d3c6aa" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Everforest Dark</text>
+  <text x="243" y="137" fill="#d3c6aa" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#a7c080</text>
+  <circle cx="365.0" cy="133.5" r="4" fill="#1e2326" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="376.0" cy="133.5" r="4" fill="#272e33" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="387.0" cy="133.5" r="4" fill="#2e383c" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="398.0" cy="133.5" r="4" fill="#a7c080" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="426" y="90" width="192" height="64" rx="8" fill="#1a131c" stroke="#322437" stroke-width="1"/>
+  <rect x="435" y="102" width="3.5" height="40" rx="1.75" fill="#c97ca6"/>
+  <text x="447" y="117" fill="#f2e9f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Mulberry</text>
+  <text x="447" y="137" fill="#f2e9f0" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#c97ca6</text>
+  <circle cx="569.0" cy="133.5" r="4" fill="#1a131c" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="580.0" cy="133.5" r="4" fill="#231a26" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="591.0" cy="133.5" r="4" fill="#322437" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <circle cx="602.0" cy="133.5" r="4" fill="#c97ca6" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+  <rect x="630" y="90" width="192" height="64" rx="8" fill="#f4f4f1" stroke="#e4e4de" stroke-width="1"/>
+  <rect x="639" y="102" width="3.5" height="40" rx="1.75" fill="#18181b"/>
+  <text x="651" y="117" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">Paper Light</text>
+  <text x="651" y="137" fill="#18181b" fill-opacity="0.55" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace" font-size="10.5">#18181b</text>
+  <circle cx="773.0" cy="133.5" r="4" fill="#f4f4f1" stroke="rgba(0,0,0,0.18)" stroke-width="0.8"/>
+  <circle cx="784.0" cy="133.5" r="4" fill="#ffffff" stroke="rgba(0,0,0,0.18)" stroke-width="0.8"/>
+  <circle cx="795.0" cy="133.5" r="4" fill="#e4e4de" stroke="rgba(0,0,0,0.18)" stroke-width="0.8"/>
+  <circle cx="806.0" cy="133.5" r="4" fill="#18181b" stroke="rgba(0,0,0,0.18)" stroke-width="0.8"/>
+</svg>

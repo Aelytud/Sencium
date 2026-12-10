@@ -68,7 +68,7 @@ PRESETS = [
         "decor": "breeze",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/heart-of-the-singularity.mp4",
-        "fallbackWallpaper": "wallpapers/Static/LostattackWächter.png",
+        "fallbackWallpaper": "wallpapers/Static/LostattackGuardian.png",
         "light": False,
         "colors": {"bg": "#100c0a", "view": "#18120f", "surface": "#261c17", "accent": "#ff6a1a", "fg": "#f8efe8"},
     },
