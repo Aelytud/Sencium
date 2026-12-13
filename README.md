@@ -155,7 +155,7 @@ All Quickshell overlays share `bin/sencium-switcher` so only one overlay stays o
 
 </details>
 
-**Ask AI** (`bin/sencium-ai`) — Spotlight-style bar backed by the `agy` CLI with a reactive ASCII glyph backdrop (`asciifield.frag`). `Enter` sends or follows up, `Tab` swaps fast/smart models (`Ctrl+M` picks each), `Ctrl+S` attaches a screen region, `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the response, `Ctrl+N` resets, and `Esc` stops or closes. On laptops without a Copilot key (`config/xkb/` maps Copilot to `F23`), set `ai_shortcut` in `~/.config/sencium/install.conf`.
+**Ask AI** (`bin/sencium-ai`) — Spotlight-style multi-turn AI overlay backed by the `agy` CLI that follows the active Sencium theme (`~/.local/state/sencium/theme.json`), opens with an expanding 5x5 glyph ring (`asciifield.frag`), and renders replies with per-block code copy buttons. `Enter` sends or follows up, `Tab` swaps fast/smart models (`Ctrl+M` picks each), `Ctrl+S` attaches a screen region, `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the latest response, `Ctrl+N` resets, and `Esc` stops or closes. On laptops without a Copilot key (`config/xkb/` maps Copilot to `F23`), set `ai_shortcut` in `~/.config/sencium/install.conf`.
 
 ---
 

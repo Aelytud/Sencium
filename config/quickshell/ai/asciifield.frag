@@ -1,8 +1,4 @@
-// Sencium — Ask AI: a full-screen field of ASCII glyphs.
-//
-// A slow plasma drawn in 5x5 bitmap glyphs (. : * o & 8 @ #). `energy` speeds
-// it up and brightens it while the AI works, `pulse` sends a ring of glyphs
-// out from the bar when an answer lands, and a few cells flicker red.
+// Sencium — Ask AI: expanding opening ring of 5x5 ASCII glyphs.
 //
 // Compile: /usr/lib/qt6/bin/qsb --glsl "300 es,330" --hlsl 50 --msl 12 -o asciifield.frag.qsb asciifield.frag
 #version 440
@@ -13,12 +9,9 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float time;
-    float energy;    // 0 idle .. 1 working
-    float pulse;     // 0 .. 1 ring travelling outwards, 1 = gone
-    float glitch;    // 0 .. 1 short burst of noise
-    vec2 size;       // pixels
-    vec2 center;     // bar centre in 0..1
+    float pulse;     // 0 .. 1 ring travelling outwards on open
+    vec2 size;       // viewport pixels
+    vec2 center;     // panel centre in 0..1
     vec4 fg;
     vec4 accent;
 } ubuf;
@@ -53,36 +46,22 @@ void main() {
     vec2 cuv = (cell + 0.5) * CELL / ubuf.size;
     float aspect = ubuf.size.x / max(ubuf.size.y, 1.0);
 
-    float t = ubuf.time * (0.35 + ubuf.energy * 1.4);
-    vec2 q = vec2(cuv.x * aspect, cuv.y);
-    float v = sin(q.x * 5.0 + t)
-            + sin((q.y * 4.0 - t * 0.8) + sin(q.x * 3.0 + t * 0.6))
-            + sin(length(q - vec2(aspect * 0.5, 0.5)) * 9.0 - t * 1.7)
-            + sin((q.x + q.y) * 6.0 + t * 1.1);
-    v = v * 0.125 + 0.5;
-
-    // Quiet near the bar, fading out towards the screen edges
     vec2 dv = (cuv - ubuf.center) * vec2(aspect, 1.0);
     float d = length(dv * vec2(0.8, 1.6));
-    float mask = smoothstep(0.18, 0.42, d) * (1.0 - smoothstep(0.9, 1.6, d));
-    v *= mask * (0.5 + 0.3 * ubuf.energy);
 
-    // Answer landed: a ring of dense glyphs runs outwards
-    float r = ubuf.pulse * 1.7;
-    float ring = exp(-pow((d - r) / 0.05, 2.0)) * (1.0 - ubuf.pulse) * step(0.001, ubuf.pulse);
-    v = max(v, ring);
+    float r = ubuf.pulse * 1.75;
+    float wave = exp(-pow((d - r) / 0.055, 2.0));
+    float trail = exp(-pow((r - d) / 0.14, 2.0)) * smoothstep(r + 0.01, r - 0.02, d) * 0.42;
+    float env = smoothstep(0.0, 0.06, ubuf.pulse) * pow(max(0.0, 1.0 - ubuf.pulse), 1.35);
+    float hole = smoothstep(0.10, 0.24, d);
 
-    // Glitch: whole rows jump to random glyphs for a moment
-    float row = hash(vec2(cell.y, floor(ubuf.time * 30.0)));
-    if (ubuf.glitch > 0.0 && row < ubuf.glitch * 0.35) v = hash(cell + floor(ubuf.time * 30.0));
+    float v = clamp((wave + trail) * env * hole * (0.85 + 0.15 * hash(cell)), 0.0, 1.0);
 
     // Cell-local -1..1 (y up, as the bitmaps expect), taller than wide
     vec2 local = (fract(px / CELL) * 2.0 - 1.0) * vec2(1.0, -CELL.y / CELL.x);
     float on = glyph(glyphFor(v), local);
 
-    // A few cells flicker in the accent colour
-    float flick = step(0.996 - ubuf.energy * 0.004, hash(cell + floor(ubuf.time * 6.0)));
-    vec3 col = mix(ubuf.fg.rgb, ubuf.accent.rgb, max(flick, ring * 0.6));
-    float alpha = on * clamp(0.2 + v * 0.6, 0.0, 1.0) * (0.3 + 0.7 * max(flick, ring));
+    vec3 col = mix(ubuf.fg.rgb, ubuf.accent.rgb, clamp(wave * 0.65, 0.0, 1.0));
+    float alpha = on * clamp(v * 0.95, 0.0, 1.0);
     fragColor = vec4(col * alpha, alpha) * ubuf.qt_Opacity;
 }
