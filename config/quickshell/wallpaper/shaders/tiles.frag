@@ -1,4 +1,4 @@
-// Sencium — apply animation: slanted tiles in the switcher's shape open one
+// Sencium: apply animation: slanted tiles in the switcher's shape open one
 // by one in a loose wave from the centre and flash as they land.
 // Compile: /usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o tiles.frag.qsb tiles.frag
 #version 440

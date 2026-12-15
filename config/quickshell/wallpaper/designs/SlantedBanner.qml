@@ -1,7 +1,7 @@
 // Design: Slanted Banner (Floating Centered Parallelogram Ribbon)
 //
 // Features:
-//  * Pure floating slanted parallelogram cards — zero heavy background strip,
+//  * Pure floating slanted parallelogram cards, zero heavy background strip,
 //    zero text/badge clutter on the cards themselves.
 //  * Continuous C1-smooth analytical parallelogram layout: the selected slice
 //    is ALWAYS dead-center with mathematically exact parallel gaps.
@@ -111,7 +111,7 @@ Item {
         }
     }
 
-    // Keyboard: three zones stacked like on screen — "top", "banner", "bottom"
+    // Keyboard: three zones stacked like on screen: "top", "banner", "bottom"
     function handleKey(event) {
         const k = event.key
         const isUp = (k === Qt.Key_Up || k === Qt.Key_W)
@@ -443,7 +443,7 @@ Item {
                 anchors.centerIn: parent
                 text: view.controller.searchQuery.length > 0
                       ? "No matching wallpapers"
-                      : (view.controller.filter === "fav" ? "No favourites yet — press F on any wallpaper" : "No wallpapers")
+                      : (view.controller.filter === "fav" ? "No favourites yet. Press F on any wallpaper" : "No wallpapers")
                 color: "#a1a1aa"
                 font.family: view.controller.fontSans
                 font.pixelSize: 15
@@ -587,7 +587,7 @@ Item {
                 x: 18
                 anchors.verticalCenter: parent.verticalCenter
                 text: "/"
-                color: searchBox.focused || searchBox.editing ? "#d71921" : "#6a6a76"
+                color: searchBox.focused || searchBox.editing ? "#fafafa" : "#6a6a76"
                 font.family: view.controller.fontMono
                 font.pixelSize: 13
                 font.weight: Font.Bold
@@ -648,7 +648,7 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 4
                 anchors.verticalCenter: parent.verticalCenter
-                text: view.selWall ? view.controller.prettyName(view.selWall.name) : "—"
+                text: view.selWall ? view.controller.prettyName(view.selWall.name) : ""
                 color: "#f4f4f5"
                 font.family: view.controller.fontSans
                 font.pixelSize: 13
@@ -665,7 +665,7 @@ Item {
                 Rectangle {
                     visible: Boolean(view.selWall && view.selWall.path === view.controller.current)
                     width: 6; height: 6; radius: 3
-                    color: "#d71921"
+                    color: "#fafafa"
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Meta {
@@ -748,11 +748,6 @@ Item {
             leftPadding: 8
             rightPadding: 4
             anchors.verticalCenter: parent.verticalCenter
-            Rectangle {
-                width: 6; height: 6; radius: 3
-                color: "#d71921"
-                anchors.verticalCenter: parent.verticalCenter
-            }
             Meta { text: "Private"; color: "#e4e4ea" }
         }
     }

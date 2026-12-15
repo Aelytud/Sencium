@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""sencium-wallpaper — one random video wallpaper, the same on every screen.
+"""sencium-wallpaper: one random video wallpaper, the same on every screen.
 
 Takes the videos from wallpapers/Dynamic/ in the repo, picks one and sets it
 on all screens. Random, but not blind:
 
   * whatever is playing right now doesn't come up again straight away;
-  * whatever played recently has worse odds — the pick is drawn from the half
+  * whatever played recently has worse odds: the pick is drawn from the half
     of the videos that have gone longest without a turn. So every video comes
     round in turn, without the order becoming predictable.
 
 Applied through Plasma's scripting interface (D-Bus, evaluateScript) with the
-Smart Video Wallpaper Reborn plugin — the one video on every screen, looping.
+Smart Video Wallpaper Reborn plugin: the one video on every screen, looping.
 If the folder holds no videos, random images from wallpapers/Static/ are used
 instead (Plasma's image plugin).
 
@@ -37,6 +37,15 @@ Usage: sencium-wallpaper            shuffle
                                     screen (the login part runs through
                                     pkexec, no password). Without --target:
                                     the saved default
+       sencium-wallpaper delete FILE
+                                    delete a wallpaper from wallpapers/ (with
+                                    its thumbnail and favourite; Workshop
+                                    downloads through sencium-workshop so they
+                                    are not restored by the next sync). Refuses
+                                    the wallpaper the desktop is showing
+       sencium-wallpaper move FILE  move a wallpaper out of wallpapers/Private/
+                                    (videos to Dynamic/, images to Static/) or
+                                    into it; same checks as delete
        sencium-wallpaper current    print the active desktop wallpaper path
        sencium-wallpaper target [desktop|lock|both]
                                     show / save the default target
@@ -48,6 +57,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -101,7 +111,7 @@ def screens():
                 d.currentConfigGroup = ["Wallpaper", "{IMAGE_PLUGIN}", "General"];
                 cur = d.readConfig("Image", "");
             }}
-            // print() adds no newline here — without it everything runs together.
+            // print() adds no newline here; without it everything runs together.
             print(d.screen + "\\t" + cur + "\\n");
           }});
     """)
@@ -121,7 +131,7 @@ def load_history():
 
 
 def pick(pool, count, current, history):
-    """Draw count files from pool — see the module docstring."""
+    """Draw count files from pool, see the module docstring."""
     # When did each file last play? Never played = first in line.
     last = {p: -1 for p in pool}
     for i, entry in enumerate(history):
@@ -148,7 +158,7 @@ def plugin_for(path):
 
 
 def wallpaper_settings(path):
-    """The plugin's config keys for one file — the same on desktop, lock and login."""
+    """The plugin's config keys for one file, the same on desktop, lock and login."""
     if plugin_for(path) == VIDEO_PLUGIN:
         # ChangeWallpaperMode 0 = never change: the one video loops until
         # something sets the next one.
@@ -401,7 +411,7 @@ def save_lock_poster(path):
 
 
 def set_lock(path):
-    """kscreenlockerrc — read on every lock, so no reload needed."""
+    """kscreenlockerrc: read on every lock, so no reload needed."""
     plugin = plugin_for(path)
     kwrite(["Greeter"], "WallpaperPlugin", plugin)
     settings = dict(wallpaper_settings(path))
@@ -426,10 +436,10 @@ LOGIN_HELPER = "/usr/local/lib/sencium/sencium-login-wallpaper"
 
 
 def set_login(path):
-    """The login screen runs as its own user and its config is in /etc — the
+    """The login screen runs as its own user and its config is in /etc; the
     helper does that part as root (see login/sencium-login-wallpaper)."""
     if not os.access(LOGIN_HELPER, os.X_OK):
-        raise RuntimeError("login helper missing — run ./install.sh once")
+        raise RuntimeError("login helper missing. Run ./install.sh once")
     try:
         r = subprocess.run(["pkexec", LOGIN_HELPER, path], capture_output=True, text=True, timeout=8)
     except subprocess.TimeoutExpired:
@@ -462,7 +472,7 @@ def cmd_set(args):
     if "--desktop" in targets:
         scr = screens()
         if not scr:
-            sys.exit("plasmashell not reachable — is a Plasma session running?")
+            sys.exit("plasmashell not reachable. Is a Plasma session running?")
         apply({idx: path for idx, _ in scr}, plugin_for(path))
         STATE.mkdir(parents=True, exist_ok=True)
         HISTORY.write_text("\n".join((load_history() + [path])[-HISTORY_MAX:]))
@@ -477,6 +487,135 @@ def cmd_set(args):
         except RuntimeError as e:
             print(f"login screen not changed: {e}", file=sys.stderr)
     print(f"{Path(path).name} → {', '.join(done) or 'nothing'}")
+
+
+def fail_json(msg):
+    print(json.dumps({"ok": False, "error": msg}))
+    sys.exit(1)
+
+
+def checked_wallpaper(arg, verb):
+    """Resolve FILE for delete/move: inside wallpapers/, existing, not on screen."""
+    path = Path(arg).resolve()
+    try:
+        path.relative_to((REPO / "wallpapers").resolve())
+    except ValueError:
+        fail_json(f"Only files inside wallpapers/ can be {verb}")
+    if not path.is_file():
+        fail_json("File not found")
+    try:
+        playing = {str(Path(cur).resolve()) for _, cur in screens() if cur}
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        playing = set()
+    if str(path) in playing:
+        fail_json("This is your current wallpaper. Apply another one first")
+    return path
+
+
+def thumb_for(path):
+    """The cached thumbnail of path (computed before the file moves or goes)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return CACHE / (hashlib.sha1(f"v2:{path}:{st.st_mtime_ns}".encode()).hexdigest() + ".jpg")
+
+
+def workshop_id_for(path):
+    """The Workshop id if path is a download tracked by sencium-workshop."""
+    try:
+        installed = json.loads((STATE / "workshop-installed.json").read_text(encoding="utf-8"))
+        for wid, entry in (installed or {}).items():
+            if isinstance(entry, dict) and entry.get("path") and Path(entry["path"]).resolve() == path:
+                return str(wid)
+    except (FileNotFoundError, json.JSONDecodeError, OSError, AttributeError):
+        pass
+    return ""
+
+
+def run_workshop(*cmd):
+    r = subprocess.run([str(REPO / "bin" / "sencium-workshop"), *cmd], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return {"ok": False, "error": r.stderr.strip() or "sencium-workshop failed"}
+
+
+def update_favorite(old, new):
+    """Drop old from the favourites; add new in its place if it was one."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(FAVORITES_LOCK, "w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        favs = load_favorites()
+        if old in favs:
+            favs.discard(old)
+            if new:
+                favs.add(new)
+            save_favorites(favs)
+
+
+def cmd_delete(args):
+    if len(args) != 1:
+        fail_json("usage: sencium-wallpaper delete FILE")
+    path = checked_wallpaper(args[0], "deleted")
+    thumb = thumb_for(path)
+
+    # A Workshop download: let the workshop backend drop it from its manifest
+    workshop_id = workshop_id_for(path)
+    if workshop_id:
+        res = run_workshop("delete", workshop_id)
+        if not res.get("ok"):
+            fail_json(res.get("error") or "Workshop delete failed")
+    else:
+        try:
+            path.unlink()
+        except OSError as e:
+            fail_json(str(e))
+
+    if thumb is not None:
+        thumb.unlink(missing_ok=True)
+    update_favorite(str(path), "")
+    update_favorite(args[0], "")
+    print(json.dumps({"ok": True, "path": str(path), "workshop_id": workshop_id}))
+
+
+def cmd_move(args):
+    """Private <-> normal: Private/ goes to Dynamic/ (videos) or Static/ (images),
+    anything else goes to Private/."""
+    if len(args) != 1:
+        fail_json("usage: sencium-wallpaper move FILE")
+    path = checked_wallpaper(args[0], "moved")
+    thumb = thumb_for(path)
+
+    try:
+        path.relative_to(PRIVATE.resolve())
+        to_private = False
+    except ValueError:
+        to_private = True
+    is_video = path.suffix.lower() in VIDEO_EXT
+
+    workshop_id = workshop_id_for(path)
+    if workshop_id and is_video:
+        res = run_workshop("move", workshop_id, "--to", "private" if to_private else "dynamic")
+        if not res.get("ok"):
+            fail_json(res.get("error") or "Workshop move failed")
+        dest = Path(res.get("path") or "")
+    else:
+        dest_dir = PRIVATE if to_private else (DYNAMIC if is_video else STATIC)
+        dest = dest_dir / path.name
+        if dest.exists():
+            fail_json(f"{dest.name} already exists there")
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(path), str(dest))
+        except OSError as e:
+            fail_json(str(e))
+
+    if thumb is not None:
+        thumb.unlink(missing_ok=True)
+    update_favorite(str(path), str(dest))
+    update_favorite(args[0], str(dest))
+    print(json.dumps({"ok": True, "path": str(dest), "private": to_private}))
 
 
 def cmd_current():
@@ -500,6 +639,10 @@ def main():
         return cmd_favorite(args[1:])
     if args[:1] == ["current"]:
         return cmd_current()
+    if args[:1] == ["delete"]:
+        return cmd_delete(args[1:])
+    if args[:1] == ["move"]:
+        return cmd_move(args[1:])
 
     dry = "--dry-run" in args or "-n" in args
     wait = "--wait" in args
@@ -509,11 +652,11 @@ def main():
     if not pool:
         pool, plugin = files(STATIC, IMAGE_EXT), IMAGE_PLUGIN
         if pool:
-            print(f"no videos in {DYNAMIC} — using images from {STATIC}")
+            print(f"no videos in {DYNAMIC}, using images from {STATIC}")
     if not pool:
         sys.exit(f"no wallpapers found in {DYNAMIC} or {STATIC}")
 
-    # At login (autostart) plasmashell may not be ready yet — with --wait,
+    # At login (autostart) plasmashell may not be ready yet; with --wait,
     # keep asking for up to 60 s instead of giving up right away.
     tries = 30 if wait else 1
     scr = []
@@ -527,11 +670,11 @@ def main():
         if attempt + 1 < tries:
             time.sleep(2)
     if not scr:
-        sys.exit("plasmashell not reachable — is a Plasma session running?")
+        sys.exit("plasmashell not reachable. Is a Plasma session running?")
 
     history = load_history()
     playing = {cur for _, cur in scr}
-    # Anything from the repo counts — also an image or private wallpaper picked in the switcher.
+    # Anything from the repo counts, also an image or private wallpaper picked in the switcher.
     known = (set(files(DYNAMIC, VIDEO_EXT)) | set(files(STATIC, IMAGE_EXT))
              | set(files_recursive(PRIVATE, VIDEO_EXT | IMAGE_EXT)))
     if keep and len(playing) == 1 and playing <= known:

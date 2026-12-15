@@ -1,4 +1,4 @@
-// Sencium — apply animation: slanted strips slide in along their own slant,
+// Sencium: apply animation: slanted strips slide in along their own slant,
 // alternately from above and below, left to right, with a touch of motion blur.
 // Compile: /usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o slide.frag.qsb slide.frag
 #version 440

@@ -1,4 +1,4 @@
-// Sencium — apply animation: the new wallpaper opens in slanted strips.
+// Sencium: apply animation: the new wallpaper opens in slanted strips.
 //
 // The screen is cut into parallelogram strips with the same slant as the
 // switcher's tiles. Strips open from the middle outwards, each one wiping

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sencium Music Island
+Comment=Now-playing island and floating synced lyrics
+Exec=__SENCIUM_DIR__/bin/sencium-music
+Icon=audio-x-generic
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=2

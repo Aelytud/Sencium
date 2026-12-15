@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sencium-switcher — atomic single-instance toggle launcher for Quickshell overlays.
+# sencium-switcher: atomic single-instance toggle launcher for Quickshell overlays.
 # Guarantees only one overlay is ever open, debounces key-bounce, never collides
 # with stale Quickshell IPC locks, and cleanly toggles closed on repeat hotkey.
 #
@@ -11,6 +11,10 @@ REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 RT="${XDG_RUNTIME_DIR:-/tmp}"
 LOCK="$RT/sencium-switcher.lock"
 STATE="$RT/sencium-switcher.state"
+# Written by the wallpaper switcher when it applies: from then on it only plays
+# its reveal animation and sets the wallpaper, so it neither blocks nor gets
+# killed by the next launch.
+APPLYING="$RT/sencium-switcher.applying"
 LOG="$RT/sencium-switcher.log"
 
 case "$MODE" in
@@ -23,7 +27,7 @@ case "$MODE" in
         EXTRA_ENV=(SENCIUM_WALLPAPER_PRIVATE=1)
         ;;
     workshop)
-        # Standalone desktop app — close any active overlay first, then launch/focus app.
+        # Full-screen overlay launched by bin/sencium-workshop; close any other overlay first.
         QML=""
         EXTRA_ENV=()
         ;;
@@ -55,21 +59,32 @@ fi
 
 # Collect every running sencium Quickshell overlay PID (state file + pgrep net).
 alive=0
+prev_alive=0
+prev_applying=0
 declare -a pids=()
 if [[ -n "$prev_pid" ]] && kill -0 "$prev_pid" 2>/dev/null; then
-    pids+=("$prev_pid")
-    alive=1
+    applied_ms=0
+    [[ -f "$APPLYING" ]] && read -r applied_ms < "$APPLYING" 2>/dev/null
+    [[ "$applied_ms" =~ ^[0-9]+$ ]] || applied_ms=0
+    # The marker counts only if the instance from the state file wrote it
+    if [[ "$prev_mode" == wallpaper* ]] && (( applied_ms > prev_ts )); then
+        prev_applying=1
+    else
+        pids+=("$prev_pid")
+        alive=1
+        prev_alive=1
+    fi
 fi
 while IFS= read -r p; do
     if [[ -n "$p" && "$p" != "$prev_pid" ]]; then
         pids+=("$p")
         alive=1
     fi
-done < <(pgrep -f "quickshell.*/config/quickshell/(wallpaper|theme|ai)/shell\.qml" 2>/dev/null || true)
+done < <(pgrep -f "quickshell.*/config/quickshell/(wallpaper|theme|ai|workshop)/shell\.qml" 2>/dev/null || true)
 
 if (( alive )); then
     # Wallpaper switcher stays open on repeat shortcut press (do nothing if already open).
-    if [[ "$prev_mode" == "$MODE" && ( "$MODE" == "wallpaper" || "$MODE" == "wallpaper-private" ) ]]; then
+    if (( prev_alive )) && [[ "$prev_mode" == "$MODE" && ( "$MODE" == "wallpaper" || "$MODE" == "wallpaper-private" ) ]]; then
         exit 0
     fi
 
@@ -96,7 +111,7 @@ if (( alive )); then
     rm -f "$STATE"
 
     # Pressing the exact same hotkey while open toggles Theme/AI overlays closed.
-    if [[ "$prev_mode" == "$MODE" ]]; then
+    if (( prev_alive )) && [[ "$prev_mode" == "$MODE" ]]; then
         exit 0
     fi
     # Tiny pause so KWin finishes releasing exclusive layer-shell keyboard grab.

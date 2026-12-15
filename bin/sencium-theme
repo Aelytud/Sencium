@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""sencium-theme — complete desktop theme backend for Meta+Shift+T.
+"""sencium-theme: unified Lock, Global Desktop & Cursor theme backend (Meta+Shift+T).
 
-Supports full end-to-end Sencium theme presets (Plasma colours, icons, cursors,
-window decoration, Alacritty terminal, Micro editor, Sencium AI accent state,
-and optional matching wallpaper) plus individual component tabs with real
-extracted icon and Xcursor PNG previews.
+Three core tabs:
+  * lock:   Switches BOTH SDDM (boot login screen) and Plasma Lock Screen 1:1.
+              Includes Sencium's 4 responsive styles (Silent, Winter, Noir, Split)
+              plus any other SDDM themes installed in /usr/share/sddm/themes/.
+  * global: Switches full desktop themes (all 8 Sencium themes plus installed
+              KDE Plasma global look-and-feel themes): Plasma colours, icons,
+              desktop theme, window decoration, Alacritty, Micro, theme.json,
+              and cursor (when Cursor is set to Default).
+  * cursor: Switches Xcursor themes (Plasma + SDDM) with a 'Default' option
+              that automatically follows the active Global theme's cursor.
 
 Usage: sencium-theme list
+       sencium-theme set lock|global|cursor VALUE
        sencium-theme apply-preset ID [--with-wallpaper]
-       sencium-theme set color|icon|cursor|decor VALUE
+       sencium-theme set color|icon|decor VALUE
 """
 
 import configparser
@@ -28,15 +35,64 @@ HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "sencium"
 STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "sencium"
 THEME_STATE = STATE / "theme.json"
+SWITCHER_STATE = STATE / "theme-switcher.json"
 
-PRESETS = [
+LOGIN_THEME_HELPER = Path("/usr/local/lib/sencium/sencium-login-theme")
+SDDM_CONF = Path("/etc/sddm.conf.d/10-sencium.conf")
+SDDM_THEMES_DIR = Path("/usr/share/sddm/themes")
+SYS_PLASMA_SHELL = Path("/usr/share/plasma/shells/org.kde.plasma.desktop")
+USR_PLASMA_SHELL = HOME / ".local/share/plasma/shells/org.kde.plasma.desktop"
+REPO_LOCKSCREEN_SRC = REPO / "themes/look-and-feel/sencium.noir.desktop/contents/lockscreen"
+
+SENCIUM_LOCK_STYLES = [
+    {
+        "id": "sencium:silent",
+        "name": "Sencium Silent",
+        "tagline": "SilentSDDM · Avatar Ring, Frosted Pill & Submit Button",
+        "kind": "sencium",
+        "sddmTheme": "sencium",
+        "style": "silent",
+        "colors": {"bg": "#0b0c12", "view": "#151722", "surface": "#232638", "accent": "#f5f5f8", "fg": "#ffffff"},
+    },
+    {
+        "id": "sencium:winter",
+        "name": "Sencium Winter",
+        "tagline": "qylock Winter · Huge Thin Clock & Animated Underline",
+        "kind": "sencium",
+        "sddmTheme": "sencium",
+        "style": "winter",
+        "colors": {"bg": "#070b12", "view": "#0f1722", "surface": "#1a2838", "accent": "#cde4ef", "fg": "#ffffff"},
+    },
+    {
+        "id": "sencium:noir",
+        "name": "Sencium Noir",
+        "tagline": "OLED Architectural Glass Card",
+        "kind": "sencium",
+        "sddmTheme": "sencium",
+        "style": "noir",
+        "colors": {"bg": "#0a0a0e", "view": "#121218", "surface": "#1e1e26", "accent": "#e4e4e7", "fg": "#f5f5f8"},
+    },
+    {
+        "id": "sencium:split",
+        "name": "Sencium Split",
+        "tagline": "Side-by-Side Clock & Frosted Login Panel",
+        "kind": "sencium",
+        "sddmTheme": "sencium",
+        "style": "split",
+        "colors": {"bg": "#0c0d14", "view": "#161824", "surface": "#25293a", "accent": "#d4d4d8", "fg": "#ffffff"},
+    },
+]
+
+GLOBAL_PRESETS = [
     {
         "id": "blackglass",
         "name": "Black Glass",
         "tagline": "OLED Charcoal Monochrome",
+        "kind": "sencium",
         "colorScheme": "BlackGlass",
         "iconTheme": "Tela-black",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/rain-on-glass.mp4",
@@ -48,9 +104,11 @@ PRESETS = [
         "id": "nothing-red",
         "name": "Nothing Red",
         "tagline": "Pitch-Black OLED & Crimson",
+        "kind": "sencium",
         "colorScheme": "NothingRed",
         "iconTheme": "Tela-red",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/blood-red-moon.mp4",
@@ -62,9 +120,11 @@ PRESETS = [
         "id": "magma-ember",
         "name": "Magma Ember",
         "tagline": "Obsidian & Magma Orange",
+        "kind": "sencium",
         "colorScheme": "MagmaEmber",
         "iconTheme": "Tela-orange",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/heart-of-the-singularity.mp4",
@@ -76,9 +136,11 @@ PRESETS = [
         "id": "tokyo-night",
         "name": "Tokyo Night",
         "tagline": "Midnight Indigo & Electric Blue",
+        "kind": "sencium",
         "colorScheme": "TokyoNight",
         "iconTheme": "Tela-blue",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-macchiato",
         "wallpaper": "wallpapers/Dynamic/tokyo-midnight-rain.mp4",
@@ -90,9 +152,11 @@ PRESETS = [
         "id": "catppuccin-mocha",
         "name": "Catppuccin Mocha",
         "tagline": "Warm Espresso & Lavender",
+        "kind": "sencium",
         "colorScheme": "CatppuccinMocha",
         "iconTheme": "Tela-dracula",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/cyberpunk-tokyo-city.mp4",
@@ -104,9 +168,11 @@ PRESETS = [
         "id": "everforest",
         "name": "Everforest Dark",
         "tagline": "Pine Charcoal & Sage Moss",
+        "kind": "sencium",
         "colorScheme": "EverforestDark",
         "iconTheme": "Tela-green",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-frappe",
         "wallpaper": "wallpapers/Static/Resthouse.png",
@@ -118,9 +184,11 @@ PRESETS = [
         "id": "mulberry",
         "name": "Mulberry",
         "tagline": "Deep Plum Velvet & MoeDark",
+        "kind": "sencium",
         "colorScheme": "Mulberry",
         "iconTheme": "Tela-purple",
         "cursorTheme": "volantes_light_cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "aurorae:MoeDark",
         "microScheme": "catppuccin-mocha",
         "wallpaper": "wallpapers/Dynamic/neon-fog.mp4",
@@ -132,9 +200,11 @@ PRESETS = [
         "id": "paper-light",
         "name": "Paper Light",
         "tagline": "Minimalist Daylight & Carbon Ink",
+        "kind": "sencium",
         "colorScheme": "PaperLight",
         "iconTheme": "Tela-black-light",
         "cursorTheme": "capitaine-cursors",
+        "plasmaTheme": "SenciumGlass",
         "decor": "breeze",
         "microScheme": "catppuccin-latte",
         "wallpaper": "wallpapers/Static/Pstel-Window.png",
@@ -160,6 +230,17 @@ def rgb_to_hex(val, fallback="#202024"):
     except Exception:
         pass
     return fallback
+
+
+def is_light_hex(hex_color):
+    h = (hex_color or "").lstrip("#")
+    if len(h) != 6:
+        return False
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 145
+    except ValueError:
+        return False
 
 
 def write_png_rgba(path, width, height, rgba_bytes):
@@ -196,7 +277,6 @@ def extract_cursor_png(theme_dir):
             cursor_file = p
             break
     if not cursor_file:
-        # Take any regular file inside cursors/
         cdir = theme_dir / "cursors"
         if cdir.is_dir():
             for p in sorted(cdir.iterdir()):
@@ -218,7 +298,7 @@ def extract_cursor_png(theme_dir):
                 break
             ctype, subtype, pos = struct.unpack_from("<III", data, off)
             off += 12
-            if ctype == 0xFFFD0002:  # XCURSOR_IMAGE_TYPE
+            if ctype == 0xFFFD0002:
                 if best is None or subtype > best[0]:
                     best = (subtype, pos)
         if not best:
@@ -230,11 +310,10 @@ def extract_cursor_png(theme_dir):
         pix_off = pos + 36
         if w <= 0 or h <= 0 or w > 256 or h > 256 or pix_off + w * h * 4 > len(data):
             return ""
-        # Xcursor stores premultiplied ARGB in little-endian (B, G, R, A byte order)
         rgba = bytearray(w * h * 4)
         for i in range(w * h):
             b, g, r, a = data[pix_off + i * 4:pix_off + i * 4 + 4]
-            if a > 0 and a < 255:
+            if 0 < a < 255:
                 r = min(255, (r * 255) // a)
                 g = min(255, (g * 255) // a)
                 b = min(255, (b * 255) // a)
@@ -277,7 +356,6 @@ def find_sample_icons(theme_dir):
                     break
             if hit and hit not in found:
                 found.append(hit)
-        # Fallback: pick first 3 scalable/48 SVGs if still short
         if len(found) < 3:
             for rel in preferred_roots:
                 b = tdir / rel
@@ -293,7 +371,6 @@ def find_sample_icons(theme_dir):
         return found
 
     icons = search_in(theme_dir)
-    # Follow Inherits= if theme only overrides a subset (e.g. Tela-*-light/dark)
     if len(icons) < 3:
         idx = theme_dir / "index.theme"
         if idx.is_file():
@@ -320,7 +397,7 @@ def find_sample_icons(theme_dir):
 
 
 def cached_wall_thumb(rel_path, fallback_rel=""):
-    """Return cached 520px JPEG thumb path for a preset's wallpaper if available."""
+    """Return cached thumbnail or static image path for a preset's wallpaper if present."""
     for rel in (rel_path, fallback_rel):
         if not rel:
             continue
@@ -334,6 +411,28 @@ def cached_wall_thumb(rel_path, fallback_rel=""):
             return str(thumb)
         if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
             return str(p)
+    return ""
+
+
+def current_sddm_bg_preview():
+    """Return the active SDDM login background image (or poster frame) for lock previews."""
+    sddm_dir = SDDM_THEMES_DIR / "sencium"
+    bg_name = read_ini_key(sddm_dir / "theme.conf.user", "General", "background", "")
+    if not bg_name:
+        bg_name = read_ini_key(sddm_dir / "theme.conf", "General", "background", "smoky.jpg")
+    bg_dir = sddm_dir / "backgrounds"
+    if bg_name:
+        if re.search(r"\.(mp4|webm|mkv|mov)$", bg_name, re.I):
+            poster = bg_dir / "poster.jpg"
+            if poster.is_file():
+                return str(poster)
+        else:
+            cand = bg_dir / bg_name
+            if cand.is_file():
+                return str(cand)
+    for fallback in (bg_dir / "smoky.jpg", REPO / "themes/sddm/sencium/backgrounds/smoky.jpg"):
+        if fallback.is_file():
+            return str(fallback)
     return ""
 
 
@@ -361,22 +460,17 @@ def parse_color_scheme(path):
     }
 
 
-def list_color_schemes():
-    seen = {}
+def find_color_scheme(scheme_id):
+    if not scheme_id:
+        return None
     for d in (REPO / "themes/color-schemes", HOME / ".local/share/color-schemes", Path("/usr/share/color-schemes")):
-        if not d.is_dir():
-            continue
-        for p in sorted(d.glob("*.colors")):
-            if p.stem in seen:
-                continue
-            parsed = parse_color_scheme(p)
-            if parsed:
-                seen[p.stem] = parsed
-    repo_ids = [p["colorScheme"] for p in PRESETS]
-    return sorted(seen.values(), key=lambda x: (repo_ids.index(x["id"]) if x["id"] in repo_ids else 999, x["name"].lower()))
+        p = d / f"{scheme_id}.colors"
+        if p.is_file():
+            return parse_color_scheme(p)
+    return None
 
 
-def list_icon_themes():
+def list_icon_samples_map():
     seen = {}
     for base in (HOME / ".local/share/icons", Path("/usr/share/icons")):
         if not base.is_dir():
@@ -384,39 +478,56 @@ def list_icon_themes():
         for d in sorted(base.iterdir()):
             if not d.is_dir() or d.name in seen or d.name in ("default", "hicolor", "locolor"):
                 continue
-            idx = d / "index.theme"
-            if not idx.is_file():
+            if not (d / "index.theme").is_file():
                 continue
-            cp = configparser.ConfigParser(interpolation=None, strict=False)
-            try:
-                cp.read(idx, encoding="utf-8")
-            except Exception:
-                continue
-            if not cp.has_option("Icon Theme", "Directories"):
-                continue
-            if cp.getboolean("Icon Theme", "Hidden", fallback=False):
-                continue
-            label = cp.get("Icon Theme", "Name", fallback=d.name)
-            low = d.name.lower()
-            accent = "#d4d4d8"
-            for k, col in ICON_ACCENTS.items():
-                if k in low:
-                    accent = col
-                    break
             samples = find_sample_icons(d)
-            if not samples:
+            if samples:
+                seen[d.name] = samples
+    return seen
+
+
+def read_ini_key(path, group, key, default=""):
+    """Fast pure-Python INI reader supporting KDE multi-bracket groups."""
+    try:
+        in_group = False
+        header = f"[{group}]"
+        for raw in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or line.startswith(";"):
                 continue
-            seen[d.name] = {
-                "id": d.name,
-                "name": label,
-                "accent": accent,
-                "samples": samples,
-                "dark": "dark" in low or "black" in low or "dracula" in low,
-            }
-    return sorted(seen.values(), key=lambda x: (0 if x["id"].startswith("Tela") else 1, x["name"].lower()))
+            if line.startswith("[") and line.endswith("]"):
+                in_group = (line == header)
+                continue
+            if in_group and "=" in line:
+                k, _, v = line.partition("=")
+                if k.strip() == key:
+                    return v.strip() or default
+    except OSError:
+        pass
+    return default
 
 
-def list_cursor_themes():
+def parse_kde_defaults(path):
+    """Parse Plasma Look-and-Feel contents/defaults ([group][sub] key=val)."""
+    out = {}
+    cur = ""
+    try:
+        for raw in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                cur = line
+                continue
+            if cur and "=" in line:
+                k, _, v = line.partition("=")
+                out[(cur, k.strip())] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def list_installed_cursors():
     seen = {}
     for base in (HOME / ".icons", HOME / ".local/share/icons", Path("/usr/share/icons")):
         if not base.is_dir():
@@ -437,35 +548,233 @@ def list_cursor_themes():
             seen[d.name] = {
                 "id": d.name,
                 "name": label,
+                "tagline": d.name,
+                "isDefault": False,
                 "preview": extract_cursor_png(d),
             }
     return sorted(seen.values(), key=lambda x: x["name"].lower())
 
 
-def list_decors():
-    out = [
-        {"id": "breeze", "name": "Breeze", "tagline": "Native Plasma 6 window chrome",
-         "library": "org.kde.breeze", "theme": "", "buttons": []},
-    ]
-    for base in (HOME / ".local/share/aurorae/themes", REPO / "themes/aurorae", Path("/usr/share/aurorae/themes")):
+def list_kde_global_themes(icon_map):
+    """Discover installed KDE Plasma Look-and-Feel global themes."""
+    out = []
+    seen = set()
+    skip_ids = {"sencium.noir.desktop", "quarkssplashdarkerp6"}
+    for base in (HOME / ".local/share/plasma/look-and-feel", Path("/usr/share/plasma/look-and-feel")):
         if not base.is_dir():
             continue
         for d in sorted(base.iterdir()):
-            if not d.is_dir():
+            if not d.is_dir() or d.name in seen or d.name in skip_ids:
                 continue
-            did = f"aurorae:{d.name}"
-            if any(x["id"] == did for x in out):
+            defaults_file = d / "contents/defaults"
+            if not defaults_file.is_file():
                 continue
-            btns = [str(d / b) for b in ("minimize.svg", "maximize.svg", "close.svg") if (d / b).is_file()]
+            defs = parse_kde_defaults(defaults_file)
+            color_scheme = defs.get(("[kdeglobals][General]", "ColorScheme"), "")
+            if not color_scheme:
+                continue
+            seen.add(d.name)
+
+            name = d.name
+            tagline = "KDE Global Desktop Theme"
+            meta = d / "metadata.json"
+            if meta.is_file():
+                try:
+                    mj = json.loads(meta.read_text(encoding="utf-8"))
+                    kp = mj.get("KPlugin", {})
+                    name = kp.get("Name") or name
+                    tagline = kp.get("Description") or tagline
+                except Exception:
+                    pass
+
+            cs = find_color_scheme(color_scheme)
+            colors = cs["colors"] if cs else {
+                "bg": "#18181b", "view": "#222226", "surface": "#303036", "accent": "#7aa2f7", "fg": "#f4f4f5"
+            }
+            icon_theme = defs.get(("[kdeglobals][Icons]", "Theme"), "breeze-dark")
+            cursor_theme = defs.get(("[kcminputrc][Mouse]", "cursorTheme"), "breeze_cursors")
+            plasma_theme = defs.get(("[plasmarc][Theme]", "name"), "default")
+            dec_lib = defs.get(("[kwinrc][org.kde.kdecoration2]", "library"), "org.kde.breeze")
+            dec_theme = defs.get(("[kwinrc][org.kde.kdecoration2]", "theme"), "")
+            decor = "breeze"
+            if dec_lib == "org.kde.kwin.aurorae" and dec_theme.startswith("__aurorae__svg__"):
+                decor = "aurorae:" + dec_theme.removeprefix("__aurorae__svg__")
+
+            preview = ""
+            for cand in (
+                d / "contents/previews/fullscreenpreview.jpg",
+                d / "contents/previews/fullscreenpreview.png",
+                d / "contents/previews/preview.jpg",
+                d / "contents/previews/preview.png",
+            ):
+                if cand.is_file():
+                    preview = str(cand)
+                    break
+
+            light = is_light_hex(colors.get("bg", ""))
             out.append({
-                "id": did,
-                "name": d.name,
-                "tagline": "Aurorae custom window chrome",
-                "library": "org.kde.kwin.aurorae",
-                "theme": f"__aurorae__svg__{d.name}",
-                "buttons": btns,
+                "id": f"kde:{d.name}",
+                "lnfId": d.name,
+                "name": name,
+                "tagline": tagline,
+                "kind": "kde",
+                "colorScheme": color_scheme,
+                "iconTheme": icon_theme,
+                "cursorTheme": cursor_theme,
+                "plasmaTheme": plasma_theme,
+                "decor": decor,
+                "microScheme": "catppuccin-latte" if light else "catppuccin-mocha",
+                "wallThumb": preview,
+                "iconSamples": icon_map.get(icon_theme, []),
+                "light": light,
+                "colors": colors,
             })
     return out
+
+
+def list_global_themes(icon_map=None):
+    if icon_map is None:
+        icon_map = list_icon_samples_map()
+    items = []
+    for p in GLOBAL_PRESETS:
+        ep = dict(p)
+        ep["wallThumb"] = cached_wall_thumb(p.get("wallpaper", ""), p.get("fallbackWallpaper", ""))
+        ep["iconSamples"] = icon_map.get(p["iconTheme"], [])
+        items.append(ep)
+    items.extend(list_kde_global_themes(icon_map))
+    return items
+
+
+def list_lock_themes():
+    """List Sencium unified Lock+SDDM styles plus any external SDDM themes."""
+    bg_preview = current_sddm_bg_preview()
+    items = []
+    for s in SENCIUM_LOCK_STYLES:
+        entry = dict(s)
+        entry["preview"] = bg_preview
+        items.append(entry)
+
+    if SDDM_THEMES_DIR.is_dir():
+        for d in sorted(SDDM_THEMES_DIR.iterdir()):
+            if not d.is_dir() or d.name == "sencium":
+                continue
+            if not ((d / "Main.qml").is_file() or (d / "metadata.desktop").is_file()):
+                continue
+            name = d.name.replace("-", " ").replace("_", " ").title()
+            desc = "SDDM Login Theme"
+            screenshot = ""
+            meta = d / "metadata.desktop"
+            if meta.is_file():
+                name = read_ini_key(meta, "SddmGreeterTheme", "Name", name)
+                desc = read_ini_key(meta, "SddmGreeterTheme", "Description", desc)
+                sc = read_ini_key(meta, "SddmGreeterTheme", "Screenshot", "")
+                if sc and (d / sc).is_file():
+                    screenshot = str(d / sc)
+            if not screenshot:
+                for cand in ("preview.jpg", "preview.png", "screenshot.jpg", "screenshot.png", "background.jpg", "background.png"):
+                    if (d / cand).is_file():
+                        screenshot = str(d / cand)
+                        break
+            if d.name == "breeze":
+                desc = "Native KDE Plasma SDDM & Lock Screen"
+            items.append({
+                "id": f"sddm:{d.name}",
+                "name": name,
+                "tagline": desc,
+                "kind": "sddm",
+                "sddmTheme": d.name,
+                "style": "",
+                "preview": screenshot,
+                "colors": {"bg": "#11131a", "view": "#1a1d28", "surface": "#252938", "accent": "#7aa2f7", "fg": "#f4f4f8"},
+            })
+    return items
+
+
+def load_switcher_state():
+    try:
+        if SWITCHER_STATE.is_file():
+            data = json.loads(SWITCHER_STATE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_switcher_state(patch):
+    cur = load_switcher_state()
+    cur.update(patch)
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        SWITCHER_STATE.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return cur
+
+
+def detect_active_lock_theme():
+    sddm_cur = read_ini_key(SDDM_CONF, "Theme", "Current", "sencium")
+    if sddm_cur == "sencium":
+        sddm_dir = SDDM_THEMES_DIR / "sencium"
+        style = read_ini_key(sddm_dir / "theme.conf.user", "General", "style", "")
+        if not style:
+            # Also check lockscreen StyleConfig.js
+            sc_js = USR_PLASMA_SHELL / "contents/lockscreen/StyleConfig.js"
+            if sc_js.is_file():
+                m = re.search(r'style\s*=\s*["\']([a-z]+)["\']', sc_js.read_text(encoding="utf-8", errors="ignore"))
+                if m:
+                    style = m.group(1)
+        if style not in ("silent", "winter", "noir", "split"):
+            style = "silent"
+        return f"sencium:{style}"
+    return f"sddm:{sddm_cur}"
+
+
+def current_state(globals_list=None):
+    cfg = HOME / ".config"
+    sw = load_switcher_state()
+
+    color_scheme = read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "BlackGlass")
+    icon_theme = read_ini_key(cfg / "kdeglobals", "Icons", "Theme", "Tela-black")
+    cursor_theme = read_ini_key(cfg / "kcminputrc", "Mouse", "cursorTheme", "volantes_light_cursors")
+    lib = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "library", "org.kde.breeze")
+    dtheme = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "theme", "")
+    decor = "breeze"
+    if lib == "org.kde.kwin.aurorae" and dtheme.startswith("__aurorae__svg__"):
+        decor = "aurorae:" + dtheme.removeprefix("__aurorae__svg__")
+
+    if globals_list is None:
+        globals_list = list_global_themes()
+
+    global_id = sw.get("globalTheme", "")
+    active_global = next((g for g in globals_list if g["id"] == global_id), None)
+    if not active_global:
+        active_global = next((g for g in globals_list if g.get("colorScheme") == color_scheme), None)
+    if not active_global and globals_list:
+        active_global = globals_list[0]
+
+    global_id = active_global["id"] if active_global else "blackglass"
+    global_cursor = (active_global.get("cursorTheme") if active_global else "") or "volantes_light_cursors"
+
+    cursor_mode = sw.get("cursorMode", "default")
+    if cursor_mode not in ("default", "custom"):
+        cursor_mode = "default"
+    if cursor_mode == "custom" and not sw.get("cursorOverride"):
+        cursor_mode = "default"
+
+    lock_theme = detect_active_lock_theme()
+
+    return {
+        "lockTheme": lock_theme,
+        "globalTheme": global_id,
+        "cursorMode": cursor_mode,
+        "cursorOverride": sw.get("cursorOverride", "") if cursor_mode == "custom" else "",
+        "cursorTheme": cursor_theme,
+        "globalCursorTheme": global_cursor,
+        "colorScheme": color_scheme,
+        "iconTheme": icon_theme,
+        "decor": decor,
+    }
 
 
 def kwrite(file, groups, key, value):
@@ -476,57 +785,10 @@ def kwrite(file, groups, key, value):
     subprocess.run(cmd, check=False)
 
 
-def read_ini_key(path, group, key, default=""):
-    """Fast pure-Python KDE INI reader (~0.1ms vs subprocess kreadconfig6)."""
-    try:
-        in_group = False
-        header = f"[{group}]"
-        for raw in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("[") and line.endswith("]"):
-                in_group = (line == header)
-                continue
-            if in_group and "=" in line:
-                k, _, v = line.partition("=")
-                if k.strip() == key:
-                    return v.strip() or default
-    except OSError:
-        pass
-    return default
-
-
-def current_state():
-    cfg = HOME / ".config"
-    lib = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "library", "org.kde.breeze")
-    theme = read_ini_key(cfg / "kwinrc", "org.kde.kdecoration2", "theme", "")
-    decor = "breeze"
-    if lib == "org.kde.kwin.aurorae" and theme.startswith("__aurorae__svg__"):
-        decor = "aurorae:" + theme.removeprefix("__aurorae__svg__")
-    return {
-        "colorScheme": read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "BlackGlass"),
-        "iconTheme": read_ini_key(cfg / "kdeglobals", "Icons", "Theme", "Tela-black"),
-        "cursorTheme": read_ini_key(cfg / "kcminputrc", "Mouse", "cursorTheme", "volantes_light_cursors"),
-        "decor": decor,
-    }
-
-
-def is_light_hex(hex_color):
-    h = (hex_color or "").lstrip("#")
-    if len(h) != 6:
-        return False
-    try:
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-        return (0.299 * r + 0.587 * g + 0.114 * b) > 145
-    except ValueError:
-        return False
-
-
 def save_theme_state(preset_or_colors):
     try:
         STATE.mkdir(parents=True, exist_ok=True)
-        THEME_STATE.write_text(json.dumps(preset_or_colors, indent=2) + "\n")
+        THEME_STATE.write_text(json.dumps(preset_or_colors, indent=2) + "\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -542,14 +804,6 @@ def ensure_local_color_scheme(scheme_id):
         pass
 
 
-def find_color_scheme(scheme_id):
-    for d in (REPO / "themes/color-schemes", HOME / ".local/share/color-schemes", Path("/usr/share/color-schemes")):
-        p = d / f"{scheme_id}.colors"
-        if p.is_file():
-            return parse_color_scheme(p)
-    return None
-
-
 def apply_color(scheme_id):
     ensure_local_color_scheme(scheme_id)
     r = subprocess.run(["plasma-apply-colorscheme", scheme_id], capture_output=True, text=True)
@@ -557,7 +811,6 @@ def apply_color(scheme_id):
         p = HOME / ".local/share/color-schemes" / f"{scheme_id}.colors"
         if p.is_file():
             subprocess.run(["plasma-apply-colorscheme", str(p)], capture_output=True)
-    # Persist parsed palette (including light flag) for Sencium AI window & overlays
     cs = find_color_scheme(scheme_id)
     if cs:
         save_theme_state({
@@ -569,6 +822,8 @@ def apply_color(scheme_id):
 
 
 def apply_icon(icon_id):
+    if not icon_id:
+        return
     changer = Path("/usr/lib/plasma-changeicons")
     if changer.is_file():
         subprocess.run([str(changer), icon_id], capture_output=True)
@@ -576,8 +831,21 @@ def apply_icon(icon_id):
         kwrite("kdeglobals", ["Icons"], "Theme", icon_id)
 
 
-def apply_cursor(cursor_id):
+def apply_plasma_theme(theme_name):
+    if not theme_name:
+        return
+    if shutil.which("plasma-apply-desktoptheme"):
+        subprocess.run(["plasma-apply-desktoptheme", theme_name], capture_output=True)
+    else:
+        kwrite("plasmarc", ["Theme"], "name", theme_name)
+
+
+def apply_cursor_system(cursor_id):
+    if not cursor_id:
+        return
     subprocess.run(["plasma-apply-cursortheme", cursor_id], capture_output=True)
+    if LOGIN_THEME_HELPER.is_file():
+        subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "cursor", cursor_id], capture_output=True)
 
 
 def apply_decor(decor_id):
@@ -610,10 +878,7 @@ def sync_alacritty(colors):
         "# <<< sencium-theme <<<\n"
     )
     pattern = re.compile(r"\n?# >>> sencium-theme >>>.*?# <<< sencium-theme <<<\n?", re.S)
-    if pattern.search(txt):
-        new_txt = pattern.sub(block, txt)
-    else:
-        new_txt = txt.rstrip() + "\n" + block
+    new_txt = pattern.sub(block, txt) if pattern.search(txt) else (txt.rstrip() + "\n" + block)
     try:
         cfg.write_text(new_txt, encoding="utf-8")
     except OSError:
@@ -632,26 +897,168 @@ def sync_micro(scheme_name):
         pass
 
 
+def ensure_usr_plasma_shell_base():
+    """Ensure ~/.local/share/plasma/shells/org.kde.plasma.desktop mirrors system shell."""
+    if not (SYS_PLASMA_SHELL / "contents").is_dir():
+        return False
+    (USR_PLASMA_SHELL / "contents").mkdir(parents=True, exist_ok=True)
+    meta_dst = USR_PLASMA_SHELL / "metadata.json"
+    if not meta_dst.exists() and not meta_dst.is_symlink():
+        meta_dst.symlink_to(SYS_PLASMA_SHELL / "metadata.json")
+    for item in (SYS_PLASMA_SHELL / "contents").iterdir():
+        if item.name in ("lockscreen", "logout"):
+            continue
+        dst = USR_PLASMA_SHELL / "contents" / item.name
+        if not dst.exists() and not dst.is_symlink():
+            dst.symlink_to(item)
+    return True
+
+
+def sync_kde_lockscreen_sencium(style):
+    """Switch Plasma 6 lock screen to Sencium LockScreenUi with the chosen style."""
+    if not ensure_usr_plasma_shell_base() or not REPO_LOCKSCREEN_SRC.is_dir():
+        return
+    dst = USR_PLASMA_SHELL / "contents/lockscreen"
+    if dst.is_symlink():
+        dst.unlink()
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in REPO_LOCKSCREEN_SRC.iterdir():
+        if f.is_file():
+            shutil.copy2(f, dst / f.name)
+    (dst / "StyleConfig.js").write_text(f'.pragma library\nvar style = "{style}";\n', encoding="utf-8")
+
+
+def sync_kde_lockscreen_breeze():
+    """Restore native Plasma Breeze lock screen for kscreenlocker."""
+    sys_ls = SYS_PLASMA_SHELL / "contents/lockscreen"
+    dst = USR_PLASMA_SHELL / "contents/lockscreen"
+    if not sys_ls.is_dir():
+        return
+    if dst.is_symlink():
+        dst.unlink()
+    elif dst.is_dir():
+        shutil.rmtree(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.symlink_to(sys_ls)
+
+
+def apply_lock_theme(lock_id):
+    """Switch BOTH SDDM (after boot) and Plasma Lock Screen."""
+    if lock_id.startswith("sencium:"):
+        style = lock_id.split(":", 1)[1]
+        if style not in ("silent", "winter", "noir", "split"):
+            sys.exit(f"unknown sencium lock style: {style}")
+        sync_kde_lockscreen_sencium(style)
+        if LOGIN_THEME_HELPER.is_file():
+            r = subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "theme", "sencium", style], capture_output=True, text=True)
+            if r.returncode != 0 and r.stderr:
+                print(r.stderr.strip(), file=sys.stderr)
+        save_switcher_state({"lockTheme": f"sencium:{style}"})
+        print(f"lock → Sencium {style.title()}")
+        return
+
+    if lock_id.startswith("sddm:"):
+        theme = lock_id.split(":", 1)[1]
+    else:
+        theme = lock_id
+
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", theme) or not (SDDM_THEMES_DIR / theme).is_dir():
+        sys.exit(f"unknown SDDM theme: {lock_id}")
+
+    if theme == "breeze":
+        sync_kde_lockscreen_breeze()
+    elif theme == "sencium":
+        sync_kde_lockscreen_sencium("silent")
+
+    if LOGIN_THEME_HELPER.is_file():
+        r = subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "theme", theme], capture_output=True, text=True)
+        if r.returncode != 0 and r.stderr:
+            print(r.stderr.strip(), file=sys.stderr)
+    save_switcher_state({"lockTheme": f"sddm:{theme}"})
+    print(f"lock → {theme}")
+
+
+def apply_global_theme(global_id, with_wallpaper=False):
+    globals_list = list_global_themes()
+    g = next((x for x in globals_list if x["id"] == global_id), None)
+    if not g:
+        sys.exit(f"unknown global theme: {global_id}")
+
+    apply_color(g["colorScheme"])
+    if g.get("iconTheme"):
+        apply_icon(g["iconTheme"])
+    if g.get("plasmaTheme"):
+        apply_plasma_theme(g["plasmaTheme"])
+    if g.get("decor"):
+        apply_decor(g["decor"])
+    sync_alacritty(g["colors"])
+    sync_micro(g.get("microScheme", ""))
+    save_theme_state({"id": g["id"], "name": g["name"], "light": g.get("light", False), **g["colors"]})
+
+    sw = save_switcher_state({"globalTheme": g["id"]})
+    # Cursor is part of the Global theme when Cursor tab is set to Default!
+    if sw.get("cursorMode", "default") == "default" and g.get("cursorTheme"):
+        apply_cursor_system(g["cursorTheme"])
+
+    if with_wallpaper:
+        wp_tool = REPO / "bin/sencium-wallpaper"
+        for rel in (g.get("wallpaper", ""), g.get("fallbackWallpaper", "")):
+            if rel and (REPO / rel).is_file() and wp_tool.is_file():
+                subprocess.Popen([str(wp_tool), "set", str(REPO / rel), "--target", "desktop"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                break
+    print(f"global → {g['name']}")
+
+
+def apply_cursor_choice(cursor_id):
+    if cursor_id == "default":
+        cur = current_state()
+        target_cursor = cur.get("globalCursorTheme") or "volantes_light_cursors"
+        save_switcher_state({"cursorMode": "default", "cursorOverride": ""})
+        apply_cursor_system(target_cursor)
+        print(f"cursor → Default ({target_cursor})")
+    else:
+        save_switcher_state({"cursorMode": "custom", "cursorOverride": cursor_id})
+        apply_cursor_system(cursor_id)
+        print(f"cursor → {cursor_id}")
+
+
 def cmd_list():
     repo_cs = REPO / "themes/color-schemes"
     if repo_cs.is_dir():
         for p in repo_cs.glob("*.colors"):
             ensure_local_color_scheme(p.stem)
-    icons = list_icon_themes()
-    icon_map = {x["id"]: x["samples"] for x in icons}
-    enriched_presets = []
-    for p in PRESETS:
-        ep = dict(p)
-        ep["wallThumb"] = cached_wall_thumb(p.get("wallpaper", ""), p.get("fallbackWallpaper", ""))
-        ep["iconSamples"] = icon_map.get(p["iconTheme"], [])
-        enriched_presets.append(ep)
+
+    icon_map = list_icon_samples_map()
+    globals_list = list_global_themes(icon_map)
+    cur = current_state(globals_list)
+    installed_cursors = list_installed_cursors()
+    cursor_by_id = {c["id"]: c for c in installed_cursors}
+
+    resolved_id = cur.get("globalCursorTheme") or "volantes_light_cursors"
+    resolved_obj = cursor_by_id.get(resolved_id, {})
+    resolved_name = resolved_obj.get("name") or resolved_id
+
+    default_cursor_entry = {
+        "id": "default",
+        "name": "Default",
+        "tagline": f"Global Theme · {resolved_name}",
+        "isDefault": True,
+        "resolvedCursor": resolved_id,
+        "resolvedName": resolved_name,
+        "preview": resolved_obj.get("preview", ""),
+    }
+
+    # Add friendly cursor display names onto global themes
+    for g in globals_list:
+        cid = g.get("cursorTheme", "")
+        g["cursorName"] = cursor_by_id.get(cid, {}).get("name", cid)
+
     print(json.dumps({
-        "current": current_state(),
-        "presets": enriched_presets,
-        "colors": list_color_schemes(),
-        "icons": icons,
-        "cursors": list_cursor_themes(),
-        "decors": list_decors(),
+        "current": cur,
+        "locks": list_lock_themes(),
+        "globals": globals_list,
+        "cursors": [default_cursor_entry] + installed_cursors,
     }))
 
 
@@ -660,46 +1067,30 @@ def cmd_apply_preset(args):
     ids = [a for a in args if not a.startswith("--")]
     if len(ids) != 1:
         sys.exit("usage: sencium-theme apply-preset ID [--with-wallpaper]")
-    p = next((x for x in PRESETS if x["id"] == ids[0]), None)
-    if not p:
-        sys.exit(f"unknown preset: {ids[0]}")
-
-    apply_color(p["colorScheme"])
-    if p.get("iconTheme"):
-        apply_icon(p["iconTheme"])
-    if p.get("cursorTheme"):
-        apply_cursor(p["cursorTheme"])
-    if p.get("decor"):
-        apply_decor(p["decor"])
-    sync_alacritty(p["colors"])
-    sync_micro(p.get("microScheme", ""))
-    save_theme_state({"id": p["id"], "name": p["name"], "light": p.get("light", False), **p["colors"]})
-
-    if with_wp:
-        wp_tool = REPO / "bin/sencium-wallpaper"
-        for rel in (p.get("wallpaper", ""), p.get("fallbackWallpaper", "")):
-            if rel and (REPO / rel).is_file() and wp_tool.is_file():
-                subprocess.Popen([str(wp_tool), "set", str(REPO / rel), "--target", "desktop"],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                break
-    print(f"preset → {p['name']}")
+    apply_global_theme(ids[0], with_wallpaper=with_wp)
 
 
 def cmd_set(args):
     if len(args) != 2:
-        sys.exit("usage: sencium-theme set color|icon|cursor|decor VALUE")
+        sys.exit("usage: sencium-theme set lock|global|cursor|color|icon|decor VALUE")
     kind, val = args
-    if kind == "color":
+    if kind == "lock":
+        apply_lock_theme(val)
+    elif kind == "global":
+        apply_global_theme(val)
+    elif kind == "cursor":
+        apply_cursor_choice(val)
+    elif kind == "color":
         apply_color(val)
+        print(f"color → {val}")
     elif kind == "icon":
         apply_icon(val)
-    elif kind == "cursor":
-        apply_cursor(val)
+        print(f"icon → {val}")
     elif kind == "decor":
         apply_decor(val)
+        print(f"decor → {val}")
     else:
         sys.exit(f"unknown kind: {kind}")
-    print(f"{kind} → {val}")
 
 
 def main():

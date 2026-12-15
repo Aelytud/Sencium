@@ -272,6 +272,7 @@ COPIES=(
     "config/kde/dolphinrc|.config/dolphinrc"
     "config/kde/konsolerc|.config/konsolerc"
     "config/kde/kglobalshortcutsrc|.config/kglobalshortcutsrc"
+    "config/kde/spectaclerc|.config/spectaclerc"
     "config/gtk/gtk-3.0/settings.ini|.config/gtk-3.0/settings.ini"
     "config/gtk/gtk-4.0/settings.ini|.config/gtk-4.0/settings.ini"
     "config/gtk/xsettingsd/xsettingsd.conf|.config/xsettingsd/xsettingsd.conf"
@@ -282,6 +283,9 @@ COPIES=(
     "config/applications/sencium-wallpaper-workshop.desktop|.local/share/applications/sencium-wallpaper-workshop.desktop"
     "config/applications/sencium-theme-switcher.desktop|.local/share/applications/sencium-theme-switcher.desktop"
     "config/applications/sencium-ai-ask.desktop|.local/share/applications/sencium-ai-ask.desktop"
+    # Music island + floating lyrics (Quickshell), started with the session.
+    "config/autostart/sencium-music.desktop|.config/autostart/sencium-music.desktop"
+    "config/applications/sencium-music-settings.desktop|.local/share/applications/sencium-music-settings.desktop"
     # Helium's own icon fills the whole 256 px, the Tela icons around it in the
     # panel only about 208 — this copy has the same margin. Tela has no Helium
     # icon, so the lookup falls through to hicolor, and ~/.local comes first.
@@ -309,6 +313,8 @@ TEMPLATED=(
     ".local/share/applications/sencium-wallpaper-workshop.desktop"
     ".local/share/applications/sencium-theme-switcher.desktop"
     ".local/share/applications/sencium-ai-ask.desktop"
+    ".config/autostart/sencium-music.desktop"
+    ".local/share/applications/sencium-music-settings.desktop"
     ".local/share/applications/sencium-rgb-magma.desktop"
     ".local/share/applications/sencium-rgb-off.desktop"
 )
@@ -325,7 +331,6 @@ THEME_ASSETS=(
 # Widget sources: "<repo-directory>|<glob of the plasmoid folders>"
 WIDGET_SOURCES=(
     "widgets/nothing-kde-widgets|packages/*"
-    "widgets/plasmusic-toolbar|src"
     "widgets/poor-nothing-kde-widgets|widgets/*"
     "widgets|sencium-panel-delay"
 )
@@ -1017,7 +1022,10 @@ install_themes() {
     if [[ -d "$sys_shell/contents" && -d "$lnf_src/lockscreen" ]]; then
         local shell_ok=1
         [[ -L "$usr_shell/metadata.json" ]] || shell_ok=0
-        [[ -d "$usr_shell/contents/lockscreen" ]] && diff -rq "$lnf_src/lockscreen" "$usr_shell/contents/lockscreen" &>/dev/null || shell_ok=0
+        # Preserve an explicit symlink to Breeze lockscreen (set via Theme Switcher)
+        if [[ ! -L "$usr_shell/contents/lockscreen" ]]; then
+            [[ -d "$usr_shell/contents/lockscreen" ]] && diff -rq --exclude=StyleConfig.js "$lnf_src/lockscreen" "$usr_shell/contents/lockscreen" &>/dev/null || shell_ok=0
+        fi
         if [[ -d "$lnf_src/logout" ]]; then
             [[ -d "$usr_shell/contents/logout" ]] && diff -rq "$lnf_src/logout" "$usr_shell/contents/logout" &>/dev/null || shell_ok=0
         fi
@@ -1034,9 +1042,14 @@ install_themes() {
                 [[ "$base" == "lockscreen" || "$base" == "logout" ]] && continue
                 ln -sfn "$item" "$usr_shell/contents/$base"
             done
-            rsync -a --delete "$lnf_src/lockscreen/" "$usr_shell/contents/lockscreen/"
+            if [[ ! -L "$usr_shell/contents/lockscreen" ]]; then
+                local existing_style=""
+                [[ -f "$usr_shell/contents/lockscreen/StyleConfig.js" ]] && existing_style="$(cat "$usr_shell/contents/lockscreen/StyleConfig.js")"
+                rsync -a --delete "$lnf_src/lockscreen/" "$usr_shell/contents/lockscreen/"
+                [[ -n "$existing_style" ]] && printf '%s\n' "$existing_style" > "$usr_shell/contents/lockscreen/StyleConfig.js"
+            fi
             [[ -d "$lnf_src/logout" ]] && rsync -a --delete "$lnf_src/logout/" "$usr_shell/contents/logout/"
-            ok "Plasma shell lockscreen & logout → Sencium Noir"
+            ok "Plasma shell lockscreen & logout → Sencium"
             note "Plasma shell lockscreen & logout updated"
         fi
     fi
@@ -1283,6 +1296,8 @@ SDDM_THEME_DST="/usr/share/sddm/themes/sencium"
 SDDM_CONF="/etc/sddm.conf.d/10-sencium.conf"
 LOGIN_HELPER="/usr/local/lib/sencium/sencium-login-wallpaper"
 LOGIN_POLICY="/usr/share/polkit-1/actions/org.sencium.login-wallpaper.policy"
+LOGIN_THEME_HELPER="/usr/local/lib/sencium/sencium-login-theme"
+LOGIN_THEME_POLICY="/usr/share/polkit-1/actions/org.sencium.login-theme.policy"
 PAM_SYSTEM_AUTH="/etc/pam.d/system-auth"
 
 # cursorTheme from kcminputrc, or empty.
@@ -1291,7 +1306,10 @@ cursor_theme() {
 }
 
 sddm_conf_content() {
-    local cursor; cursor="$(cursor_theme)"
+    local cursor current_theme
+    cursor="$(cursor_theme)"
+    current_theme="$(sed -n '/^\[Theme\]/,/^\[/{s/^Current=//p}' "$SDDM_CONF" 2>/dev/null | head -1)"
+    [[ -n "$current_theme" && -d "/usr/share/sddm/themes/$current_theme" ]] || current_theme="sencium"
     cat <<EOF
 [General]
 DisplayServer=wayland
@@ -1302,7 +1320,7 @@ Numlock=on
 CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
 
 [Theme]
-Current=sencium
+Current=${current_theme}
 CursorTheme=${cursor:-volantes_light_cursors}
 EOF
 }
@@ -1348,9 +1366,11 @@ install_login_screen() {
         err "$SDDM_CONF could not be written"
     fi
 
-    # --- Helper for the wallpaper switcher ---
+    # --- Helpers for the wallpaper & theme switchers ---
     for pair in "login/sencium-login-wallpaper|$LOGIN_HELPER|755" \
                 "login/org.sencium.login-wallpaper.policy|$LOGIN_POLICY|644" \
+                "login/sencium-login-theme|$LOGIN_THEME_HELPER|755" \
+                "login/org.sencium.login-theme.policy|$LOGIN_THEME_POLICY|644" \
                 "login/system-auth|$PAM_SYSTEM_AUTH|644"; do
         IFS='|' read -r src dst f <<< "$pair"
         if cmp -s "$SENCIUM_DIR/$src" "$dst"; then
@@ -1996,8 +2016,10 @@ setup_helium_profile() {
     command -v jq &>/dev/null || { warn "jq missing — Helium profile unchanged"; return; }
 
     local src="$SENCIUM_DIR/$HELIUM_BG" bg_ok=1 prefs_ok=1 tmp
-    [[ -f "$src" ]] || { warn "$HELIUM_BG missing from the repo"; return; }
-    cmp -s "$src" "$HELIUM_PROFILE/background.jpg" || bg_ok=0
+    [[ -f "$src" ]] || src="$SENCIUM_DIR/$LOGIN_BG"
+    if [[ -f "$src" ]]; then
+        cmp -s "$src" "$HELIUM_PROFILE/background.jpg" || bg_ok=0
+    fi
     helium_prefs_ok || prefs_ok=0
 
     if (( bg_ok && prefs_ok )); then
@@ -2206,6 +2228,10 @@ mode_status() {
             && cmp -s "$SENCIUM_DIR/login/org.sencium.login-wallpaper.policy" "$LOGIN_POLICY" \
             && ok "switcher may set the login background" \
             || warn "login wallpaper helper missing / differs"
+        cmp -s "$SENCIUM_DIR/login/sencium-login-theme" "$LOGIN_THEME_HELPER" \
+            && cmp -s "$SENCIUM_DIR/login/org.sencium.login-theme.policy" "$LOGIN_THEME_POLICY" \
+            && ok "switcher may switch SDDM theme & cursor" \
+            || warn "login theme helper missing / differs"
         cmp -s "$SENCIUM_DIR/login/system-auth" "$PAM_SYSTEM_AUTH" \
             && ok "progressive login lockout (30s → 1m → 10m) configured" \
             || warn "$PAM_SYSTEM_AUTH differs (no progressive lockout)"
@@ -2293,8 +2319,12 @@ mode_status() {
     else
         helium_prefs_ok && ok "Ctrl+Shift+L → Bitwarden autofill" \
             || warn "Ctrl+Shift+L not bound to Bitwarden autofill"
-        cmp -s "$SENCIUM_DIR/$HELIUM_BG" "$HELIUM_PROFILE/background.jpg" \
-            && ok "background matches the repo" || warn "background differs"
+        local hbg="$SENCIUM_DIR/$HELIUM_BG"
+        [[ -f "$hbg" ]] || hbg="$SENCIUM_DIR/$LOGIN_BG"
+        if [[ -f "$hbg" ]]; then
+            cmp -s "$hbg" "$HELIUM_PROFILE/background.jpg" \
+                && ok "background matches the repo" || warn "background differs"
+        fi
     fi
 
     step "SSH agent (Bitwarden)"
@@ -2398,7 +2428,7 @@ collect_answers() {
         PANEL_MODE="$(setting panel)"
         if [[ "$PANEL_MODE" != normal && "$PANEL_MODE" != oled ]]; then
             explain "normal: the taskbar is always visible at the bottom." \
-                    "oled:   it hides itself 10 s after the pointer leaves, so it can't burn in."
+                    "oled:   it hides itself 2 s after the pointer leaves, so it can't burn in."
             PANEL_MODE="$(choose "Taskbar style" normal normal oled)"
         fi
     fi

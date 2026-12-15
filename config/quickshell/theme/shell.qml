@@ -1,11 +1,13 @@
-// sencium — theme switcher (Meta+Shift+T)
+// sencium: theme switcher (Meta+Shift+T)
 //
-// Presets (Plasma colours, icons, cursor, window decoration, Alacritty and
-// Micro colours, optionally a wallpaper) and the single parts on their own
-// tabs. Same ribbon as the wallpaper switcher; bin/sencium-theme applies.
+// Three focused tabs on the slanted ribbon:
+//   1. Lock:   switches SDDM (after boot) and KDE Lock Screen together
+//   2. Global: switches full desktop themes (Sencium & KDE global themes)
+//   3. Cursor: switches Xcursor themes, with a Default option that always
+//               follows the active Global theme's cursor
 //
 // Keys:  ←/→ / A/D  move     ↑/↓ / W/S  ribbon ↔ tab bar     Enter / E  apply
-//        /          search   Esc / Q    close
+//        1 / 2 / 3  tabs     /          search               Esc / Q    close
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -27,36 +29,32 @@ ShellRoot {
                                        : (installedFonts.indexOf("IBM Plex Sans") >= 0 ? "IBM Plex Sans" : "Sans")
 
     readonly property var tabs: [
-        { key: "presets", label: "Presets" },
-        { key: "colors",  label: "Colors" },
-        { key: "icons",   label: "Icons" },
-        { key: "cursors", label: "Cursors" },
-        { key: "decors",  label: "Decor" }
+        { key: "lock",    label: "Lock" },
+        { key: "global",  label: "Global" },
+        { key: "cursors", label: "Cursor" }
     ]
 
     // --- State -------------------------------------------------------------
-    property var payload: ({ current: {}, presets: [], colors: [], icons: [], cursors: [], decors: [] })
-    property string activeTab: "presets"
+    property var payload: ({ current: {}, locks: [], globals: [], cursors: [] })
+    property string activeTab: "lock"
     property string searchQuery: ""
     property bool searchFocused: false
     property int selectedIndex: 0
     property string focusZone: "banner"   // "banner" | "bottom"
-    property int barFocusIdx: 0           // 0..4 instant tabs
+    property int barFocusIdx: 0           // 0..2 instant tabs
     property bool closing: false
     property bool initialized: false
     property real openProgress: 0.0
     property real applyPulse: 0.0
     property string appliedToast: ""
 
-    readonly property int barItemCount: 5
+    readonly property int barItemCount: tabs.length
 
     readonly property var currentState: payload.current || ({})
     readonly property var rawList: {
-        if (activeTab === "presets") return payload.presets || []
-        if (activeTab === "colors")  return payload.colors || []
-        if (activeTab === "icons")   return payload.icons || []
+        if (activeTab === "lock")    return payload.locks || []
+        if (activeTab === "global")  return payload.globals || []
         if (activeTab === "cursors") return payload.cursors || []
-        if (activeTab === "decors")  return payload.decors || []
         return []
     }
     readonly property var shown: {
@@ -65,7 +63,7 @@ ShellRoot {
         const out = []
         for (let i = 0; i < rawList.length; i++) {
             const it = rawList[i]
-            const hay = ((it.name || "") + " " + (it.id || "")).toLowerCase()
+            const hay = ((it.name || "") + " " + (it.id || "") + " " + (it.tagline || "")).toLowerCase()
             if (hay.indexOf(q) >= 0) out.push(it)
         }
         return out
@@ -83,11 +81,14 @@ ShellRoot {
 
     function isItemActive(item) {
         if (!item) return false
-        if (activeTab === "presets") return item.colorScheme === currentState.colorScheme
-        if (activeTab === "colors")  return item.id === currentState.colorScheme
-        if (activeTab === "icons")   return item.id === currentState.iconTheme
-        if (activeTab === "cursors") return item.id === currentState.cursorTheme
-        if (activeTab === "decors")  return item.id === currentState.decor
+        if (activeTab === "lock") return item.id === currentState.lockTheme
+        if (activeTab === "global") return item.id === currentState.globalTheme
+        if (activeTab === "cursors") {
+            if (item.isDefault || item.id === "default") {
+                return (currentState.cursorMode || "default") === "default"
+            }
+            return currentState.cursorMode === "custom" && item.id === currentState.cursorTheme
+        }
         return false
     }
 
@@ -144,26 +145,54 @@ ShellRoot {
     function applySelected() {
         if (!selectedItem || closing) return
         const item = selectedItem
-        if (activeTab === "presets") {
-            applier.command = [backend, "apply-preset", item.id]
-            let next = Object.assign({}, currentState)
+        let next = Object.assign({}, currentState)
+        let nextCursors = payload.cursors || []
+
+        if (activeTab === "lock") {
+            applier.command = [backend, "set", "lock", item.id]
+            next.lockTheme = item.id
+            appliedToast = "Lock & SDDM → " + item.name
+        } else if (activeTab === "global") {
+            applier.command = [backend, "set", "global", item.id]
+            next.globalTheme = item.id
             next.colorScheme = item.colorScheme
             if (item.iconTheme) next.iconTheme = item.iconTheme
-            if (item.cursorTheme) next.cursorTheme = item.cursorTheme
             if (item.decor) next.decor = item.decor
-            payload = Object.assign({}, payload, { current: next })
-        } else {
-            const map = { colors: "color", icons: "icon", cursors: "cursor", decors: "decor" }
-            applier.command = [backend, "set", map[activeTab], item.id]
-            let next = Object.assign({}, currentState)
-            if (activeTab === "colors") next.colorScheme = item.id
-            else if (activeTab === "icons") next.iconTheme = item.id
-            else if (activeTab === "cursors") next.cursorTheme = item.id
-            else if (activeTab === "decors") next.decor = item.id
-            payload = Object.assign({}, payload, { current: next })
+            if (item.cursorTheme) {
+                next.globalCursorTheme = item.cursorTheme
+                if ((next.cursorMode || "default") === "default") {
+                    next.cursorTheme = item.cursorTheme
+                }
+                // Keep Default cursor card preview in sync immediately
+                if (nextCursors.length > 0 && nextCursors[0].isDefault) {
+                    const matched = nextCursors.find(c => !c.isDefault && c.id === item.cursorTheme)
+                    const updatedDefault = Object.assign({}, nextCursors[0], {
+                        resolvedCursor: item.cursorTheme,
+                        resolvedName: matched ? matched.name : item.cursorTheme,
+                        tagline: "Global Theme · " + (matched ? matched.name : item.cursorTheme),
+                        preview: matched ? matched.preview : nextCursors[0].preview
+                    })
+                    nextCursors = [updatedDefault].concat(nextCursors.slice(1))
+                }
+            }
+            appliedToast = "Global Theme → " + item.name
+        } else if (activeTab === "cursors") {
+            applier.command = [backend, "set", "cursor", item.id]
+            if (item.isDefault || item.id === "default") {
+                next.cursorMode = "default"
+                next.cursorOverride = ""
+                next.cursorTheme = item.resolvedCursor || next.globalCursorTheme || next.cursorTheme
+                appliedToast = "Cursor → Default (" + (item.resolvedName || next.cursorTheme) + ")"
+            } else {
+                next.cursorMode = "custom"
+                next.cursorOverride = item.id
+                next.cursorTheme = item.id
+                appliedToast = "Cursor → " + item.name
+            }
         }
+
+        payload = Object.assign({}, payload, { current: next, cursors: nextCursors })
         applier.startDetached()
-        appliedToast = "Applied " + item.name
         pulseAnim.restart()
         toastTimer.restart()
     }
@@ -196,7 +225,7 @@ ShellRoot {
 
     Timer {
         id: toastTimer
-        interval: 1200
+        interval: 1500
         onTriggered: root.appliedToast = ""
     }
 
@@ -331,7 +360,7 @@ ShellRoot {
                     }
                 }
 
-                // Fixed pool of slices, recycled while scrolling
+                // Fixed pool of slanted parallelogram slices
                 Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -373,7 +402,6 @@ ShellRoot {
                             height: cardH
                             z: isCenter ? 15 : (hovered ? 8 : 2)
 
-
                             // Parallelogram clip
                             Item {
                                 width: slot.cardW
@@ -408,171 +436,339 @@ ShellRoot {
                                         height: stage.sliceH
                                         anchors.centerIn: parent
 
-                                    Rectangle { anchors.fill: parent; color: slot.cBg }
+                                        Rectangle { anchors.fill: parent; color: slot.cBg }
 
-                                    // Presets: the preset's wallpaper, faded into its palette
-                                    Image {
-                                        visible: root.activeTab === "presets" && Boolean(slot.item && slot.item.wallThumb)
-                                        anchors.fill: parent
-                                        source: (root.activeTab === "presets" && slot.item && slot.item.wallThumb)
-                                                ? ("file://" + slot.item.wallThumb)
-                                                : ""
-                                        sourceSize.width: 640
-                                        fillMode: Image.PreserveAspectCrop
-                                        asynchronous: true
-                                        cache: true
-                                        opacity: 0.34 + 0.14 * slot.weight
-                                    }
-
-                                    // Palette-tinted dark/light readability veil on presets
-                                    Rectangle {
-                                        visible: root.activeTab === "presets"
-                                        anchors.fill: parent
-                                        gradient: Gradient {
-                                            GradientStop { position: 0.0; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.45) }
-                                            GradientStop { position: 0.6; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.72) }
-                                            GradientStop { position: 1.0; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.94) }
+                                        // Backdrop preview image (Lock wallpaper / Global wallpaper or KDE preview)
+                                        Image {
+                                            readonly property string bgSrc: {
+                                                if (!slot.item) return ""
+                                                if (root.activeTab === "lock" && slot.item.preview) return "file://" + slot.item.preview
+                                                if (root.activeTab === "global" && slot.item.wallThumb) return "file://" + slot.item.wallThumb
+                                                return ""
+                                            }
+                                            visible: bgSrc.length > 0
+                                            anchors.fill: parent
+                                            source: bgSrc
+                                            sourceSize.width: 640
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: true
+                                            opacity: root.activeTab === "lock" ? (0.38 + 0.16 * slot.weight) : (0.30 + 0.14 * slot.weight)
                                         }
-                                    }
 
-
-                                    // Presets: icon samples, name, palette
-                                    Column {
-                                        visible: root.activeTab === "presets"
-                                        anchors.centerIn: parent
-                                        spacing: 20
-                                        opacity: Math.max(0, (slot.weight - 0.18) / 0.82)
-
-                                        Row {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            spacing: 18
-                                            Repeater {
-                                                model: slot.item && slot.item.iconSamples ? slot.item.iconSamples : []
-                                                Image {
-                                                    required property var modelData
-                                                    width: 44; height: 44
-                                                    source: "file://" + modelData
-                                                    sourceSize.width: 88; sourceSize.height: 88
-                                                    fillMode: Image.PreserveAspectFit
-                                                    asynchronous: true; cache: true
-                                                }
+                                        // Palette-tinted readability veil
+                                        Rectangle {
+                                            visible: root.activeTab === "lock" || root.activeTab === "global"
+                                            anchors.fill: parent
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.42) }
+                                                GradientStop { position: 0.6; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.72) }
+                                                GradientStop { position: 1.0; color: Qt.rgba(slot.cBg.r, slot.cBg.g, slot.cBg.b, 0.94) }
                                             }
                                         }
 
-                                        Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: slot.item ? slot.item.name : ""
-                                            color: slot.cFg
-                                            font.family: root.fontSans
-                                            font.pixelSize: 28
-                                            font.weight: Font.DemiBold
-                                        }
-
-                                        Row {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            spacing: 6
-                                            Repeater {
-                                                model: [slot.cBg, slot.cView, slot.cSurf, slot.cAcc]
-                                                Rectangle {
-                                                    required property color modelData
-                                                    width: 22; height: 6
-                                                    color: modelData
-                                                    border.width: 1
-                                                    border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.2)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                        // Colors: swatches + name
+                                        // === 1) LOCK TAB: Live SDDM + Lock Screen Layout Mockup ===
                                         Column {
-                                            visible: root.activeTab === "colors"
+                                            visible: root.activeTab === "lock"
                                             anchors.centerIn: parent
-                                            spacing: 22
+                                            spacing: 16
+                                            opacity: Math.max(0, (slot.weight - 0.15) / 0.85)
+
+                                            // Mini screen frame (16:9 preview of the exact lock/SDDM layout)
+                                            Rectangle {
+                                                id: lockFrame
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                width: 316
+                                                height: 178
+                                                radius: 8
+                                                color: "#090a10"
+                                                border.width: 1
+                                                border.color: slot.isApplied ? "#aaffffff" : "#34ffffff"
+                                                clip: true
+
+                                                readonly property string st: slot.item && slot.item.style ? slot.item.style : ""
+                                                readonly property bool isExt: slot.item && slot.item.kind === "sddm"
+
+                                                Image {
+                                                    visible: Boolean(slot.item && slot.item.preview)
+                                                    anchors.fill: parent
+                                                    source: (slot.item && slot.item.preview) ? ("file://" + slot.item.preview) : ""
+                                                    sourceSize.width: 480
+                                                    fillMode: Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                    cache: true
+                                                    opacity: lockFrame.isExt ? 0.92 : 0.62
+                                                }
+
+                                                Rectangle {
+                                                    visible: !lockFrame.isExt
+                                                    anchors.fill: parent
+                                                    gradient: Gradient {
+                                                        GradientStop { position: 0.0; color: "#2a06070c" }
+                                                        GradientStop { position: 1.0; color: "#a805070c" }
+                                                    }
+                                                }
+
+                                                // Mockup: Sencium Silent (SilentSDDM)
+                                                Column {
+                                                    visible: lockFrame.st === "silent"
+                                                    anchors.centerIn: parent
+                                                    spacing: 7
+                                                    Text {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        text: "09:42"
+                                                        color: "#ffffff"
+                                                        font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.DemiBold
+                                                    }
+                                                    Rectangle {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        width: 30; height: 30; radius: 15
+                                                        color: "#2cffffff"; border.width: 1; border.color: "#77ffffff"
+                                                        Text { anchors.centerIn: parent; text: "E"; color: "#ffffff"; font.pixelSize: 12; font.weight: Font.Medium }
+                                                    }
+                                                    Row {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        spacing: 5
+                                                        Rectangle {
+                                                            width: 120; height: 22; radius: 6
+                                                            color: "#cc11131a"; border.width: 1; border.color: "#66ffffff"
+                                                            Text { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "● ● ● ● ●"; color: "#f5f5f8"; font.pixelSize: 7 }
+                                                        }
+                                                        Rectangle {
+                                                            width: 22; height: 22; radius: 6
+                                                            color: "#f5f5f8"
+                                                            Text { anchors.centerIn: parent; text: "→"; color: "#0c0d13"; font.pixelSize: 10; font.weight: Font.Bold }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Mockup: Sencium Winter (qylock Winter)
+                                                Column {
+                                                    visible: lockFrame.st === "winter"
+                                                    anchors.centerIn: parent
+                                                    spacing: 12
+                                                    Column {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        spacing: 2
+                                                        Text {
+                                                            anchors.horizontalCenter: parent.horizontalCenter
+                                                            text: "09:42"
+                                                            color: "#ffffff"
+                                                            font.family: root.fontSans; font.pixelSize: 36; font.weight: Font.Light
+                                                        }
+                                                        Text {
+                                                            anchors.horizontalCenter: parent.horizontalCenter
+                                                            text: "TUESDAY, DECEMBER 15"
+                                                            color: "#cde4ef"
+                                                            font.family: root.fontSans; font.pixelSize: 6; font.letterSpacing: 3
+                                                        }
+                                                    }
+                                                    Column {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        spacing: 4
+                                                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "USER"; color: "#9eb0bd"; font.pixelSize: 5; font.letterSpacing: 2 }
+                                                        Item {
+                                                            anchors.horizontalCenter: parent.horizontalCenter
+                                                            width: 146; height: 22
+                                                            Rectangle { anchors.fill: parent; radius: 3; color: "#55070a11" }
+                                                            Text { anchors.centerIn: parent; text: "·  ·  ·  ·  ·"; color: "#ffffff"; font.pixelSize: 13 }
+                                                            Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1.5; color: "#cde4ef" }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Mockup: Sencium Noir (OLED Card)
+                                                Column {
+                                                    visible: lockFrame.st === "noir"
+                                                    anchors.centerIn: parent
+                                                    spacing: 10
+                                                    Text {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        text: "09:42"
+                                                        color: "#ffffff"
+                                                        font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.Medium
+                                                    }
+                                                    Rectangle {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        width: 162; height: 74; radius: 7
+                                                        color: "#dc0c0d13"; border.width: 1; border.color: "#36ffffff"
+                                                        Column {
+                                                            anchors.centerIn: parent; spacing: 7
+                                                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 20; height: 20; radius: 10; color: "#2affffff"; border.width: 1; border.color: "#55ffffff" }
+                                                            Row {
+                                                                spacing: 4
+                                                                Rectangle { width: 104; height: 20; radius: 4; color: "#cc151722"; border.width: 1; border.color: "#44ffffff" }
+                                                                Rectangle { width: 20; height: 20; radius: 4; color: "#2affffff"; Text { anchors.centerIn: parent; text: "→"; color: "#ffffff"; font.pixelSize: 9 } }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Mockup: Sencium Split (Side-by-side)
+                                                Row {
+                                                    visible: lockFrame.st === "split"
+                                                    anchors.centerIn: parent
+                                                    spacing: 24
+                                                    Column {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 4
+                                                        Text { text: "09:42"; color: "#ffffff"; font.family: root.fontSans; font.pixelSize: 30; font.weight: Font.Medium }
+                                                        Rectangle { width: 28; height: 1.5; color: "#88ffffff" }
+                                                        Text { text: "DEC 15"; color: "#c8c8d4"; font.pixelSize: 7; font.letterSpacing: 2 }
+                                                    }
+                                                    Rectangle {
+                                                        width: 126; height: 96; radius: 8
+                                                        color: "#d40c0d13"; border.width: 1; border.color: "#33ffffff"
+                                                        Column {
+                                                            anchors.centerIn: parent; spacing: 8
+                                                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 26; height: 26; radius: 13; color: "#2affffff"; border.width: 1; border.color: "#66ffffff" }
+                                                            Row {
+                                                                anchors.horizontalCenter: parent.horizontalCenter; spacing: 4
+                                                                Rectangle { width: 76; height: 18; radius: 5; color: "#cc151722"; border.width: 1; border.color: "#55ffffff" }
+                                                                Rectangle { width: 18; height: 18; radius: 5; color: "#f5f5f8"; Text { anchors.centerIn: parent; text: "→"; color: "#0c0d13"; font.pixelSize: 8 } }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // External SDDM theme without screenshot fallback
+                                                Text {
+                                                    visible: lockFrame.isExt && !(slot.item && slot.item.preview)
+                                                    anchors.centerIn: parent
+                                                    text: "SDDM"
+                                                    color: "#88ffffff"
+                                                    font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.DemiBold; font.letterSpacing: 4
+                                                }
+
+                                                // Active badge inside frame
+                                                Rectangle {
+                                                    visible: slot.isApplied
+                                                    anchors.top: parent.top; anchors.right: parent.right
+                                                    anchors.margins: 8
+                                                    height: 18; width: actLockLbl.implicitWidth + 12; radius: 4
+                                                    color: "#e6fafafa"
+                                                    Text {
+                                                        id: actLockLbl
+                                                        anchors.centerIn: parent
+                                                        text: "ACTIVE"
+                                                        color: "#09090b"
+                                                        font.family: root.fontSans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.8
+                                                    }
+                                                }
+                                            }
+
+                                            Column {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                spacing: 4
+                                                Text {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: slot.item ? slot.item.name : ""
+                                                    color: slot.cFg
+                                                    font.family: root.fontSans
+                                                    font.pixelSize: 26
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                Text {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: slot.item ? (slot.item.tagline || "") : ""
+                                                    color: "#b4b6c4"
+                                                    font.family: root.fontSans
+                                                    font.pixelSize: 12
+                                                }
+                                            }
+                                        }
+
+                                        // === 2) GLOBAL TAB: Full Desktop Theme Card ===
+                                        Column {
+                                            visible: root.activeTab === "global"
+                                            anchors.centerIn: parent
+                                            spacing: 16
                                             opacity: Math.max(0, (slot.weight - 0.18) / 0.82)
 
                                             Row {
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                spacing: 12
+                                                spacing: 18
+                                                Repeater {
+                                                    model: slot.item && slot.item.iconSamples ? slot.item.iconSamples : []
+                                                    Image {
+                                                        required property var modelData
+                                                        width: 46; height: 46
+                                                        source: "file://" + modelData
+                                                        sourceSize.width: 92; sourceSize.height: 92
+                                                        fillMode: Image.PreserveAspectFit
+                                                        asynchronous: true; cache: true
+                                                    }
+                                                }
+                                            }
+
+                                            Column {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                spacing: 4
+                                                Row {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    spacing: 10
+                                                    Text {
+                                                        text: slot.item ? slot.item.name : ""
+                                                        color: slot.cFg
+                                                        font.family: root.fontSans
+                                                        font.pixelSize: 28
+                                                        font.weight: Font.DemiBold
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                    Rectangle {
+                                                        visible: slot.isApplied
+                                                        height: 20; width: actGlobLbl.implicitWidth + 12; radius: 4
+                                                        color: slot.cAcc
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        Text {
+                                                            id: actGlobLbl
+                                                            anchors.centerIn: parent
+                                                            text: "ACTIVE"
+                                                            color: (slot.item && slot.item.light) ? "#ffffff" : "#09090b"
+                                                            font.family: root.fontSans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.8
+                                                        }
+                                                    }
+                                                }
+                                                Text {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: slot.item
+                                                          ? ((slot.item.tagline || "") + (slot.item.cursorName ? ("  ·  Cursor: " + slot.item.cursorName) : ""))
+                                                          : ""
+                                                    color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.70)
+                                                    font.family: root.fontSans
+                                                    font.pixelSize: 12
+                                                }
+                                            }
+
+                                            Row {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                spacing: 6
                                                 Repeater {
                                                     model: [slot.cBg, slot.cView, slot.cSurf, slot.cAcc]
                                                     Rectangle {
                                                         required property color modelData
-                                                        width: 44; height: 44
+                                                        width: 26; height: 7; radius: 2
                                                         color: modelData
                                                         border.width: 1
-                                                        border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.2)
+                                                        border.color: Qt.rgba(slot.cFg.r, slot.cFg.g, slot.cFg.b, 0.22)
                                                     }
                                                 }
                                             }
-
-                                            Text {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                text: slot.item ? slot.item.name : ""
-                                                color: slot.cFg
-                                                font.family: root.fontSans
-                                                font.pixelSize: 28
-                                                font.weight: Font.Bold
-                                            }
                                         }
 
-                                        // Icons: samples + name
+                                        // === 3) CURSOR TAB: Default (Global Theme) + Xcursor PNGs ===
                                         Column {
-                                            visible: root.activeTab === "icons"
+                                            visible: root.activeTab === "cursors"
                                             anchors.centerIn: parent
-                                            spacing: 22
+                                            spacing: 18
                                             opacity: Math.max(0.25, slot.weight)
 
                                             Rectangle {
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                height: 112
-                                                width: iconSampleRow.implicitWidth + 44
-                                                radius: 6
-                                                color: "#55060609"
-                                                border.width: 1
-                                                border.color: "#28ffffff"
-
-                                                Row {
-                                                    id: iconSampleRow
-                                                    anchors.centerIn: parent
-                                                    spacing: 24
-                                                    Repeater {
-                                                        model: slot.item && slot.item.samples ? slot.item.samples : []
-                                                        Image {
-                                                            required property var modelData
-                                                            width: 70; height: 70
-                                                            source: "file://" + modelData
-                                                            sourceSize.width: 128; sourceSize.height: 128
-                                                            fillMode: Image.PreserveAspectFit
-                                                            asynchronous: true; cache: true
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                visible: slot.weight > 0.35
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                text: slot.item ? slot.item.name : ""
-                                                color: "#fafafa"
-                                                font.family: root.fontSans
-                                                font.pixelSize: 26
-                                                font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        // Cursors: the arrow on half dark, half light
-                                        Column {
-                                            visible: root.activeTab === "cursors"
-                                            anchors.centerIn: parent
-                                            spacing: 22
-                                            opacity: Math.max(0.25, slot.weight)
-
-                                                                                        Rectangle {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                width: 180; height: 120; radius: 6
+                                                width: 196; height: 128; radius: 8
                                                 color: "#16161c"
-                                                border.width: 1; border.color: "#30ffffff"
+                                                border.width: slot.isApplied ? 2 : 1
+                                                border.color: slot.isApplied ? "#ffffff" : "#30ffffff"
                                                 clip: true
 
                                                 Rectangle {
@@ -583,93 +779,67 @@ ShellRoot {
 
                                                 Image {
                                                     anchors.centerIn: parent
-                                                    width: 72; height: 72
+                                                    width: 74; height: 74
                                                     source: (slot.item && slot.item.preview) ? ("file://" + slot.item.preview) : ""
                                                     fillMode: Image.PreserveAspectFit
                                                     smooth: true
                                                     cache: true
                                                 }
-                                            }
-
-                                            Text {
-                                                visible: slot.weight > 0.35
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                text: slot.item ? slot.item.name : ""
-                                                color: "#fafafa"
-                                                font.family: root.fontSans
-                                                font.pixelSize: 26
-                                                font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        // Window decorations: a title bar with the theme's buttons
-                                        Column {
-                                            visible: root.activeTab === "decors"
-                                            anchors.centerIn: parent
-                                            spacing: 24
-                                            opacity: Math.max(0.3, slot.weight)
-
-                                            Rectangle {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                width: 340; height: 112; radius: 6
-                                                color: "#14141a"
-                                                border.width: 1; border.color: "#38ffffff"
-                                                clip: true
 
                                                 Rectangle {
-                                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                                    height: 44
-                                                    color: "#202029"
-
+                                                    visible: Boolean(slot.item && slot.item.isDefault)
+                                                    anchors.top: parent.top; anchors.left: parent.left
+                                                    anchors.margins: 7
+                                                    height: 18; width: defTag.implicitWidth + 10; radius: 4
+                                                    color: "#dd0b0c12"
+                                                    border.width: 1; border.color: "#44ffffff"
                                                     Text {
-                                                        anchors.left: parent.left; anchors.leftMargin: 18; anchors.verticalCenter: parent.verticalCenter
-                                                        text: slot.item ? slot.item.name : ""
-                                                        color: "#d8d8e4"
-                                                        font.family: root.fontSans
-                                                        font.pixelSize: 14
-                                                        font.weight: Font.Medium
+                                                        id: defTag
+                                                        anchors.centerIn: parent
+                                                        text: "AUTO"
+                                                        color: "#fafafa"
+                                                        font.family: root.fontSans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 1
                                                     }
+                                                }
 
-                                                    // Aurorae button SVGs when the theme has them
-                                                    Row {
-                                                        visible: Boolean(slot.item && slot.item.buttons && slot.item.buttons.length > 0)
-                                                        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 10
-                                                        Repeater {
-                                                            model: slot.item && slot.item.buttons ? slot.item.buttons : []
-                                                            Image {
-                                                                required property var modelData
-                                                                width: 22; height: 22
-                                                                source: "file://" + modelData
-                                                                sourceSize.width: 44; sourceSize.height: 44
-                                                                fillMode: Image.PreserveAspectFit
-                                                                asynchronous: true; cache: true
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Row {
-                                                        visible: !Boolean(slot.item && slot.item.buttons && slot.item.buttons.length > 0)
-                                                        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 12
-                                                        Text { text: "−"; color: "#b8b8c4"; font.pixelSize: 16 }
-                                                        Text { text: "□"; color: "#b8b8c4"; font.pixelSize: 14 }
-                                                        Text { text: "×"; color: "#f87171"; font.pixelSize: 18; font.weight: Font.Bold }
+                                                Rectangle {
+                                                    visible: slot.isApplied
+                                                    anchors.bottom: parent.bottom; anchors.right: parent.right
+                                                    anchors.margins: 7
+                                                    height: 18; width: actCurLbl.implicitWidth + 10; radius: 4
+                                                    color: "#e6fafafa"
+                                                    Text {
+                                                        id: actCurLbl
+                                                        anchors.centerIn: parent
+                                                        text: "ACTIVE"
+                                                        color: "#09090b"
+                                                        font.family: root.fontSans; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.8
                                                     }
                                                 }
                                             }
 
-                                            Text {
+                                            Column {
                                                 visible: slot.weight > 0.35
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                text: slot.item ? slot.item.name : ""
-                                                color: "#fafafa"
-                                                font.family: root.fontSans
-                                                font.pixelSize: 26
-                                                font.weight: Font.Bold
+                                                spacing: 4
+                                                Text {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: slot.item ? slot.item.name : ""
+                                                    color: "#fafafa"
+                                                    font.family: root.fontSans
+                                                    font.pixelSize: 26
+                                                    font.weight: Font.Bold
+                                                }
+                                                Text {
+                                                    visible: Boolean(slot.item && slot.item.isDefault && slot.item.tagline)
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: slot.item ? (slot.item.tagline || "") : ""
+                                                    color: "#b0b2c0"
+                                                    font.family: root.fontSans
+                                                    font.pixelSize: 12
+                                                }
                                             }
                                         }
-
                                     }
 
                                     // Contrast veil on unselected slices
@@ -700,7 +870,7 @@ ShellRoot {
                                 }
                             }
 
-                            // Outline
+                            // Parallelogram outline
                             Shape {
                                 anchors.fill: parent
                                 preferredRendererType: Shape.CurveRenderer
@@ -722,7 +892,7 @@ ShellRoot {
                     }
                 }
 
-                // Empty search
+                // Empty search state
                 Rectangle {
                     visible: stage.itemCount === 0
                     anchors.centerIn: parent
@@ -763,7 +933,7 @@ ShellRoot {
                 }
             }
 
-            // Tab bar (↓ / S)
+            // Tab bar (↓ / S): Lock · Global · Cursor
             Item {
                 id: bottomBarWrap
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -793,7 +963,6 @@ ShellRoot {
                     }
                 }
 
-
                 MouseArea { anchors.fill: parent }
 
                 Row {
@@ -811,7 +980,7 @@ ShellRoot {
                             readonly property bool focused: root.focusZone === "bottom" && root.barFocusIdx === index
                             readonly property real itemSlant: height * stage.skew
                             height: 30
-                            width: tLbl.implicitWidth + 28
+                            width: tLbl.implicitWidth + 32
 
                             Shape {
                                 anchors.fill: parent
@@ -847,7 +1016,7 @@ ShellRoot {
                 }
             }
 
-            // Confirmation after applying
+            // Confirmation toast after applying
             Item {
                 id: toastWrap
                 visible: root.appliedToast.length > 0
@@ -953,8 +1122,7 @@ ShellRoot {
                         const step = isLeft ? -1 : 1
                         const next = (root.barFocusIdx + root.barItemCount + step) % root.barItemCount
                         root.barFocusIdx = next
-                        // Left/Right switches tabs right away
-                        if (next < 5) root.setTab(root.tabs[next].key)
+                        if (next < root.tabs.length) root.setTab(root.tabs[next].key)
                         event.accepted = true; return
                     }
                     if (isAct) {
@@ -986,11 +1154,9 @@ ShellRoot {
                     root.applySelected(); event.accepted = true; break
                 case Qt.Key_Tab:
                     root.cycleTab(); event.accepted = true; break
-                case Qt.Key_1: root.setTab("presets"); event.accepted = true; break
-                case Qt.Key_2: root.setTab("colors");  event.accepted = true; break
-                case Qt.Key_3: root.setTab("icons");   event.accepted = true; break
-                case Qt.Key_4: root.setTab("cursors"); event.accepted = true; break
-                case Qt.Key_5: root.setTab("decors");  event.accepted = true; break
+                case Qt.Key_1: root.setTab("lock");    event.accepted = true; break
+                case Qt.Key_2: root.setTab("global");  event.accepted = true; break
+                case Qt.Key_3: root.setTab("cursors"); event.accepted = true; break
                 }
             }
         }

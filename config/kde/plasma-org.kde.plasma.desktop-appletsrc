@@ -57,7 +57,7 @@ immutability=1
 plugin=sencium-panel-delay
 
 [Containments][46][Applets][165][Configuration][General]
-delaySeconds=10
+delaySeconds=2
 
 [Containments][46][Applets][135]
 activityId=
@@ -113,10 +113,6 @@ migrated=true
 immutability=1
 plugin=org.kde.plasma.battery
 
-[Containments][46][Applets][135][Applets][150]
-immutability=1
-plugin=org.kde.plasma.mediacontroller
-
 [Containments][46][Applets][135][Applets][151]
 immutability=1
 plugin=org.kde.plasma.bluetooth
@@ -134,41 +130,13 @@ DialogHeight=630
 DialogWidth=810
 
 [Containments][46][Applets][135][General]
-extraItems=org.kde.kdeconnect,org.kde.plasma.clipboard,org.kde.plasma.cameraindicator,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.kscreen,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.bluetooth,org.kde.plasma.battery,org.kde.plasma.dwellclicker
-knownItems=org.kde.kdeconnect,org.kde.plasma.bluetooth,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.plasma.weather,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.brightness,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.dwellclicker
+extraItems=org.kde.kdeconnect,org.kde.plasma.clipboard,org.kde.plasma.cameraindicator,org.kde.plasma.manage-inputmethod,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.kscreen,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.bluetooth,org.kde.plasma.battery,org.kde.plasma.dwellclicker
+knownItems=org.kde.kdeconnect,org.kde.plasma.bluetooth,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.manage-inputmethod,org.kde.plasma.notifications,org.kde.plasma.keyboardindicator,org.kde.plasma.weather,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.brightness,org.kde.plasma.keyboardlayout,org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.dwellclicker
 shownItems=org.kde.plasma.bluetooth,org.kde.plasma.battery
 
 [Containments][46][Applets][153]
 immutability=1
 plugin=org.kde.plasma.marginsseparator
-
-[Containments][46][Applets][155]
-immutability=1
-plugin=plasmusic-toolbar
-
-[Containments][46][Applets][155][Configuration]
-popupHeight=400
-popupWidth=520
-
-[Containments][46][Applets][155][Configuration][ConfigDialog]
-DialogHeight=630
-DialogWidth=810
-
-[Containments][46][Applets][155][Configuration][General]
-albumCoverRadius=4
-colorsFromAlbumCover=false
-fallbackToIconWhenArtNotAvailable=true
-iconInPanel=true
-maxSongWidthInPanel=180
-mediaProgressInPanel=true
-panelBackgroundRadius=4
-playPauseControlInPanel=true
-showWhenNoMedia=false
-skipBackwardControlInPanel=false
-skipForwardControlInPanel=true
-songTextInPanel=true
-textScrollingEnabled=true
-useAlbumCoverAsPanelIcon=true
 
 [Containments][46][Applets][158]
 immutability=1
@@ -221,7 +189,7 @@ DialogWidth=810
 launchers=applications:systemsettings.desktop,applications:org.kde.konsole.desktop,preferred://filemanager,applications:dev.zed.Zed.desktop,applications:bitwarden.desktop,applications:steam.desktop,applications:discord.desktop,applications:helium.desktop,applications:spotify.desktop
 
 [Containments][46][General]
-AppletOrder=47;49;134;155;165;153;135;158
+AppletOrder=47;49;134;165;153;135;158
 
 [ScreenMapping]
 itemsOnDisabledScreens=

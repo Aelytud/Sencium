@@ -1,4 +1,4 @@
-// sencium — wallpaper switcher (Slanted Parallelogram Banner)
+// sencium: wallpaper switcher (Slanted Parallelogram Banner)
 //
 // Start: quickshell -p <repo>/config/quickshell/wallpaper/shell.qml
 //        (Meta+Shift+W, or hold AltGr while opening for wallpapers/Private/)
@@ -7,7 +7,9 @@
 //        E / Enter      apply & close       F           toggle favourite
 //        Tab / 1-4      all/live/static/fav Shift+Tab   desktop/lock/both
 //        /              search filter       R           random pick
-//        B              workshop store      Q / Esc     close
+//        B              workshop store      X           delete (asks first)
+//        Y              move to / out of Private (asks first)
+//        Q / Esc        close
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,6 +18,7 @@ import QtMultimedia
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import "common"
 import "designs"
 
 ShellRoot {
@@ -62,6 +65,14 @@ ShellRoot {
     readonly property string lastAnimFile: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
                                            + "/sencium/last-apply-animation"
 
+    // Tells bin/sencium-switcher that this instance is only finishing its apply
+    // animation, so the hotkey may open a new switcher right away.
+    FileView {
+        id: applyMarker
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/sencium-switcher.applying"
+        printErrors: false
+    }
+
     FileView {
         id: lastAnim
         path: root.lastAnimFile
@@ -86,6 +97,14 @@ ShellRoot {
     property var appliedWall: null
     property string toastText: ""
     property int selectedIndex: -1
+
+    // Delete / move confirmation: the wallpaper being asked about, what to do
+    // ("delete" | "move") and which button has the keyboard (0 Cancel,
+    // 1 confirm; Cancel first so Enter is safe)
+    property var confirmWall: null
+    property string confirmAction: "delete"
+    property int confirmIdx: 0
+    readonly property bool confirmToPrivate: !!confirmWall && confirmWall.path.indexOf("/wallpapers/Private/") < 0
 
     // Open/close and apply animation drivers (0..1)
     property real openProgress: 0.0
@@ -307,6 +326,7 @@ ShellRoot {
         if (!path || closing || applying) return
         const wall = shown.find(w => w.path === path) || selectedWall
         appliedWall = wall
+        applyMarker.setText(String(Date.now()) + "\n")
         setter.command = [backend, "set", path, "--target", target]
         desktopSetter.command = [backend, "set", path, "--desktop"]
 
@@ -330,6 +350,39 @@ ShellRoot {
 
     function applySelected() {
         if (selectedWall) apply(selectedWall.path)
+    }
+
+    function ask(action) {
+        const w = selectedWall
+        if (!w || closing || applying || fileOp.running) return
+        if (w.path === current) {
+            showToast("Current wallpaper. Apply another one first")
+            return
+        }
+        confirmAction = action
+        confirmIdx = 0
+        confirmWall = w
+    }
+
+    function confirmYes() {
+        const w = confirmWall
+        confirmWall = null
+        if (!w) return
+        fileOp.path = w.path
+        fileOp.action = confirmAction
+        fileOp.command = [backend, confirmAction, w.path]
+        fileOp.running = true
+    }
+
+    function removeWall(path) {
+        const prev = selectedIndex
+        walls = walls.filter(w => w.path !== path)
+        if (shown.length === 0) {
+            selectedIndex = -1
+        } else {
+            selectedIndex = Math.max(0, Math.min(shown.length - 1, prev))
+            revealSelectedRequested(selectedIndex, false)
+        }
     }
 
     function close() {
@@ -414,6 +467,27 @@ ShellRoot {
     Process { id: saver }
     Process { id: favSaver }
     Process { id: workshopLauncher }
+
+    // Runs `sencium-wallpaper delete|move FILE`; either way the wallpaper
+    // leaves the list shown (a moved one now lives in the other list)
+    Process {
+        id: fileOp
+        property string path: ""
+        property string action: ""
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let d = {}
+                try { d = JSON.parse(this.text.trim().split("\n").pop()) } catch (e) {}
+                if (d.ok) {
+                    root.removeWall(fileOp.path)
+                    root.showToast(fileOp.action === "delete" ? "Deleted"
+                                   : (d.private ? "Moved to Private" : "Moved out of Private"))
+                } else {
+                    root.showToast(d.error || (fileOp.action === "delete" ? "Could not delete" : "Could not move"))
+                }
+            }
+        }
+    }
 
     Timer {
         id: toastHideTimer
@@ -610,6 +684,82 @@ ShellRoot {
                 controller: root
             }
 
+            // Delete confirmation
+            Item {
+                id: confirmLayer
+                anchors.fill: parent
+                visible: root.confirmWall !== null
+                z: 130
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: "#050508"
+                    opacity: 0.6
+                    MouseArea { anchors.fill: parent; onClicked: root.confirmWall = null }
+                }
+
+                Item {
+                    id: confirmBox
+                    anchors.centerIn: parent
+                    readonly property int boxH: 132
+                    readonly property real boxSlant: boxH * 0.24
+                    width: Math.max(440, confirmName.implicitWidth + 80) + boxSlant
+                    height: boxH
+
+                    SlantFrame {
+                        fill: "#f408080c"
+                        stroke: root.confirmAction === "delete" ? "#fafafa" : "#b0ffffff"
+                        strokeWidth: 1.4
+                    }
+                    MouseArea { anchors.fill: parent }
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 14
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: root.confirmAction === "delete" ? "Delete wallpaper?"
+                                  : (root.confirmToPrivate ? "Move wallpaper to Private?" : "Move wallpaper out of Private?")
+                            color: "#8a8a96"
+                            font.family: root.fontMono
+                            font.pixelSize: 10
+                            font.letterSpacing: 1.2
+                            font.capitalization: Font.AllUppercase
+                        }
+
+                        Text {
+                            id: confirmName
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: root.confirmWall ? root.prettyName(root.confirmWall.name) : ""
+                            color: "#f4f4f5"
+                            font.family: root.fontSans
+                            font.pixelSize: 15
+                            font.weight: Font.DemiBold
+                        }
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: 6
+                            SlantButton {
+                                text: "Cancel"
+                                focused: root.confirmIdx === 0
+                                fontFamily: root.fontSans
+                                onClicked: root.confirmWall = null
+                            }
+                            SlantButton {
+                                text: root.confirmAction === "delete" ? "Delete" : "Move"
+                                danger: root.confirmAction === "delete"
+                                active: root.confirmIdx === 1
+                                focused: root.confirmIdx === 1
+                                fontFamily: root.fontSans
+                                onClicked: root.confirmYes()
+                            }
+                        }
+                    }
+                }
+            }
+
             // Matching slanted parallelogram OLED confirmation pill (e.g. Lock & Login apply)
             Item {
                 id: toastWrap
@@ -682,6 +832,20 @@ ShellRoot {
                     return
                 }
 
+                if (root.confirmWall) {
+                    const k = event.key
+                    if (k === Qt.Key_Escape || k === Qt.Key_Q || k === Qt.Key_N) root.confirmWall = null
+                    else if (k === Qt.Key_Left || k === Qt.Key_A) root.confirmIdx = 0
+                    else if (k === Qt.Key_Right || k === Qt.Key_D) root.confirmIdx = 1
+                    else if (k === Qt.Key_Tab || k === Qt.Key_Backtab) root.confirmIdx = 1 - root.confirmIdx
+                    else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space || k === Qt.Key_E) {
+                        if (root.confirmIdx === 1) root.confirmYes()
+                        else root.confirmWall = null
+                    }
+                    event.accepted = true
+                    return
+                }
+
                 if ((event.key === Qt.Key_Slash && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
                     || (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier))) {
                     bannerView.focusSearch()
@@ -746,6 +910,15 @@ ShellRoot {
                     break
                 case Qt.Key_B:
                     root.openWorkshop()
+                    event.accepted = true
+                    break
+                case Qt.Key_X:
+                case Qt.Key_Delete:
+                    root.ask("delete")
+                    event.accepted = true
+                    break
+                case Qt.Key_Y:
+                    root.ask("move")
                     event.accepted = true
                     break
                 case Qt.Key_Home:

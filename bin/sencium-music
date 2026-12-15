@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# sencium music bar + desktop lyrics (config/quickshell/music).
+#
+#   sencium-music            start it (once; a second start is a no-op)
+#   sencium-music settings   open / close the settings (Super+Shift+L)
+#   sencium-music lyrics     lyrics on / off
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+QML="$REPO/config/quickshell/music/shell.qml"
+
+running() { pgrep -f "quickshell.*-p $QML" >/dev/null 2>&1; }
+
+start() {
+    running && return 0
+    setsid -f quickshell -n -p "$QML" >/dev/null 2>&1
+    for _ in $(seq 1 40); do
+        quickshell ipc -p "$QML" show >/dev/null 2>&1 && return 0
+        sleep 0.05
+    done
+}
+
+case "${1:-start}" in
+    start)    start ;;
+    settings) start; quickshell ipc -p "$QML" call music settings >/dev/null ;;
+    lyrics)   start; quickshell ipc -p "$QML" call music lyrics >/dev/null ;;
+    *) echo "usage: sencium-music [start|settings|lyrics]" >&2; exit 2 ;;
+esac

@@ -5,7 +5,7 @@
 // NeedsAttentionStatus (without stealing focus) and restores auto-hide once
 // status drops back to PassiveStatus. We watch pointer hover on the full panel
 // window via a non-blocking HoverHandler and keep the panel visible for
-// `delaySeconds` (default 10 s) after the cursor leaves.
+// `delaySeconds` (default 2 s) after the cursor leaves.
 
 import QtQuick
 import QtQuick.Layouts

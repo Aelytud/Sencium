@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sencium-workshop — Wallpaper Engine Steam Workshop browser & downloader.
+"""sencium-workshop: Wallpaper Engine Steam Workshop browser & downloader.
 
 Browses the Steam Workshop for Wallpaper Engine (AppID 431960), downloads
 Video wallpapers into Sencium's wallpapers/Dynamic/ (or wallpapers/Private/),
@@ -18,7 +18,7 @@ Usage:
   sencium-workshop ui          open the Workshop window
   sencium-workshop status
   sencium-workshop config [--steam-user USER] [--api-key KEY] [--auto-private 0|1] [--strip-audio 0|1]
-  sencium-workshop browse [--query Q] [--sort trend|popular|toprated|recent]
+  sencium-workshop browse [--query Q] [--sort mix|foryou|trend|popular|toprated|recent]
                           [--days 1|7|30|90|365|-1] [--type video|all]
                           [--resolution RES] [--rating everyone|questionable|mature|all]
                           [--genre GENRE] [--page N] [--per-page N]
@@ -124,11 +124,19 @@ ALL_GENRE_TAGS = [
     "Vehicle", "Unspecified",
 ]
 DEFAULT_EXCLUDE_TAGS = ["Girls", "MMD", "Unspecified"]
-FILTER_SCHEMA_VERSION = 3
+FILTER_SCHEMA_VERSION = 4
+
+# "Mix" sort: one trending query per category, interleaved, so a page is not
+# just whatever genre dominates the global trending list (mostly anime).
+MIX_TAGS = [
+    "Landscape", "Nature", "Abstract", "Sci-Fi", "Cyberpunk", "Fantasy",
+    "Game", "Anime", "Pixel art", "Relaxing", "Retro", "Vehicle",
+    "Technology", "Animal", "CGI", "Medieval",
+]
 
 DEFAULT_FILTERS = {
     "schema_version": FILTER_SCHEMA_VERSION,
-    "sort": "trend",
+    "sort": "mix",
     "days": 30,
     "types": ["Video"],
     "ratings": ["Everyone"],
@@ -176,7 +184,7 @@ def normalize_filters(raw):
     except (TypeError, ValueError):
         schema_ver = 0
 
-    if raw.get("sort") in ("trend", "popular", "toprated", "recent", "lastupdated"):
+    if raw.get("sort") in ("mix", "foryou", "trend", "popular", "toprated", "recent", "lastupdated"):
         out["sort"] = raw["sort"]
     elif raw.get("sort") == "balanced":
         out["sort"] = "trend"
@@ -219,6 +227,8 @@ def normalize_filters(raw):
         out["audio_responsive"] = bool(raw["audio_responsive"])
     if "hide_installed" in raw:
         out["hide_installed"] = bool(raw["hide_installed"])
+    if "variety" in raw:
+        out["variety"] = bool(raw["variety"])
     if "sidebar_open" in raw:
         out["sidebar_open"] = bool(raw["sidebar_open"])
     if raw.get("apply_target") in ("desktop", "lock", "both"):
@@ -230,6 +240,9 @@ def normalize_filters(raw):
             out["exclude_tags"] = list(DEFAULT_EXCLUDE_TAGS)
         if out["sort"] == "trend" and out["days"] == 7 and schema_ver < 2:
             out["days"] = 30
+        # v4: the old default "trend" becomes the new balanced default "mix"
+        if out["sort"] == "trend" and schema_ver < 4:
+            out["sort"] = "mix"
 
     out["schema_version"] = FILTER_SCHEMA_VERSION
     return out
@@ -802,6 +815,39 @@ def rebalance_by_creator(items, max_per_creator=2):
     return primary + overflow
 
 
+# Most "Game" wallpapers on the Workshop are gacha/anime art, so for variety
+# these count as one family with Anime.
+ANIME_FAMILY = {"anime", "game", "girls", "mmd"}
+
+
+def _genre_set(it):
+    genres = {g.lower() for g in ALL_GENRE_TAGS}
+    genres.discard("unspecified")
+    tags = {str(t).strip().lower() for t in (it.get("tags") or [])} & genres
+    if tags & ANIME_FAMILY:
+        tags = (tags - ANIME_FAMILY) | {"anime"}
+    return tags
+
+
+def rebalance_by_tag(items, limit, max_share=0.3):
+    """Variety: no single genre tag (Anime above all) may fill more than
+    max_share of a page. Returns (kept, overflow, capped tags)."""
+    cap = max(2, int(limit * max_share + 0.5))
+    counts = {}
+    kept, overflow, capped = [], [], set()
+    for it in items:
+        tags = _genre_set(it)
+        full = {t for t in tags if counts.get(t, 0) >= cap}
+        if full:
+            capped |= full
+            overflow.append(it)
+            continue
+        for t in tags:
+            counts[t] = counts.get(t, 0) + 1
+        kept.append(it)
+    return kept, overflow, capped
+
+
 def fetch_details_batch(wids):
     """Hydrate workshop IDs via Steam's public GetPublishedFileDetails (no API key)."""
     if not wids:
@@ -1347,7 +1393,7 @@ def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint=
 def download_with_depotdownloader(dl_bin, steam_user, wid, staging_dir):
     if not steam_user:
         raise RuntimeError(
-            "auth_required:Steam sign-in required — scan the Steam QR code to continue."
+            "auth_required:Steam sign-in required. Scan the Steam QR code to continue."
         )
     cmd = [
         dl_bin,
@@ -1400,11 +1446,11 @@ def download_with_depotdownloader(dl_bin, steam_user, wid, staging_dir):
             "password", "expired", "must specify", "login", "authentication", "rate limit",
         )):
             raise RuntimeError(
-                "auth_required:Steam sign-in required or session expired — scan the Steam QR code to sign in."
+                "auth_required:Steam sign-in required or session expired. Scan the Steam QR code to sign in."
             )
         if "no subscription" in low or "access denied" in low or "failed to get depot" in low:
             raise RuntimeError(
-                "failed:Steam denied access — make sure this Steam account owns Wallpaper Engine."
+                "failed:Steam denied access. Make sure this Steam account owns Wallpaper Engine."
             )
         tail = lines[-1] if lines else f"exit code {rc}"
         raise RuntimeError(f"failed:DepotDownloader failed: {tail[:240]}")
@@ -1730,6 +1776,52 @@ def cmd_config(args):
     cmd_status(args)
 
 
+TASTE_FILE = STATE_DIR / "workshop-taste.json"
+
+
+def taste_profile(installed_map, exc_low):
+    """Genre tag weights from the wallpapers you downloaded ("For you").
+
+    The tags of every installed item are looked up once (public
+    GetPublishedFileDetails, no key) and cached in workshop-taste.json.
+    Newer downloads count a little more than old ones.
+    """
+    try:
+        cache = json.loads(TASTE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    ids = [str(i) for i in installed_map.keys()]
+    missing = [i for i in ids if i not in cache]
+    for k in range(0, len(missing), 50):
+        try:
+            got = fetch_details_batch(missing[k:k + 50])
+        except Exception:
+            break
+        for wid in missing[k:k + 50]:
+            d = got.get(wid)
+            tags = []
+            for t in (d or {}).get("tags") or []:
+                name = (t.get("tag") if isinstance(t, dict) else str(t)) or ""
+                if name in ALL_GENRE_TAGS:
+                    tags.append(name)
+            cache[wid] = tags
+    if missing:
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            TASTE_FILE.write_text(json.dumps(cache), encoding="utf-8")
+        except OSError:
+            pass
+
+    order = sorted(ids, key=lambda i: (installed_map.get(i) or {}).get("installed_at") or 0)
+    weights = {}
+    for rank, wid in enumerate(order):
+        w = 1.0 + rank / max(1, len(order))      # 1.0 (oldest) .. 2.0 (newest)
+        for t in cache.get(wid) or []:
+            if t.lower() not in exc_low:
+                weights[t] = weights.get(t, 0.0) + w
+    return weights
+
+
 def browse_workshop_exact(api_key, args, installed_map):
     """Wallpaper Engine exact Filter Results query semantics:
     - Tags checkboxes: 1 checked -> requiredtag; 2..5 checked -> parallel OR union;
@@ -1747,8 +1839,13 @@ def browse_workshop_exact(api_key, args, installed_map):
     if not explicit_genres and exclude_tags:
         checked_tags = [t for t in ALL_GENRE_TAGS if t.lower() not in exc_low]
 
+    mix = args.sort == "mix"
+    foryou = args.sort == "foryou"
+
     def run_sub(genre_one="", res_one="", drop_genre_excludes=False, per_p=None):
         sub = SimpleNamespace(**vars(args))
+        if mix or foryou:
+            sub.sort = "trend"
         sub.genre = genre_one
         sub.genres = ""
         sub.resolution = res_one
@@ -1758,6 +1855,107 @@ def browse_workshop_exact(api_key, args, installed_map):
         if per_p is not None:
             sub.per_page = per_p
         return fetch_single_query(api_key, sub, installed_map)
+
+    # Case F: "For you", trending queries for the genres you download most,
+    # each getting a share of the page by weight; already saved ones drop out.
+    if foryou and not explicit_genres:
+        weights = taste_profile(installed_map, exc_low)
+        top = sorted(weights.items(), key=lambda kv: -kv[1])[:6]
+        if top:
+            total_w = sum(w for _, w in top)
+            if getattr(args, "variety", 0):
+                # Variety: one favourite tag gets at most ~30 % of the page.
+                top = [(t, min(w, total_w * 0.3)) for t, w in top]
+                total_w = sum(w for _, w in top)
+            share = {t: max(2, round(args.per_page * w / total_w)) for t, w in top}
+            res_one = resolutions[0] if len(resolutions) == 1 else ""
+            lists = {}
+            any_more = False
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(top)) as ex:
+                futs = {t: ex.submit(run_sub, t, res_one, False, share[t] + 6) for t, _ in top}
+                for t, f in futs.items():
+                    try:
+                        rr = f.result()
+                        if rr.get("ok"):
+                            lists[t] = [it for it in (rr.get("items") or []) if not it.get("installed")]
+                            any_more = any_more or bool(rr.get("has_more"))
+                    except Exception:
+                        pass
+            if not lists:
+                raise RuntimeError("Could not load the Workshop")
+            # Weighted round robin: a genre with twice the weight gets about
+            # twice the tiles, but nothing comes in long runs.
+            seen, merged = set(), []
+            taken = {t: 0 for t in lists}
+            while len(merged) < args.per_page and any(taken[t] < len(lists[t]) for t in lists):
+                for t, _ in top:
+                    if t not in lists:
+                        continue
+                    want = share[t] * (len(merged) + 1) / args.per_page
+                    while taken[t] < len(lists[t]) and taken[t] < want + 1:
+                        it = lists[t][taken[t]]
+                        taken[t] += 1
+                        if it["id"] not in seen:
+                            seen.add(it["id"])
+                            merged.append(it)
+                            break
+            merged = rebalance_by_creator(merged, max_per_creator=2)
+            if getattr(args, "variety", 0):
+                kept, overflow, _ = rebalance_by_tag(merged, args.per_page, 0.35)
+                merged = kept + overflow
+            merged = merged[: args.per_page]
+            return {
+                "ok": True,
+                "source": "workshop_foryou",
+                "page": args.page,
+                "per_page": len(merged),
+                "total": 0,
+                "has_more": any_more and len(merged) > 0,
+                "items": merged,
+                "taste": [t for t, _ in top],
+            }
+        # Nothing downloaded yet: fall back to the balanced mix.
+        mix = True
+
+    # Case M: "Mix" sort, one trending query per category, interleaved
+    if mix and not explicit_genres:
+        pool = [t for t in MIX_TAGS if t.lower() not in exc_low]
+        if 1 <= len(checked_tags) <= 5:
+            pool = checked_tags
+        if pool:
+            res_one = resolutions[0] if len(resolutions) == 1 else ""
+            per_b = max(4, -(-args.per_page // len(pool)) + 2)
+            lists = []
+            any_more = False
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pool))) as ex:
+                futs = [ex.submit(run_sub, tg, res_one, False, per_b) for tg in pool]
+                for f in futs:
+                    try:
+                        rr = f.result()
+                        if rr.get("ok"):
+                            lists.append(rr.get("items") or [])
+                            any_more = any_more or bool(rr.get("has_more"))
+                    except Exception:
+                        pass
+            if not lists:
+                raise RuntimeError("Could not load the Workshop")
+            seen = set()
+            merged = []
+            for i in range(max((len(l) for l in lists), default=0)):
+                for l in lists:
+                    if i < len(l) and l[i]["id"] not in seen:
+                        seen.add(l[i]["id"])
+                        merged.append(l[i])
+            merged = rebalance_by_creator(merged, max_per_creator=2)[: args.per_page]
+            return {
+                "ok": True,
+                "source": "workshop_mix",
+                "page": args.page,
+                "per_page": len(merged),
+                "total": 0,
+                "has_more": any_more and len(merged) > 0,
+                "items": merged,
+            }
 
     # Case A: User unchecked almost all tags so 1..5 specific tags remain checked (true OR union!)
     if not explicit_genres and 1 <= len(checked_tags) <= 5:
@@ -1852,7 +2050,41 @@ def cmd_browse(args):
     api_key = cfg.get("api_key", "").strip()
 
     try:
+        # Mix and For you balance their tags on their own.
+        variety = (bool(getattr(args, "variety", 0)) and not (args.genre or args.genres)
+                   and args.sort not in ("mix", "foryou"))
+        limit = args.per_page
+        if variety:
+            # Fetch two pages' worth so capped tags can be replaced; page n of
+            # the doubled size stays aligned with page n of the plain size.
+            args.per_page = limit * 2
         res = browse_workshop_exact(api_key, args, installed)
+        if variety and res.get("ok"):
+            kept, overflow, capped = rebalance_by_tag(res.get("items") or [], limit)
+            if capped and len(kept) < limit:
+                # Fill up from the same feed with the crowded tags left out,
+                # interleaved so the page keeps its ranking feel.
+                extra_args = SimpleNamespace(**vars(args))
+                fam = capped | (ANIME_FAMILY if "anime" in capped else set())
+                names = [g for g in ALL_GENRE_TAGS if g.lower() in fam]
+                extra_args.exclude_tags = ",".join(parse_exclude_tags_arg(args.exclude_tags) + names)
+                extra_args.per_page = limit
+                try:
+                    more = browse_workshop_exact(api_key, extra_args, installed).get("items") or []
+                except Exception:
+                    more = []
+                seen = {it["id"] for it in kept}
+                more = [it for it in more if it["id"] not in seen]
+                mixed = []
+                while kept or more:
+                    if kept: mixed.append(kept.pop(0))
+                    for _ in range(2):
+                        if more: mixed.append(more.pop(0))
+                kept, overflow2, _ = rebalance_by_tag(mixed, limit)
+                overflow = overflow2 + overflow
+            res["items"] = (kept + overflow)[:limit]
+            res["per_page"] = len(res["items"])
+            res["variety"] = True
         emit(res)
     except urllib.error.HTTPError as e:
         emit({
@@ -1905,7 +2137,7 @@ def cmd_download(args):
                     "event": "error",
                     "id": wid,
                     "code": "no_downloader",
-                    "message": "Downloader missing — run ./install.sh (installs steamdepotdownloader-bin).",
+                    "message": "Downloader missing. Run ./install.sh (installs steamdepotdownloader-bin).",
                 })
                 return
 
@@ -1998,6 +2230,47 @@ def cmd_delete(args):
     save_installed(installed)
     remove_manifest_item(wid)
     emit({"ok": True, "id": wid, "deleted": str(path)})
+
+
+def cmd_move(args):
+    """Move a downloaded Workshop wallpaper between wallpapers/Dynamic and wallpapers/Private."""
+    wid = str(args.id).strip()
+    installed = load_installed()
+    entry = installed.get(wid)
+    if not entry:
+        emit({"ok": False, "id": wid, "error": "Not installed"})
+        return
+
+    src = Path(entry.get("path", "")).resolve()
+    dest_dir = PRIVATE if args.to == "private" else DYNAMIC
+    dest = dest_dir / src.name
+    if dest.resolve() == src:
+        emit({"ok": True, "id": wid, "path": str(src), "bucket": args.to})
+        return
+    if dest.exists():
+        emit({"ok": False, "id": wid, "error": f"{dest.name} already exists there"})
+        return
+
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+    except OSError as e:
+        emit({"ok": False, "id": wid, "error": str(e)})
+        return
+
+    entry["path"] = str(dest)
+    entry["bucket"] = args.to
+    installed[wid] = entry
+    save_installed(installed)
+
+    manifest = load_manifest()
+    if wid in manifest:
+        manifest[wid]["bucket"] = args.to
+        try:
+            save_manifest(manifest)
+        except OSError:
+            pass
+    emit({"ok": True, "id": wid, "path": str(dest), "bucket": args.to})
 
 
 def ensure_local_thumb(video_path):
@@ -2114,7 +2387,7 @@ def cmd_auth_qr(_args):
         emit({
             "event": "error",
             "code": "no_downloader",
-            "message": "DepotDownloader not installed — run ./install.sh to install steamdepotdownloader-bin.",
+            "message": "DepotDownloader not installed. Run ./install.sh to install steamdepotdownloader-bin.",
         })
         return
 
@@ -2215,7 +2488,7 @@ def cmd_auth_qr(_args):
                     "ttl": 22,
                     "svg_path": str(svg_path),
                     "refreshed": qr_seq > 1,
-                    "message": f"QR code refreshed (#{qr_seq}) — scan with Steam App" if qr_seq > 1 else "Scan with Steam Mobile App",
+                    "message": f"QR code refreshed (#{qr_seq}). Scan with the Steam app" if qr_seq > 1 else "Scan with Steam Mobile App",
                 })
             qr_buf = []
             collecting_qr = False
@@ -2332,7 +2605,7 @@ def cmd_logout(_args):
 
 def cmd_login(args):
     """Interactive terminal setup & Steam authentication."""
-    print("\n=== Sencium Wallpaper Workshop — Steam Setup ===\n")
+    print("\n=== Sencium Wallpaper Workshop: Steam Setup ===\n")
     dl_kind, dl_path = find_downloader()
 
     if not dl_kind:
@@ -2364,7 +2637,7 @@ def cmd_login(args):
 
     if dl_kind == "depotdownloader":
         print("\nChoose authentication method:")
-        print("  [1] QR Code (scan with Steam Mobile App — recommended)")
+        print("  [1] QR Code (scan with Steam Mobile App, recommended)")
         print("  [2] Password + Steam Guard code")
         choice = input("Selection [1]: ").strip() or "1"
 
@@ -2610,7 +2883,7 @@ def cmd_sync(args):
         if synced > 0:
             print(f"synced {synced} workshop wallpaper(s)")
         if skipped_auth > 0:
-            print(f"{skipped_auth} workshop wallpaper(s) pending Steam sign-in — open Wallpaper Workshop once to auto-sync")
+            print(f"{skipped_auth} workshop wallpaper(s) pending Steam sign-in. Open Wallpaper Workshop once to auto-sync")
         if failed > 0 and not allow_unauthed:
             sys.exit(1)
         if skipped_auth > 0 and not allow_unauthed:
@@ -2618,23 +2891,17 @@ def cmd_sync(args):
 
 
 def cmd_ui(_args):
-    """Launch the standalone Wallpaper Workshop desktop window (single-instance)."""
+    """Open the Wallpaper Workshop overlay (single-instance)."""
     qml = REPO / "config/quickshell/workshop/shell.qml"
     if not qml.is_file():
         sys.exit(f"missing {qml}")
 
-    # Check if already running; if so, raise it if kdotool is available and avoid duplicates
+    # Already open: it is a full-screen overlay, so it is already on top.
     r = subprocess.run(
         ["pgrep", "-f", r"quickshell.*/config/quickshell/workshop/shell\.qml"],
         capture_output=True, text=True,
     )
     if r.returncode == 0 and r.stdout.strip():
-        kdotool = shutil.which("kdotool")
-        if kdotool:
-            subprocess.run(
-                [kdotool, "search", "--name", "Wallpaper Workshop", "windowactivate"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
         return
 
     rt = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
@@ -2667,7 +2934,7 @@ def main():
 
     p_b = sub.add_parser("browse")
     p_b.add_argument("--query", default="")
-    p_b.add_argument("--sort", default="trend", choices=["trend", "popular", "toprated", "recent", "lastupdated"])
+    p_b.add_argument("--sort", default="mix", choices=["mix", "foryou", "trend", "popular", "toprated", "recent", "lastupdated"])
     p_b.add_argument("--days", type=int, default=30)
     p_b.add_argument("--type", default="video", choices=["video", "scene", "web", "application", "all"])
     p_b.add_argument("--types", default=None)
@@ -2681,6 +2948,7 @@ def main():
     p_b.add_argument("--approved", type=int, default=0)
     p_b.add_argument("--audio-responsive", type=int, default=0)
     p_b.add_argument("--hide-installed", type=int, default=0)
+    p_b.add_argument("--variety", type=int, default=0)
     p_b.add_argument("--page", type=int, default=1)
     p_b.add_argument("--per-page", type=int, default=30)
 
@@ -2699,6 +2967,10 @@ def main():
 
     p_del = sub.add_parser("delete")
     p_del.add_argument("id")
+
+    p_mv = sub.add_parser("move")
+    p_mv.add_argument("id")
+    p_mv.add_argument("--to", required=True, choices=["dynamic", "private"])
 
     sub.add_parser("installed")
 
@@ -2726,6 +2998,7 @@ def main():
         "browse": cmd_browse,
         "download": cmd_download,
         "delete": cmd_delete,
+        "move": cmd_move,
         "installed": cmd_installed,
         "import-steam": cmd_import_steam,
         "login": cmd_login,

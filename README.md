@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" width="840" alt="sencium — CachyOS · KDE Plasma 6" />
+<img src="assets/banner.svg" width="840" alt="sencium: CachyOS · KDE Plasma 6" />
 
 <p>Nothing-inspired monochrome dotfiles, Quickshell overlays, and Plasma 6 setup for CachyOS.</p>
 
@@ -79,7 +79,7 @@ Common flags: `-y` (accept defaults without prompting: RGB off, reboot off, norm
 | Browser & Mail | [Helium](https://helium.computer) (default) &middot; Firefox &middot; Thunderbird |
 | Overlays | [Quickshell](https://quickshell.org/) (wallpaper switcher, workshop store, theme switcher, AI bar) |
 | Icons & Cursors | `tela-icon-theme` &middot; `volantes_light_cursors` (pre-rendered) &middot; `miku-cursor-theme` |
-| Widgets | [nothing-kde-widgets](https://github.com/jaxparrow07/nothing-kde-widgets) &middot; [poor-nothing-kde-widgets](https://github.com/Letaryat/poor-nothing-kde-widgets) &middot; [plasmusic-toolbar](https://github.com/ccatterina/plasmusic-toolbar) &middot; `sencium-panel-delay` |
+| Widgets | [nothing-kde-widgets](https://github.com/jaxparrow07/nothing-kde-widgets) &middot; [poor-nothing-kde-widgets](https://github.com/Letaryat/poor-nothing-kde-widgets) &middot; `sencium-panel-delay` |
 
 <div align="center">
   <img src="assets/fastfetch.svg" width="680" alt="Fastfetch compact shark greeting" />
@@ -105,7 +105,7 @@ New Fish shells start with `config/fastfetch/compact.jsonc` (the shaded Braille 
   <img src="assets/palettes.svg" width="840" alt="Sencium theme presets" />
 </div>
 
-Press `Meta+Shift+T` (or run `bin/sencium-theme`) to switch between all 8 presets or mix individual Plasma colour schemes, icon themes, cursors, and window decorations. Switching presets also updates Alacritty and Micro colours to match. *Black Glass* with Breeze decorations is active by default.
+Press `Meta+Shift+T` (or run `bin/sencium-theme`) to switch between three tabs: **Lock** (switches both SDDM after boot and the Plasma lock screen 1:1, including *Silent*, *Winter*, *Noir*, *Split*, and any installed SDDM theme), **Global** (all 8 Sencium desktop themes plus installed KDE global themes, updating Plasma colours, icons, decorations, Alacritty, and Micro), and **Cursor** (includes a *Default* option that automatically follows the active global theme's cursor). *Black Glass* with *Sencium Silent* lock screen is active by default.
 
 ---
 
@@ -121,7 +121,7 @@ All Quickshell overlays share `bin/sencium-switcher` so only one overlay stays o
 | `Meta+V` | Clipboard history (requires tray clipboard applet) | `config/kde/kglobalshortcutsrc` |
 | `Ctrl+Shift+L` | Bitwarden autofill in Helium | set in Helium `Preferences` |
 
-**Wallpaper Switcher & Randomizer** (`bin/sencium-wallpaper`, `bin/sencium-video-loop`) — Displays videos from `wallpapers/Dynamic/` and images from `wallpapers/Static/` on a slanted ribbon with cached thumbnails, live video previews, and `All` / `Live` / `Static` filters. Target can be `Desktop`, `Lock` (lock + SDDM login screen), or `Both`, saved in `~/.local/state/sencium/switcher-target`. Applying runs one of six GLSL fragment shaders (`config/quickshell/wallpaper/shaders/`) over the current wallpaper until the switch finishes. Reboots and `install.sh` keep the current wallpaper (`--keep`), while `bin/sencium-video-loop` crossfades short clips into seamless H.264 loops.
+**Wallpaper Switcher & Randomizer** (`bin/sencium-wallpaper`, `bin/sencium-video-loop`): Displays videos from `wallpapers/Dynamic/` and images from `wallpapers/Static/` on a slanted ribbon with cached thumbnails, live video previews, and `All` / `Live` / `Static` filters. Target can be `Desktop`, `Lock` (lock + SDDM login screen), or `Both`, saved in `~/.local/state/sencium/switcher-target`. Applying runs one of six GLSL fragment shaders (`config/quickshell/wallpaper/shaders/`) over the current wallpaper until the switch finishes. Reboots and `install.sh` keep the current wallpaper (`--keep`), while `bin/sencium-video-loop` crossfades short clips into seamless H.264 loops.
 
 <details>
 <summary>Wallpaper Switcher keybindings</summary>
@@ -139,7 +139,7 @@ All Quickshell overlays share `bin/sencium-switcher` so only one overlay stays o
 
 </details>
 
-**Wallpaper Workshop** (`bin/sencium-workshop`) — Standalone window for browsing Wallpaper Engine's Steam Workshop (no API key needed to browse; Steam account owning *Wallpaper Engine* via QR login required to download). Downloads can be saved to `Dynamic`, `Private`, or `Auto` (routes mature content to `wallpapers/Private/`), optionally converted into seamless loops, and applied directly.
+**Wallpaper Workshop** (`bin/sencium-workshop`): Full-screen store overlay in the wallpaper switcher's style (a large grid of 16:9 tiles, details on top, actions below; `B` jumps between store and switcher) for browsing Wallpaper Engine's Steam Workshop (no API key needed to browse; Steam account owning *Wallpaper Engine* via QR login required to download). Downloads can be saved to `Dynamic`, `Private`, or `Auto` (routes mature content to `wallpapers/Private/`), optionally converted into seamless loops, and applied directly.
 
 <details>
 <summary>Wallpaper Workshop keybindings</summary>
@@ -155,7 +155,7 @@ All Quickshell overlays share `bin/sencium-switcher` so only one overlay stays o
 
 </details>
 
-**Ask AI** (`bin/sencium-ai`) — Spotlight-style multi-turn AI overlay backed by the `agy` CLI that follows the active Sencium theme (`~/.local/state/sencium/theme.json`), opens with an expanding 5x5 glyph ring (`asciifield.frag`), and renders replies with per-block code copy buttons. `Enter` sends or follows up, `Tab` swaps fast/smart models (`Ctrl+M` picks each), `Ctrl+S` attaches a screen region, `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the latest response, `Ctrl+N` resets, and `Esc` stops or closes. On laptops without a Copilot key (`config/xkb/` maps Copilot to `F23`), set `ai_shortcut` in `~/.config/sencium/install.conf`.
+**Ask AI** (`bin/sencium-ai`): Multi-turn AI overlay backed by the `agy` CLI, in the same slanted OLED style as the wallpaper switcher: one leaning prompt bar, the conversation on a chamfered plate below it and a floating tool bar (Fast/Smart, model, Screen, Paste, Copy, New). Replies get per-block code copy. `Enter` sends or follows up, `Tab` swaps fast/smart models (`Ctrl+M` picks each), `Ctrl+S` attaches a screen region, `Ctrl+V` pastes text or an image, `Ctrl+Y` copies the latest response, `Ctrl+N` resets, and `Esc` stops or closes. On laptops without a Copilot key (`config/xkb/` maps Copilot to `F23`), set `ai_shortcut` in `~/.config/sencium/install.conf`.
 
 ---
 
@@ -167,8 +167,8 @@ Implementation notes and machine-specific behavior for anyone reviewing or adapt
 <summary>Config deployment, panels &amp; input</summary>
 
 - **Symlinks vs. copies:** App configs (`alacritty`, `micro`, `fastfetch`, `zed`, `helium-browser-flags.conf`) are symlinked into `~/.config/`. Only `config/fish/config.fish` is linked so `fish_variables` and `fisher` files stay untouched. If a target directory already contains extra local files not in the repo, `install.sh` leaves it alone and prints the filenames.
-- **KDE & GTK configs:** `kdeglobals`, `breezerc`, `ksmserverrc`, `kwinrc`, `plasmarc`, `plasmashellrc`, `ksplashrc`, `kcminputrc`, `krunnerrc`, `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`, `kglobalshortcutsrc`, `gtk-3.0`/`gtk-4.0`, `xsettingsd.conf`, and `.desktop` launchers are copied because Plasma and `kde-gtk-config` atomically replace files on exit. `dolphinstaterc` is seeded once (places panel only) if Dolphin has not written its own state yet.
-- **Panels:** `install.sh` stops `plasmashell` before writing `plasma-org.kde.plasma.desktop-appletsrc`, `plasmashellrc`, or `plasmarc`, then restarts it (`--no-restart-plasma` skips panel deployment). The repo stores the `oled` auto-hide layout (`sencium-panel-delay`, 10 s); for `normal`, `install.sh` strips the delay applet and sets `panelVisibility=0`. Placeholders `__SENCIUM_DIR__` and `__SENCIUM_ACTIVITY__` are substituted at deploy time.
+- **KDE & GTK configs:** `kdeglobals`, `breezerc`, `ksmserverrc`, `kwinrc`, `plasmarc`, `plasmashellrc`, `ksplashrc`, `kcminputrc`, `krunnerrc`, `plasma-org.kde.plasma.desktop-appletsrc`, `dolphinrc`, `konsolerc`, `kglobalshortcutsrc`, `spectaclerc` (screen recordings include system audio), `gtk-3.0`/`gtk-4.0`, `xsettingsd.conf`, and `.desktop` launchers are copied because Plasma and `kde-gtk-config` atomically replace files on exit. `dolphinstaterc` is seeded once (places panel only) if Dolphin has not written its own state yet.
+- **Panels:** `install.sh` stops `plasmashell` before writing `plasma-org.kde.plasma.desktop-appletsrc`, `plasmashellrc`, or `plasmarc`, then restarts it (`--no-restart-plasma` skips panel deployment). The repo stores the `oled` auto-hide layout (`sencium-panel-delay`, 2 s); for `normal`, `install.sh` strips the delay applet and sets `panelVisibility=0`. Placeholders `__SENCIUM_DIR__` and `__SENCIUM_ACTIVITY__` are substituted at deploy time.
 - **Shortcuts & input:** `install.sh` restarts `plasma-kglobalaccel` after copying `kglobalshortcutsrc`. KWin pointer acceleration is set to `flat` per connected pointer device, touchpads get natural scrolling (`0.35` factor; mice `1.0`), and NumLock is enabled in both SDDM and Plasma (`kcminputrc`).
 
 </details>
@@ -205,7 +205,7 @@ Implementation notes and machine-specific behavior for anyone reviewing or adapt
 
 - Third-party widgets in `widgets/` are vendored from URLs in `widgets/upstream.tsv` (`--update-widgets` refreshes them into the working tree).
 - `Tela-black`, `Flat-Remix`, and `miku-cursor-theme` are installed via AUR rather than committed. `volantes_light_cursors` ships pre-rendered (2.8 MB) because its AUR build runs Inkscape without D-Bus and fails on `Gio::DBus::Error`.
-- `wallpapers/Dynamic/` and `wallpapers/Private/` are gitignored; add your own clips or pull them with `bin/sencium-workshop`.
+- `wallpapers/Static/`, `wallpapers/Dynamic/`, and `wallpapers/Private/` are gitignored; add your own wallpapers or pull Workshop clips with `bin/sencium-workshop`.
 
 </details>
 

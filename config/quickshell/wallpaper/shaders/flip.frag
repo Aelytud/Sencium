@@ -1,4 +1,4 @@
-// Sencium — apply animation: slanted tiles flip over one after another in a
+// Sencium: apply animation: slanted tiles flip over one after another in a
 // diagonal sweep, the new wallpaper on their back.
 // Compile: /usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o flip.frag.qsb flip.frag
 #version 440

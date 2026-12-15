@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# sencium-video-loop — turn a clip into a seamless loop.
+# sencium-video-loop: turn a clip into a seamless loop.
 #
-# Video wallpapers loop forever, and most stock clips are 10–20 s long: at the
+# Video wallpapers loop forever, and most stock clips are 10 to 20 s long: at the
 # end the player jumps hard back to the first frame, which you notice every
 # few seconds. This bakes the seam away. The first FADE seconds are cut off
 # the front and blended over the last FADE seconds instead, so the last frame

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# sencium-login-theme — switch SDDM theme, Sencium lock style, or SDDM cursor.
+# Runs as root via pkexec (see login/org.sencium.login-theme.policy).
+#
+# Usage:
+#   pkexec /usr/local/lib/sencium/sencium-login-theme theme <sddm-theme> [style]
+#   pkexec /usr/local/lib/sencium/sencium-login-theme cursor <cursor-theme>
+set -euo pipefail
+
+die() { echo "sencium-login-theme: $*" >&2; exit 1; }
+
+[[ -n "${PKEXEC_UID:-}" ]] || die "run this through pkexec"
+user="$(id -nu "$PKEXEC_UID")" || die "unknown caller"
+(( $# >= 2 && $# <= 3 )) || die "usage: sencium-login-theme theme|cursor VALUE [STYLE]"
+
+sddm_conf="/etc/sddm.conf.d/10-sencium.conf"
+sddm_themes="/usr/share/sddm/themes"
+
+update_sddm_conf_key() {
+    local key="$1" val="$2" tmp
+    install -d -m 755 "$(dirname "$sddm_conf")"
+    if [[ ! -f "$sddm_conf" ]]; then
+        cat > "$sddm_conf" <<EOF
+[General]
+DisplayServer=wayland
+GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell,QT_ENABLE_HIGHDPI_SCALING=1
+Numlock=on
+
+[Wayland]
+CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
+
+[Theme]
+Current=sencium
+CursorTheme=volantes_light_cursors
+EOF
+    fi
+    tmp="$(mktemp /tmp/sencium-sddm-conf.XXXXXX)"
+    trap 'rm -f "$tmp"' RETURN
+    K="$key" V="$val" awk '
+        BEGIN { in_theme = 0; seen_theme = 0; done = 0 }
+        /^\[/ {
+            if (in_theme && !done) { print ENVIRON["K"] "=" ENVIRON["V"]; done = 1 }
+            in_theme = ($0 == "[Theme]")
+            if (in_theme) seen_theme = 1
+            print; next
+        }
+        in_theme && $0 ~ ("^" ENVIRON["K"] "=") {
+            print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next
+        }
+        { print }
+        END {
+            if (!done) {
+                if (!seen_theme) print "\n[Theme]"
+                print ENVIRON["K"] "=" ENVIRON["V"]
+            }
+        }
+    ' "$sddm_conf" > "$tmp"
+    install -m 644 -o root -g root "$tmp" "$sddm_conf"
+}
+
+cmd="$1"
+case "$cmd" in
+    theme)
+        theme="$2"
+        style="${3:-}"
+        [[ "$theme" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid theme name: $theme"
+        [[ -d "$sddm_themes/$theme" ]] || die "SDDM theme not installed: $theme"
+
+        update_sddm_conf_key "Current" "$theme"
+
+        if [[ "$theme" == "sencium" && -n "$style" ]]; then
+            case "$style" in
+                silent|winter|noir|split) ;;
+                *) die "unsupported sencium style: $style" ;;
+            esac
+            conf="$sddm_themes/sencium/theme.conf.user"
+            cur_bg=""
+            if [[ -f "$conf" ]]; then
+                cur_bg="$(sed -n 's/^background=//p' "$conf" | head -1)"
+            fi
+            {
+                printf '[General]\n'
+                [[ -n "$cur_bg" ]] && printf 'background=%s\n' "$cur_bg"
+                printf 'style=%s\n' "$style"
+            } > "$conf"
+            chmod 644 "$conf"
+            echo "sddm theme → $theme ($style)"
+        else
+            echo "sddm theme → $theme"
+        fi
+        ;;
+    cursor)
+        cursor="$2"
+        [[ "$cursor" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid cursor name: $cursor"
+
+        # If cursor only exists in user home, mirror it to /usr/share/icons so SDDM can use it.
+        if [[ ! -d "/usr/share/icons/$cursor/cursors" ]]; then
+            user_home="$(getent passwd "$user" | cut -d: -f6)"
+            for cand in "$user_home/.icons/$cursor" "$user_home/.local/share/icons/$cursor"; do
+                if [[ -d "$cand/cursors" ]]; then
+                    install -d -m 755 "/usr/share/icons/$cursor"
+                    rsync -a --no-owner --no-group --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
+                        "$cand/" "/usr/share/icons/$cursor/"
+                    break
+                fi
+            done
+        fi
+
+        update_sddm_conf_key "CursorTheme" "$cursor"
+        echo "sddm cursor → $cursor"
+        ;;
+    *)
+        die "unknown action: $cmd"
+        ;;
+esac

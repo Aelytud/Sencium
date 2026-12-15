@@ -1,4 +1,4 @@
-// Sencium — apply animation: the wallpaper assembles from glass shards. Each
+// Sencium: apply animation: the wallpaper assembles from glass shards. Each
 // shard grows out of its own centre, turning into place, from the middle out.
 // Compile: /usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o shards.frag.qsb shards.frag
 #version 440

@@ -1,4 +1,4 @@
-// Sencium — apply animation: small tiles drop in from above, column by column,
+// Sencium: apply animation: small tiles drop in from above, column by column,
 // bottom row first, and bounce once when they land.
 // Compile: /usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o cascade.frag.qsb cascade.frag
 #version 440

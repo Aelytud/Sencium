@@ -1,5 +1,6 @@
-// A slanted text button for the switcher's bars.
-// `active` fills it white (current filter), `focused` outlines it (keyboard).
+// A slanted text button for the sencium bars.
+// `active` fills it white (current choice), `focused` outlines it (keyboard),
+// `danger` turns the label and outline red, `enabled: false` dims it.
 import QtQuick
 import QtQuick.Shapes
 
@@ -9,22 +10,27 @@ Item {
     property string text: ""
     property bool active: false
     property bool focused: false
+    property bool danger: false
     property string fontFamily: "Sans"
     property real skew: 0.24
+    property int fontSize: 13
     signal clicked()
 
     readonly property real slant: height * skew
-    readonly property bool lit: focused || mouse.containsMouse
+    readonly property bool lit: enabled && (focused || mouse.containsMouse)
 
     height: 30
     width: label.implicitWidth + 28
+    opacity: enabled ? 1.0 : 0.38
 
     Shape {
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            fillColor: btn.active ? "#fafafa" : (btn.lit ? "#1fffffff" : "transparent")
-            strokeColor: btn.focused ? (btn.active ? "#fafafa" : "#b0ffffff") : "transparent"
+            fillColor: btn.active ? (btn.danger ? "#fafafa" : "#fafafa") : (btn.lit ? "#1fffffff" : "transparent")
+            strokeColor: btn.focused
+                         ? (btn.active ? (btn.danger ? "#fafafa" : "#fafafa") : (btn.danger ? "#fafafa" : "#b0ffffff"))
+                         : (btn.danger && !btn.active ? "#80ffffff" : "transparent")
             strokeWidth: 1
             joinStyle: ShapePath.BevelJoin
             startX: btn.slant + 0.5; startY: 0.5
@@ -35,33 +41,22 @@ Item {
         }
     }
 
-    // Keyboard focus marker under the label, Nothing-style
-    Rectangle {
-        visible: btn.focused && !btn.active
-        anchors.horizontalCenter: label.horizontalCenter
-        anchors.top: label.bottom
-        anchors.topMargin: 2
-        width: 4; height: 4; radius: 2
-        color: "#d71921"
-    }
-
     Text {
         id: label
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: btn.focused && !btn.active ? -2 : 0
         text: btn.text
-        color: btn.active ? "#09090b" : (btn.lit ? "#ffffff" : "#b8b8c4")
+        color: btn.active ? (btn.danger ? "#ffffff" : "#09090b")
+                          : (btn.danger ? "#e4e4ea" : (btn.lit ? "#ffffff" : "#b8b8c4"))
         font.family: btn.fontFamily
-        font.pixelSize: 13
+        font.pixelSize: btn.fontSize
         font.weight: btn.active || btn.focused ? Font.DemiBold : Font.Medium
-        Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: 120 } }
     }
 
     MouseArea {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: btn.clicked()
+        cursorShape: btn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: if (btn.enabled) btn.clicked()
     }
 }
