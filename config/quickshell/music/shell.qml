@@ -43,7 +43,117 @@ ShellRoot {
                                    ? "MesloLGS Nerd Font"
                                    : (installedFonts.indexOf("IBM Plex Mono") >= 0 ? "IBM Plex Mono" : "Noto Sans Mono")
 
-    readonly property var targetScreen: Quickshell.screens.length ? Quickshell.screens[0] : null
+    // ── Primary monitor ───────────────────────────────────────────────
+    readonly property string xdgConfigHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
+    FileView {
+        id: kwinOutputFile
+        path: root.xdgConfigHome + "/kwinoutputconfig.json"
+        blockLoading: true
+        watchChanges: true
+        printErrors: false
+        onFileChanged: { kwinOutputFile.reload(); screenRecheckTimer.restart() }
+    }
+
+    function resolvePrimaryFromKwin(raw) {
+        if (!raw) return ""
+        let doc
+        try { doc = JSON.parse(raw) } catch (e) { return "" }
+        if (!Array.isArray(doc)) return ""
+
+        let outputs = null, setups = null
+        for (let i = 0; i < doc.length; i++) {
+            if (doc[i].name === "outputs") outputs = doc[i].data
+            else if (doc[i].name === "setups") setups = doc[i].data
+        }
+        if (!Array.isArray(outputs) || !Array.isArray(setups)) return ""
+
+        const active = {}
+        const activeScreens = Quickshell.screens
+        for (let i = 0; i < activeScreens.length; i++)
+            active[activeScreens[i].name] = activeScreens[i]
+        const activeCount = activeScreens.length
+
+        let bestSetup = null, bestScore = -1
+        for (let i = 0; i < setups.length; i++) {
+            const s = setups[i]
+            if (!Array.isArray(s.outputs)) continue
+            const enabled = []
+            let allMatch = true, posMatches = 0
+            for (let j = 0; j < s.outputs.length; j++) {
+                const so = s.outputs[j]
+                if (so.enabled === false) continue
+                const out = outputs[so.outputIndex]
+                const cname = out && out.connectorName ? out.connectorName : ""
+                if (!cname || !active[cname]) { allMatch = false; break }
+                enabled.push({ cname: cname, prio: Number(so.priority !== undefined ? so.priority : 999999) })
+                const sc = active[cname]
+                if (so.position && sc.x === so.position.x && sc.y === so.position.y)
+                    posMatches++
+            }
+            if (!allMatch || enabled.length === 0) continue
+            let score = (enabled.length === activeCount ? 100 : enabled.length * 10)
+                      + posMatches * 2 + (s.lidClosed ? 0 : 1)
+            if (score > bestScore) { bestScore = score; bestSetup = enabled }
+        }
+        if (!bestSetup || !bestSetup.length) return ""
+
+        bestSetup.sort((a, b) => a.prio - b.prio)
+        return bestSetup[0].cname
+    }
+
+    function resolvePrimaryFromKscreen(raw) {
+        if (!raw) return ""
+        let doc
+        try { doc = JSON.parse(raw) } catch (e) { return "" }
+        const outs = doc && Array.isArray(doc.outputs) ? doc.outputs : []
+        let best = null, bestPrio = 999999, fallback = ""
+        for (let i = 0; i < outs.length; i++) {
+            const o = outs[i]
+            if (!o.enabled || !o.connected || !o.name) continue
+            if (!fallback) fallback = o.name
+            const p = Number(o.priority)
+            if (p > 0 && p < bestPrio) { bestPrio = p; best = o.name }
+        }
+        return best || fallback
+    }
+
+    property string kwinPrimaryName: resolvePrimaryFromKwin(kwinOutputFile.text())
+    property string kscreenPrimaryName: ""
+    readonly property string primaryScreenName: kscreenPrimaryName || kwinPrimaryName
+    readonly property var targetScreen: {
+        const ss = Quickshell.screens
+        if (!ss.length) return null
+        if (primaryScreenName) {
+            for (let i = 0; i < ss.length; i++) {
+                if (ss[i].name === primaryScreenName) return ss[i]
+            }
+        }
+        return ss[0]
+    }
+
+    Process {
+        id: kscreenProc
+        running: true
+        command: ["kscreen-doctor", "-j"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const name = root.resolvePrimaryFromKscreen(text)
+                if (name) root.kscreenPrimaryName = name
+            }
+        }
+    }
+    Timer {
+        id: screenRecheckTimer
+        interval: 250
+        onTriggered: {
+            root.kwinPrimaryName = root.resolvePrimaryFromKwin(kwinOutputFile.text())
+            if (!kscreenProc.running) kscreenProc.running = true
+        }
+    }
+    Connections {
+        target: Quickshell
+        function onScreensChanged() { screenRecheckTimer.restart() }
+    }
 
     // ── Settings ──────────────────────────────────────────────────────
     readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/sencium"
