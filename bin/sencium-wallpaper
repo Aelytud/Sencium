@@ -28,7 +28,7 @@ Usage: sencium-wallpaper            shuffle
                                     if a screen has no wallpaper from the repo
        sencium-wallpaper list [--live|--static] [--private]
                                     JSON for the switcher: the wallpapers
-                                    (path, name, kind, thumb), what the desktop
+                                    (path, name, kind, thumb, poster), what the desktop
                                     shows and the default target; creates
                                     missing thumbnails (--private reads
                                     wallpapers/Private/ instead)
@@ -46,24 +46,33 @@ Usage: sencium-wallpaper            shuffle
        sencium-wallpaper move FILE  move a wallpaper out of wallpapers/Private/
                                     (videos to Dynamic/, images to Static/) or
                                     into it; same checks as delete
+       sencium-wallpaper audio [mute|unmute|toggle|0..100]
+                                    desktop sound and preview volume
+       sencium-wallpaper stills FILE...
+                                    create the cached stills for new files
        sencium-wallpaper current    print the active desktop wallpaper path
        sencium-wallpaper target [desktop|lock|both]
                                     show / save the default target
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+import sencium_engine as engine
+
 DYNAMIC = REPO / "wallpapers" / "Dynamic"
 STATIC = REPO / "wallpapers" / "Static"
 PRIVATE = REPO / "wallpapers" / "Private"
@@ -79,6 +88,7 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "senciu
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium"
 HISTORY = STATE / "wallpaper-history"
 HISTORY_MAX = 200
+AUDIO_FILE = STATE / "wallpaper-audio.json"
 TARGET_FILE = STATE / "switcher-target"
 FAVORITES_FILE = STATE / "wallpaper-favorites.json"
 FAVORITES_LOCK = STATE / "wallpaper-favorites.lock"
@@ -107,6 +117,9 @@ def screens():
             if (d.wallpaperPlugin == "{VIDEO_PLUGIN}") {{
                 d.currentConfigGroup = ["Wallpaper", "{VIDEO_PLUGIN}", "General"];
                 try {{ cur = JSON.parse(d.readConfig("VideoUrls", "[]"))[0].filename; }} catch (e) {{}}
+            }} else if (d.wallpaperPlugin == "{engine.PLUGIN}") {{
+                d.currentConfigGroup = ["Wallpaper", "{engine.PLUGIN}", "General"];
+                cur = d.readConfig("WallpaperSource", "").replace(/[^/]+$/, "project.json");
             }} else if (d.wallpaperPlugin == "{IMAGE_PLUGIN}") {{
                 d.currentConfigGroup = ["Wallpaper", "{IMAGE_PLUGIN}", "General"];
                 cur = d.readConfig("Image", "");
@@ -154,11 +167,15 @@ def pick(pool, count, current, history):
 
 
 def plugin_for(path):
+    if Path(path).name == "project.json":
+        return engine.PLUGIN
     return VIDEO_PLUGIN if Path(path).suffix.lower() in VIDEO_EXT else IMAGE_PLUGIN
 
 
 def wallpaper_settings(path):
     """The plugin's config keys for one file, the same on desktop, lock and login."""
+    if plugin_for(path) == engine.PLUGIN:
+        return engine.settings(Path(path))
     if plugin_for(path) == VIDEO_PLUGIN:
         # ChangeWallpaperMode 0 = never change: the one video loops until
         # something sets the next one.
@@ -171,9 +188,222 @@ def wallpaper_settings(path):
     return {"Image": "file://" + path}
 
 
-def apply(assignment, plugin):
+def audio_settings():
+    try:
+        data = json.loads(AUDIO_FILE.read_text())
+        return {"volume": max(0, min(100, int(data["volume"]))), "muted": bool(data["muted"])}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"volume": 25, "muted": True}
+
+
+def audio_keys(audio, audible):
+    # Smart Video Wallpaper Reborn: Never mute = 4, Always mute = 5.
+    enabled = audible and not audio["muted"] and audio["volume"] > 0
+    # The video plugin normally pauses under a maximized window, cutting off
+    # its soundtrack too. Keep playback running while desktop sound is on.
+    return {"Volume": audio["volume"] / 100, "MuteMode": 4 if enabled else 5,
+            "PauseMode": 3 if enabled else 0}
+
+
+@contextmanager
+def audio_lock():
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "audio-transition.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def audio_flag(name):
+    STATE.mkdir(parents=True, exist_ok=True)
+    return (STATE / ("audio-" + name + ".lock")).open("a")
+
+
+def flagged(name):
+    # A shared lock marks a temporary mute. A crashed watcher or overlay
+    # releases it automatically, without changing the saved volume.
+    with audio_flag(name) as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def temporary_mute():
+    return flagged("hidden") or flagged("preview")
+
+
+def watch_visibility():
+    from sencium_visibility import watch
+    with audio_flag("watcher") as watcher, audio_flag("hidden") as hidden:
+        try:
+            fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+
+        initialized = False
+
+        def changed(visible):
+            nonlocal initialized
+            fcntl.flock(hidden, fcntl.LOCK_UN if visible else fcntl.LOCK_SH)
+            try:
+                with audio_lock():
+                    audio = audio_settings()
+                    if not initialized or not audio["muted"]:
+                        update_audio(audio)
+                    initialized = True
+            except (OSError, subprocess.CalledProcessError):
+                pass  # Plasma may still be starting at login.
+
+        watch(changed)
+
+
+def ensure_watcher():
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and not flagged("watcher"):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch-audio"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def update_audio(audio, preview=False):
+    # Only touch live wallpaper containments. Avoid restarting the wallpaper on volume changes.
+    primary = audio_keys(audio, not preview and not temporary_mute())
+    plasma(f"""
+        var players = desktops().filter(function(d) {{
+            return d.screen >= 0 && (d.wallpaperPlugin == "{VIDEO_PLUGIN}" || d.wallpaperPlugin == "{engine.PLUGIN}");
+        }}).sort(function(a, b) {{ return a.screen - b.screen; }});
+        players.forEach(function(d, i) {{
+            d.currentConfigGroup = ["Wallpaper", d.wallpaperPlugin, "General"];
+            if (d.wallpaperPlugin == "{engine.PLUGIN}") {{
+                d.writeConfig("Volume", {audio["volume"]});
+                d.writeConfig("MuteAudio", i !== 0 || {primary["MuteMode"]} === 5);
+                d.writeConfig("PauseMode", i === 0 && {primary["MuteMode"]} === 4 ? 0 : 2);
+                d.reloadConfig();
+                return;
+            }}
+            d.writeConfig("Volume", {primary["Volume"]});
+            d.writeConfig("PauseMode", i === 0 ? {primary["PauseMode"]} : 0);
+            d.writeConfig("MuteMode", i === 0 ? {primary["MuteMode"]} : 5);
+            d.reloadConfig();
+        }});
+    """)
+
+
+def cmd_audio(args):
+    # Quickshell keeps stdin open while browsing. Never persist the temporary
+    # desktop mute used to audition a clip.
+    if len(args) > 1:
+        sys.exit("Expected one audio setting")
+    session = args == ["session"]
+    audio = audio_settings()
+    preview = False
+    listening = audio_flag("preview")
+    if not args or session:
+        print(json.dumps(dict(audio, preview=False)), flush=True)
+    if session:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for line in (sys.stdin if session else args):
+            action = line.strip()
+            if session and action in ("preview", "stop"):
+                preview = action == "preview"
+                fcntl.flock(listening, fcntl.LOCK_SH if preview else fcntl.LOCK_UN)
+                if preview and not audio["volume"]:
+                    audio["volume"] = 25
+                elif not preview:
+                    audio = audio_settings()
+            else:
+                if action in ("mute", "unmute", "toggle"):
+                    audio["muted"] = not audio["muted"] if action == "toggle" else action == "mute"
+                    if not audio["muted"] and not audio["volume"]:
+                        audio["volume"] = 25
+                elif action in ("louder", "quieter"):
+                    audio["volume"] = max(0, min(100, audio["volume"] + (5 if action == "louder" else -5)))
+                elif action.isdecimal() and 0 <= int(action) <= 100:
+                    audio["volume"] = int(action)
+                else:
+                    sys.exit("usage: sencium-wallpaper audio [mute|unmute|toggle|0..100]")
+                if not preview and (action.isdecimal() or action in ("louder", "quieter")):
+                    audio["muted"] = audio["volume"] == 0
+                STATE.mkdir(parents=True, exist_ok=True)
+                tmp = AUDIO_FILE.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(audio))
+                os.replace(tmp, AUDIO_FILE)
+            try:
+                with audio_lock():
+                    update_audio(audio, preview)
+            except (OSError, subprocess.CalledProcessError):
+                print("Desktop audio unavailable", file=sys.stderr)
+            print(json.dumps(dict(audio, preview=preview)), flush=True)
+    finally:
+        listening.close()
+        if preview:
+            try:
+                with audio_lock():
+                    update_audio(audio_settings())
+            except (OSError, subprocess.CalledProcessError):
+                pass
+
+
+def fade_volume(screen, volume, rising):
+    # Update only the playing display. Keep the user's volume file intact.
+    steps = 12 if rising else 7
+    start = time.monotonic()
+    for i in range(1, steps + 1):
+        if rising and (temporary_mute() or audio_settings()["muted"]):
+            return
+        t = i / steps
+        gain = t * t * (3 - 2 * t)
+        level = volume * (gain if rising else 1 - gain)
+        time.sleep(max(0, start + i * 0.035 - time.monotonic()))
+        plasma(f"""
+            desktops().forEach(function(d) {{
+                var p = d.wallpaperPlugin;
+                if (d.screen !== {screen} || (p !== "{VIDEO_PLUGIN}" && p !== "{engine.PLUGIN}")) return;
+                d.currentConfigGroup = ["Wallpaper", p, "General"];
+                d.writeConfig("Volume", p === "{VIDEO_PLUGIN}" ? {round(level / 100, 5)} : {round(level)});
+                d.reloadConfig();
+            }});
+        """)
+
+
+def transition(assignment, plugin, screens_before):
+    with audio_lock():
+        audio = audio_settings()
+        if audio["muted"] or not audio["volume"] or temporary_mute():
+            apply(assignment, plugin)
+            return
+        primary = min(assignment)
+        current = dict(screens_before).get(primary)
+        incoming = plugin in (VIDEO_PLUGIN, engine.PLUGIN)
+        try:
+            if current and plugin_for(current) in (VIDEO_PLUGIN, engine.PLUGIN):
+                fade_volume(primary, audio["volume"], False)
+            apply(assignment, plugin, start_silent=incoming)
+            if incoming:
+                time.sleep(0.12)
+                fade_volume(primary, audio["volume"], True)
+        finally:
+            # Restore the current preference even if playback or a ramp fails.
+            update_audio(audio_settings())
+
+
+def apply(assignment, plugin, start_silent=False):
     """assignment: {screen index: file}"""
     settings = {s: wallpaper_settings(p) for s, p in assignment.items()}
+    if plugin in (VIDEO_PLUGIN, engine.PLUGIN) and settings:
+        audio = audio_settings()
+        if temporary_mute():
+            audio["muted"] = True
+        primary = min(settings)
+        for screen, values in settings.items():
+            if plugin == engine.PLUGIN:
+                audible = not audio["muted"] and audio["volume"] > 0 and screen == primary
+                values.update(Volume=audio["volume"], MuteAudio=not audible, PauseMode=0 if audible else 2)
+            else:
+                values.update(audio_keys(audio, screen == primary))
+            if start_silent and screen == primary:
+                values["Volume"] = 0
 
     plasma(f"""
         var plugin = {json.dumps(plugin)};
@@ -212,59 +442,86 @@ def files_recursive(folder, exts):
     return out
 
 
-def thumbnail(path, is_video=True):
-    """A cached 520 px JPEG thumbnail for a video or static image."""
+def cached_images(path):
+    """Cache files for path: its thumbnail, and its poster keyed by the second
+    of the video it shows."""
     st = os.stat(path)
-    key = hashlib.sha1(f"v2:{path}:{st.st_mtime_ns}".encode()).hexdigest()
-    thumb = CACHE / f"{key}.jpg"
-    if not thumb.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        tmp = CACHE / f".{key}.{os.getpid()}.tmp.jpg"
-        vf = "scale='min(520,iw)':-2"
-        cmds = (
-            [["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)],
-             ["ffmpeg", "-v", "error", "-y", "-ss", "0", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)]]
-            if is_video else
-            [["ffmpeg", "-v", "error", "-y", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp)]]
-        )
-        ok = False
-        for cmd in cmds:
-            r = subprocess.run(cmd, capture_output=True)
-            if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-                os.replace(tmp, thumb)
-                ok = True
-                break
-        if not ok:
-            tmp.unlink(missing_ok=True)
-            return None if is_video else path
-    return str(thumb)
+    key = hashlib.sha1(f"v3:{path}:{st.st_mtime_ns}".encode()).hexdigest()
+    return CACHE / f"{key}.jpg", {at: CACHE / f"{key}-{at}.jpg" for at in (0, 2)}
 
 
-def video_duration(path):
-    """Cached video duration in integer seconds via ffprobe (0 on failure)."""
-    st = os.stat(path)
-    key = hashlib.sha1(f"dur:{path}:{st.st_mtime_ns}".encode()).hexdigest()
-    cache_file = CACHE / f"{key}.dur"
-    if cache_file.exists():
-        try:
-            return int(cache_file.read_text().strip())
-        except ValueError:
-            pass
+def still_images(path, is_video=True):
+    """Cached stills as (thumb, poster, second): 520 px for the tiles and 1920 px
+    to stand in until the video plays. Both show the frame the preview starts
+    with, so the change is invisible; videos that open on black start at 2 s."""
+    thumb, posters = cached_images(path)
+    if thumb.exists():
+        for at, poster in posters.items():
+            if poster.exists():
+                return str(thumb), str(poster), at
+    CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = [CACHE / f".{thumb.stem}.{os.getpid()}.{w}.jpg" for w in (520, 1920)]
+    # Same colours as the video output: it treats untagged video as BT.709
+    colours = ":in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc" if is_video else ""
+
+    def grab(at):
+        cmd = ["ffmpeg", "-v", "error", "-y", *(["-ss", str(at)] if at else []), "-i", path]
+        for file, width, quality in zip(tmp, (520, 1920), ("4", "3")):
+            cmd += ["-map", "0:v:0", "-frames:v", "1", "-vf",
+                    f"scale='min({width},iw)':-2:flags=lanczos{colours},format=yuvj420p", "-q:v", quality, str(file)]
+        r = subprocess.run(cmd, capture_output=True)
+        return r.returncode == 0 and all(f.exists() and f.stat().st_size > 0 for f in tmp)
+
+    def black():
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp[0]), "-vf", "scale=1:1,format=gray",
+                            "-f", "rawvideo", "-"], capture_output=True)
+        return bool(r.stdout) and r.stdout[0] < 6
+
+    try:
+        at = 0
+        if not grab(0):
+            return (None, None, 0) if is_video else (path, path, 0)
+        if is_video and black():
+            at = 2
+            if not grab(2):     # shorter than that
+                at = 0
+                if not grab(0):
+                    return None, None, 0
+        os.replace(tmp[1], posters[at])
+        os.replace(tmp[0], thumb)
+    finally:
+        for f in tmp:
+            f.unlink(missing_ok=True)
+    # The thumbnail from before there were posters
+    old = hashlib.sha1(f"v2:{path}:{os.stat(path).st_mtime_ns}".encode()).hexdigest()
+    (CACHE / f"{old}.jpg").unlink(missing_ok=True)
+    return str(thumb), str(posters[at]), at
+
+
+def video_info(path):
+    """Cache duration and audio presence together, invalidated on file replacement."""
+    key = hashlib.sha1(f"media:{path}:{os.stat(path).st_mtime_ns}".encode()).hexdigest()
+    cache_file = CACHE / f"{key}.json"
+    try:
+        seconds, audio = json.loads(cache_file.read_text())
+        return int(seconds), bool(audio)
+    except (ValueError, TypeError, OSError):
+        pass
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", path],
-            capture_output=True, text=True,
-        )
-        secs = max(0, int(round(float(r.stdout.strip()))))
-    except (ValueError, FileNotFoundError):
-        secs = 0
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+             "-of", "json", path], capture_output=True, text=True, check=True, timeout=15)
+        data = json.loads(r.stdout)
+        audio = any(s.get("codec_type") == "audio" for s in data.get("streams", []))
+        seconds = max(0, round(float(data.get("format", {}).get("duration", 0))))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return 0, False
     try:
         CACHE.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(f"{secs}\n")
+        cache_file.write_text(json.dumps([seconds, audio]))
     except OSError:
         pass
-    return secs
+    return seconds, audio
 
 
 def get_target():
@@ -349,23 +606,42 @@ def cmd_list(args):
         if "--live" not in args:
             items += [(i, "static") for i in files(STATIC, IMAGE_EXT)]
 
+    if "--static" not in args:
+        projects = (PRIVATE if private else DYNAMIC) / ".engine"
+        items += [(str(p), "interactive") for p in sorted(projects.glob("*/project.json"))
+                  if p.parent.name.isdigit() and p.is_file()]
+
     def build_entry(item):
         p, kind = item
+        if kind == "interactive":
+            try:
+                meta, wp_type, _ = engine.read_project(Path(p))
+            except (ValueError, OSError, TypeError):
+                return None
+            return dict(path=p, name=meta.get("title") or Path(p).parent.name, kind=kind,
+                        thumb=engine.preview(Path(p)), duration=0, hasAudio=False,
+                        size=sum(f.stat().st_size for f in Path(p).parent.rglob("*") if f.is_file()),
+                        favorite=p in favs, engineAvailable=engine.available(), projectType=wp_type)
         is_vid = (kind == "live")
+        duration, audio = video_info(p) if is_vid else (0, False)
+        thumb, poster, poster_at = still_images(p, is_video=is_vid)
         resolved = str(Path(p).resolve())
         return {
             "path": p,
             "name": Path(p).stem,
             "kind": kind,
-            "thumb": thumbnail(p, is_video=is_vid),
-            "duration": video_duration(p) if is_vid else 0,
+            "thumb": thumb,
+            "poster": poster,
+            "posterAt": poster_at,
+            "duration": duration,
+            "hasAudio": audio,
             "size": os.path.getsize(p),
             "favorite": (p in favs) or (resolved in favs),
         }
 
     workers = min(8, os.cpu_count() or 4)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        out = list(pool.map(build_entry, items))
+        out = [entry for entry in pool.map(build_entry, items) if entry]
 
     try:
         current = next((cur for _, cur in screens() if cur), "")
@@ -468,12 +744,17 @@ def cmd_set(args):
     if len(paths) != 1 or not Path(paths[0]).is_file():
         sys.exit(usage)
     path = str(Path(paths[0]).resolve())
+    if plugin_for(path) == engine.PLUGIN:
+        if targets != {"--desktop"}:
+            sys.exit("Interactive wallpapers require the Desktop target")
+        if not engine.available():
+            sys.exit("Install wallpaper-engine-kde-plugin-new-fork to play interactive wallpapers")
     done = []
     if "--desktop" in targets:
         scr = screens()
         if not scr:
             sys.exit("plasmashell not reachable. Is a Plasma session running?")
-        apply({idx: path for idx, _ in scr}, plugin_for(path))
+        transition({idx: path for idx, _ in scr}, plugin_for(path), scr)
         STATE.mkdir(parents=True, exist_ok=True)
         HISTORY.write_text("\n".join((load_history() + [path])[-HISTORY_MAX:]))
         done.append("desktop")
@@ -503,22 +784,26 @@ def checked_wallpaper(arg, verb):
         fail_json(f"Only files inside wallpapers/ can be {verb}")
     if not path.is_file():
         fail_json("File not found")
-    try:
-        playing = {str(Path(cur).resolve()) for _, cur in screens() if cur}
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        playing = set()
-    if str(path) in playing:
-        fail_json("This is your current wallpaper. Apply another one first")
+    # transition() holds the same lock across the fade and Plasma commit.
+    # A second picker must not consult a half-finished transition.
+    with audio_lock():
+        try:
+            active = screens()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            fail_json("Could not check which wallpaper Plasma is using. Try again")
+    for index, cur in active:
+        if cur and Path(cur).resolve() == path:
+            fail_json(f"Still in use on desktop screen {index + 1}. Apply another wallpaper first")
     return path
 
 
-def thumb_for(path):
-    """The cached thumbnail of path (computed before the file moves or goes)."""
+def stills_for(path):
+    """The cached stills of path (computed before the file moves or goes)."""
     try:
-        st = os.stat(path)
+        thumb, posters = cached_images(path)
     except OSError:
-        return None
-    return CACHE / (hashlib.sha1(f"v2:{path}:{st.st_mtime_ns}".encode()).hexdigest() + ".jpg")
+        return []
+    return [thumb, *posters.values()]
 
 
 def workshop_id_for(path):
@@ -558,10 +843,12 @@ def cmd_delete(args):
     if len(args) != 1:
         fail_json("usage: sencium-wallpaper delete FILE")
     path = checked_wallpaper(args[0], "deleted")
-    thumb = thumb_for(path)
+    stills = stills_for(path)
 
     # A Workshop download: let the workshop backend drop it from its manifest
     workshop_id = workshop_id_for(path)
+    if path.name == "project.json" and not workshop_id:
+        fail_json("Project missing from Workshop library")
     if workshop_id:
         res = run_workshop("delete", workshop_id)
         if not res.get("ok"):
@@ -572,8 +859,8 @@ def cmd_delete(args):
         except OSError as e:
             fail_json(str(e))
 
-    if thumb is not None:
-        thumb.unlink(missing_ok=True)
+    for still in stills:
+        still.unlink(missing_ok=True)
     update_favorite(str(path), "")
     update_favorite(args[0], "")
     print(json.dumps({"ok": True, "path": str(path), "workshop_id": workshop_id}))
@@ -585,7 +872,7 @@ def cmd_move(args):
     if len(args) != 1:
         fail_json("usage: sencium-wallpaper move FILE")
     path = checked_wallpaper(args[0], "moved")
-    thumb = thumb_for(path)
+    stills = stills_for(path)
 
     try:
         path.relative_to(PRIVATE.resolve())
@@ -595,7 +882,9 @@ def cmd_move(args):
     is_video = path.suffix.lower() in VIDEO_EXT
 
     workshop_id = workshop_id_for(path)
-    if workshop_id and is_video:
+    if path.name == "project.json" and not workshop_id:
+        fail_json("Project missing from Workshop library")
+    if workshop_id and (is_video or path.name == "project.json"):
         res = run_workshop("move", workshop_id, "--to", "private" if to_private else "dynamic")
         if not res.get("ok"):
             fail_json(res.get("error") or "Workshop move failed")
@@ -611,11 +900,41 @@ def cmd_move(args):
         except OSError as e:
             fail_json(str(e))
 
-    if thumb is not None:
-        thumb.unlink(missing_ok=True)
+    for still in stills:
+        still.unlink(missing_ok=True)
     update_favorite(str(path), str(dest))
     update_favorite(args[0], str(dest))
     print(json.dumps({"ok": True, "path": str(dest), "private": to_private}))
+
+
+def cmd_share(args):
+    """Copy a public Workshop URL or a local file reference to Wayland."""
+    if len(args) != 1:
+        sys.exit("Expected one wallpaper or Workshop ID")
+    wid = args[0]
+    if not wid.isascii() or not wid.isdigit():
+        path = Path(wid).resolve()
+        if not path.is_file() or not any(path.is_relative_to(d.resolve()) for d in (DYNAMIC, STATIC, PRIVATE)):
+            sys.exit("Wallpaper file unavailable")
+        wid = workshop_id_for(path)
+        if not wid and path.name == "project.json" and path.parent.parent.name == ".engine":
+            wid = path.parent.name
+        if not wid and path.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
+            sys.exit("No Workshop link available")
+    if wid:
+        if not wid.isascii() or not wid.isdigit():
+            sys.exit("Invalid Workshop ID")
+        mime = "text/plain;charset=utf-8"
+        payload = "https://steamcommunity.com/sharedfiles/filedetails/?id=" + wid
+    else:
+        mime = "text/uri-list"
+        payload = path.as_uri() + "\r\n"
+    try:
+        subprocess.run(["wl-copy", "--type", mime], input=payload, text=True, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Could not copy to the Wayland clipboard")
+    print("Steam link copied" if wid else "Wallpaper file copied")
 
 
 def cmd_current():
@@ -629,6 +948,18 @@ def cmd_current():
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["share"]:
+        return cmd_share(args[1:])
+    if args and args[0] == "stills":
+        for path in args[1:]:
+            still_images(path, is_video=Path(path).suffix.lower() in VIDEO_EXT)
+        return
+    if args == ["watch-audio"]:
+        return watch_visibility()
+    if "--dry-run" not in args and "-n" not in args and (args[:1] in (["audio"], ["set"]) or "--keep" in args or not args):
+        ensure_watcher()
+    if args[:1] == ["audio"]:
+        return cmd_audio(args[1:])
     if args[:1] == ["list"]:
         return cmd_list(args[1:])
     if args[:1] == ["set"]:
@@ -678,6 +1009,8 @@ def main():
     known = (set(files(DYNAMIC, VIDEO_EXT)) | set(files(STATIC, IMAGE_EXT))
              | set(files_recursive(PRIVATE, VIDEO_EXT | IMAGE_EXT)))
     if keep and len(playing) == 1 and playing <= known:
+        if not dry and AUDIO_FILE.exists() and plugin_for(next(iter(playing))) == VIDEO_PLUGIN:
+            update_audio(audio_settings())
         print(f"all {len(scr)} screens: keeping {Path(next(iter(playing))).name}")
         return
 
@@ -691,7 +1024,7 @@ def main():
     if dry:
         return
 
-    apply(assignment, plugin)
+    transition(assignment, plugin, scr)
     STATE.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text("\n".join((history + chosen)[-HISTORY_MAX:]))
 

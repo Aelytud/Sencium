@@ -3,8 +3,8 @@
 
 Browses the Steam Workshop for Wallpaper Engine (AppID 431960), downloads
 Video wallpapers into Sencium's wallpapers/Dynamic/ (or wallpapers/Private/),
-prepares them for Smart Video Wallpaper Reborn (H.264/WebM, audio stripped,
-optional seamless crossfade loop), and hands them straight to sencium-wallpaper.
+and prepares them for Smart Video Wallpaper Reborn (H.264/WebM, optional audio,
+optional seamless crossfade loop).
 
 Browsing needs no API key (public Workshop pages plus
 ISteamRemoteStorage/GetPublishedFileDetails); with a Steam Web API key it uses
@@ -23,7 +23,8 @@ Usage:
                           [--resolution RES] [--rating everyone|questionable|mature|all]
                           [--genre GENRE] [--page N] [--per-page N]
   sencium-workshop download ID [--dest auto|dynamic|private] [--title T]
-                               [--rating R] [--loop 0|1] [--apply 0|1]
+                               [--rating R] [--loop 0|1]
+  sencium-workshop download ID --restore-audio
   sencium-workshop delete ID
   sencium-workshop installed
   sencium-workshop import-steam [--dest auto|dynamic|private]
@@ -53,10 +54,12 @@ from pathlib import Path
 
 APP_ID = "431960"
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bin"))
+import sencium_engine as engine
+
 DYNAMIC = REPO / "wallpapers" / "Dynamic"
 PRIVATE = REPO / "wallpapers" / "Private"
 MANIFEST_FILE = REPO / "wallpapers" / "workshop.json"
-WALLPAPER_BIN = REPO / "bin" / "sencium-wallpaper"
 LOOP_BIN = REPO / "bin" / "sencium-video-loop"
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sencium"
@@ -255,7 +258,7 @@ def load_config():
         "auth_verified": False,
         "auth_verified_at": 0,
         "auto_private_mature": True,
-        "strip_audio": True,
+        "strip_audio": False,
         "filters": dict(DEFAULT_FILTERS),
     }
     try:
@@ -393,6 +396,9 @@ def find_existing_installed_file(wid):
     for bucket_name, folder in (("dynamic", DYNAMIC), ("private", PRIVATE)):
         if not folder.is_dir():
             continue
+        project = folder / ".engine" / wid / "project.json"
+        if wid.isdigit() and project.is_file():
+            return project, bucket_name
         try:
             for p in folder.iterdir():
                 if p.is_file() and p.suffix.lower() in VIDEO_EXT and p.stem.endswith(suffix_pat):
@@ -1130,7 +1136,7 @@ def browse_via_public_workshop(args, installed_map):
                 "favorited": 0,
                 "views": 0,
                 "score_pct": 0,
-                "wp_type": "Video" if args.type == "video" else "Unknown",
+                "wp_type": wp_types[0] if len(wp_types) == 1 else "Unknown",
                 "rating": args.rating.capitalize() if args.rating != "all" else "Everyone",
                 "resolution": args.resolution or "",
                 "approved": bool(args.approved),
@@ -1214,13 +1220,15 @@ def find_video_in_item_dir(item_dir):
     proj = item_dir / "project.json"
     if proj.is_file():
         try:
-            meta = json.loads(proj.read_text(encoding="utf-8", errors="replace"))
+            meta = json.loads(proj.read_text(encoding="utf-8-sig", errors="replace"))
         except json.JSONDecodeError:
             meta = {}
 
     wp_type = str(meta.get("type") or "").strip().lower()
     declared = str(meta.get("file") or "").strip()
 
+    if wp_type in ("scene", "web", "application"):
+        return None, meta
     if declared:
         cand = (item_dir / declared).resolve()
         try:
@@ -1248,17 +1256,17 @@ def find_video_in_item_dir(item_dir):
 
 
 def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint="",
-                    make_loop=False, strip_audio=True, auto_private_mature=True,
+                    make_loop=False, strip_audio=False, auto_private_mature=True,
                     preview_url="", author_hint="", resolution_hint=""):
     """Convert/copy a downloaded Workshop item dir into Sencium wallpapers/."""
     video_path, meta = find_video_in_item_dir(item_dir)
     wp_type = str(meta.get("type") or "").strip()
 
-    if not video_path:
+    if not video_path and wp_type.lower() not in ("scene", "web"):
         kind_desc = wp_type or "Scene/Web"
         raise RuntimeError(
             f"not_video:This item is a Wallpaper Engine {kind_desc} wallpaper (no video file found). "
-            "Sencium's Smart Video Wallpaper Reborn plays Video wallpapers."
+            "Supported types are Video, Scene and Web."
         )
 
     title = (meta.get("title") or title_hint or f"workshop-{wid}").strip()
@@ -1275,38 +1283,57 @@ def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint=
     target_dir = PRIVATE if bucket == "private" else DYNAMIC
     target_dir.mkdir(parents=True, exist_ok=True)
 
+    if wp_type.lower() in ("scene", "web"):
+        emit({"event": "status", "stage": "processing", "message": "Saving project…"})
+        project = engine.store(target_dir, item_dir, wid)
+        size = sum(p.stat().st_size for p in project.parent.rglob("*") if p.is_file())
+        installed = load_installed()
+        installed[str(wid)] = dict(id=str(wid), title=title, author=author_hint, preview_url=preview_url,
+                                   resolution=resolution_hint, file_size=size, path=str(project),
+                                   bucket=bucket, rating=rating, installed_at=int(time.time()))
+        save_installed(installed)
+        record_manifest_item(wid, title, bucket, rating, False, author_hint, resolution_hint, preview_url)
+        return project, bucket, title
+
     vcodec, has_audio, dur = probe_video(video_path)
     ext = video_path.suffix.lower()
     safe_codecs = {"h264", "hevc", "h265", "vp9", "vp8", "av1"}
     needs_transcode = (ext not in VIDEO_EXT) or (vcodec and vcodec not in safe_codecs)
+    make_loop = make_loop and LOOP_BIN.is_file() and dur > 4.0
     out_ext = ".mp4" if (make_loop or needs_transcode) else ext
     slug = slugify(title, fallback=f"workshop-{wid}")
     out_path = target_dir / f"{slug}-{wid}{out_ext}"
     tmp_out = target_dir / f".{slug}-{wid}.{os.getpid()}.tmp{out_ext}"
 
     try:
-        if make_loop and LOOP_BIN.is_file() and dur > 4.0:
+        if make_loop:
             emit({"event": "status", "id": wid, "stage": "processing", "message": "Baking seamless crossfade loop…"})
-            r = subprocess.run([str(LOOP_BIN), str(video_path), str(tmp_out), "1.5"], capture_output=True, text=True)
+            cmd = [str(LOOP_BIN), str(video_path), str(tmp_out), "1.5"]
+            if strip_audio:
+                cmd.append("--strip-audio")
+            r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size == 0:
                 tmp_out.unlink(missing_ok=True)
                 make_loop = False
+                needs_transcode = needs_transcode or ext != out_ext
             else:
                 os.replace(tmp_out, out_path)
 
-        if not (make_loop and out_path.is_file()):
+        if not make_loop:
             if needs_transcode:
                 emit({"event": "status", "id": wid, "stage": "processing", "message": "Encoding H.264 video…"})
                 cmd = [
                     "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video_path),
-                    "-an", "-c:v", "libx264", "-crf", "18", "-preset", "medium",
+                    "-map", "0:v:0",
+                    *(["-an"] if strip_audio else ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"]),
+                    "-c:v", "libx264", "-crf", "18", "-preset", "medium",
                     "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_out),
                 ]
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode != 0:
                     raise RuntimeError(f"failed:ffmpeg transcode failed: {r.stderr.strip()[:240]}")
                 os.replace(tmp_out, out_path)
-            elif strip_audio and has_audio:
+            elif strip_audio and (has_audio or not vcodec):
                 emit({"event": "status", "id": wid, "stage": "processing", "message": "Stripping audio track…"})
                 cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video_path), "-c:v", "copy", "-an"]
                 if out_ext == ".mp4":
@@ -1316,15 +1343,18 @@ def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint=
                 if r.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 0:
                     os.replace(tmp_out, out_path)
                 else:
-                    tmp_out.unlink(missing_ok=True)
-                    shutil.copy2(video_path, tmp_out)
-                    os.replace(tmp_out, out_path)
+                    raise RuntimeError("failed:Could not remove the audio track")
             else:
                 emit({"event": "status", "id": wid, "stage": "processing", "message": "Copying into library…"})
                 shutil.copy2(video_path, tmp_out)
                 os.replace(tmp_out, out_path)
     finally:
         tmp_out.unlink(missing_ok=True)
+
+    if make_loop or needs_transcode:
+        _, has_audio, dur = probe_video(out_path)
+    elif strip_audio:
+        has_audio = False
 
     try:
         out_size = out_path.stat().st_size
@@ -1357,30 +1387,17 @@ def import_item_dir(wid, item_dir, dest_mode="auto", title_hint="", rating_hint=
         preview_url=preview_url,
     )
 
-    # Pre-warm the switcher's cached thumbnail & duration so the new wallpaper appears instantaneously
+    # Pre-warm the switcher's cached stills & duration so the new wallpaper appears instantaneously
     try:
+        subprocess.run([str(REPO / "bin" / "sencium-wallpaper"), "stills", str(out_path)],
+                       capture_output=True, timeout=30)
         thumb_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "sencium" / "thumbs"
         thumb_dir.mkdir(parents=True, exist_ok=True)
         st = os.stat(out_path)
-        tkey = hashlib.sha1(f"v2:{out_path}:{st.st_mtime_ns}".encode()).hexdigest()
-        thumb_path = thumb_dir / f"{tkey}.jpg"
-        if not thumb_path.exists():
-            tmp_th = thumb_dir / f".{tkey}.{os.getpid()}.tmp.jpg"
-            vf = "scale='min(520,iw)':-2"
-            for ss in ("2", "0"):
-                r = subprocess.run(
-                    ["ffmpeg", "-v", "error", "-y", "-ss", ss, "-i", str(out_path),
-                     "-frames:v", "1", "-vf", vf, "-q:v", "4", str(tmp_th)],
-                    capture_output=True,
-                )
-                if r.returncode == 0 and tmp_th.is_file() and tmp_th.stat().st_size > 0:
-                    os.replace(tmp_th, thumb_path)
-                    break
-            tmp_th.unlink(missing_ok=True)
         if dur and dur > 0:
-            dkey = hashlib.sha1(f"dur:{out_path}:{st.st_mtime_ns}".encode()).hexdigest()
-            (thumb_dir / f"{dkey}.dur").write_text(f"{int(round(dur))}\n")
-    except OSError:
+            dkey = hashlib.sha1(f"media:{out_path}:{st.st_mtime_ns}".encode()).hexdigest()
+            (thumb_dir / f"{dkey}.json").write_text(json.dumps([round(dur), has_audio]))
+    except (OSError, subprocess.TimeoutExpired):
         pass
 
     return out_path, bucket, title
@@ -1422,10 +1439,10 @@ def download_with_depotdownloader(dl_bin, steam_user, wid, staging_dir):
         if not line:
             continue
         lines.append(line)
-        m_pct = re.search(r"(\d+(?:\.\d+)?)%", line)
+        m_pct = re.search(r"(\d+(?:[.,]\d+)?)\s*%", line)
         if m_pct:
-            pct = min(100.0, max(0.0, float(m_pct.group(1))))
-            if pct - last_pct >= 1.5 or pct >= 99.9:
+            pct = min(100.0, max(0.0, float(m_pct.group(1).replace(",", "."))))
+            if pct - last_pct >= 0.5 or pct >= 99.9:
                 last_pct = pct
                 emit({
                     "event": "progress",
@@ -1745,9 +1762,11 @@ def cmd_status(_args):
         "manifest_count": len(manifest),
         "pending_sync_count": len(missing_manifest),
         "auto_private_mature": bool(cfg.get("auto_private_mature", True)),
-        "strip_audio": bool(cfg.get("strip_audio", True)),
+        "strip_audio": bool(cfg.get("strip_audio", False)),
         "filters": normalize_filters(cfg.get("filters")),
+        "private_filters": normalize_filters(cfg.get("private_filters") or {"sort": "recent"}),
         "default_filters": dict(DEFAULT_FILTERS),
+        "engine_available": engine.available(),
     })
 
 
@@ -1761,7 +1780,9 @@ def cmd_config(args):
         cfg["auto_private_mature"] = bool(int(args.auto_private))
     if args.strip_audio is not None:
         cfg["strip_audio"] = bool(int(args.strip_audio))
-    if getattr(args, "reset_filters", False):
+    if getattr(args, "private_filters_json", None):
+        cfg["private_filters"] = normalize_filters(json.loads(args.private_filters_json))
+    elif getattr(args, "reset_filters", False):
         cfg["filters"] = dict(DEFAULT_FILTERS)
     elif getattr(args, "filters_json", None) is not None:
         try:
@@ -2112,6 +2133,63 @@ def cmd_browse(args):
         })
 
 
+def restore_audio(wid, source_dir):
+    """Remux the original soundtrack into the existing video, preserving its path and frames."""
+    installed = load_installed()
+    entry = installed.get(wid)
+    if not entry:
+        raise RuntimeError("Wallpaper is no longer installed")
+    path = Path(entry["path"]).resolve()
+    if not any(path.is_relative_to(folder.resolve()) for folder in (DYNAMIC, PRIVATE)):
+        raise RuntimeError("Wallpaper is outside the library")
+    if path.suffix.lower() not in VIDEO_EXT:
+        raise RuntimeError("Audio restoration requires a video")
+    source, _ = find_video_in_item_dir(source_dir)
+    if not source:
+        raise RuntimeError("Original video not found")
+    _, has_audio, length = probe_video(source)
+    codec, already_present, duration = probe_video(path)
+    if already_present:
+        raise RuntimeError("The saved video already has audio")
+    if not has_audio:
+        raise RuntimeError("The original has no audio track")
+    loop = load_manifest().get(wid, {}).get("loop", False)
+    if not codec or not duration or abs(length - duration - (1.5 if loop else 0)) > 0.25:
+        raise RuntimeError("The original and saved video lengths do not match")
+
+    emit({"event": "status", "id": wid, "message": "Restoring soundtrack…"})
+    tmp = path.with_name(f".audio-{wid}-{os.getpid()}{path.suffix}")
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path), "-i", str(source),
+           "-map", "0:v:0", "-c:v", "copy"]
+    if loop:
+        # Match sencium-video-loop's 1.5 second Workshop crossfade.
+        cmd += ["-filter_complex",
+                f"[1:a:0]aresample=async=1:first_pts=0,apad,atrim=end={length},asplit[m][h];"
+                "[m]atrim=start=1.5,asetpts=PTS-STARTPTS[body];"
+                "[h]atrim=end=1.5,asetpts=PTS-STARTPTS[head];"
+                "[body][head]acrossfade=d=1.5[a]", "-map", "[a]"]
+    else:
+        cmd += ["-map", "1:a:0", "-af", "aresample=async=1:first_pts=0,apad"]
+    cmd += ["-t", str(duration), "-c:a", "libopus" if path.suffix.lower() == ".webm" else "aac",
+            "-b:a", "192k", str(tmp)]
+    try:
+        result = subprocess.run(cmd, capture_output=True)
+        video, sound, seconds = probe_video(tmp) if result.returncode == 0 else ("", False, 0)
+        if not video or not sound or abs(seconds - duration) > 0.25:
+            raise RuntimeError("Could not restore the soundtrack")
+        if load_installed().get(wid) != entry:
+            raise RuntimeError("Wallpaper changed during import")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    installed = load_installed()
+    entry = installed[wid]
+    entry["file_size"] = path.stat().st_size
+    entry["size_text"] = format_size(entry["file_size"])
+    save_installed(installed)
+    emit({"event": "done", "id": wid, "path": str(path), "bucket": entry["bucket"], "restored": True})
+
+
 def cmd_download(args):
     wid = str(args.id).strip()
     if not wid.isdigit():
@@ -2120,7 +2198,7 @@ def cmd_download(args):
 
     cfg = load_config()
     auto_priv = bool(cfg.get("auto_private_mature", True))
-    strip_audio = bool(cfg.get("strip_audio", True))
+    strip_audio = bool(cfg.get("strip_audio", False))
     make_loop = bool(args.loop)
 
     # 1) Fast path: already in local Steam client workshop folder!
@@ -2150,6 +2228,10 @@ def cmd_download(args):
             else:
                 src_dir = download_with_steamcmd(dl_path, steam_user, wid, staging_tmp)
 
+        if args.restore_audio:
+            restore_audio(wid, src_dir)
+            return
+
         out_path, bucket, title = import_item_dir(
             wid,
             src_dir,
@@ -2164,16 +2246,8 @@ def cmd_download(args):
             resolution_hint=args.resolution,
         )
 
-        applied = False
-        if args.apply and WALLPAPER_BIN.is_file():
-            emit({"event": "status", "id": wid, "stage": "applying", "message": "Applying wallpaper…"})
-            set_cmd = [str(WALLPAPER_BIN), "set", str(out_path)]
-            if args.target in ("desktop", "lock", "both"):
-                set_cmd += ["--target", args.target]
-            r = subprocess.run(set_cmd, capture_output=True, text=True)
-            applied = (r.returncode == 0)
-
         if not cfg.get("auth_verified") and local_dir is None:
+            cfg = load_config()
             cfg["auth_verified"] = True
             cfg["auth_verified_at"] = int(time.time())
             save_config(cfg)
@@ -2184,7 +2258,6 @@ def cmd_download(args):
             "title": title,
             "path": str(out_path),
             "bucket": bucket,
-            "applied": applied,
         })
     except RuntimeError as e:
         msg = str(e)
@@ -2221,7 +2294,10 @@ def cmd_delete(args):
         return
 
     try:
-        path.unlink(missing_ok=True)
+        if path.name == "project.json" and wid.isdigit() and path.parent.name == wid and path.parent.parent.name == ".engine":
+            shutil.rmtree(path.parent)
+        else:
+            path.unlink(missing_ok=True)
     except OSError as e:
         emit({"ok": False, "id": wid, "error": str(e)})
         return
@@ -2243,9 +2319,18 @@ def cmd_move(args):
 
     src = Path(entry.get("path", "")).resolve()
     dest_dir = PRIVATE if args.to == "private" else DYNAMIC
+    project = src.name == "project.json"
+    if project and (not wid.isdigit() or src.parent.name != wid or src.parent.parent.name != ".engine"
+                    or src.parent.parent.parent not in (DYNAMIC.resolve(), PRIVATE.resolve())
+                    or (dest_dir / ".engine").is_symlink()):
+        emit({"ok": False, "id": wid, "error": "Invalid project location"})
+        return
+    if project:
+        src = src.parent
+        dest_dir = dest_dir / ".engine"
     dest = dest_dir / src.name
     if dest.resolve() == src:
-        emit({"ok": True, "id": wid, "path": str(src), "bucket": args.to})
+        emit({"ok": True, "id": wid, "path": entry["path"], "bucket": args.to})
         return
     if dest.exists():
         emit({"ok": False, "id": wid, "error": f"{dest.name} already exists there"})
@@ -2258,6 +2343,8 @@ def cmd_move(args):
         emit({"ok": False, "id": wid, "error": str(e)})
         return
 
+    if project:
+        dest = dest / "project.json"
     entry["path"] = str(dest)
     entry["bucket"] = args.to
     installed[wid] = entry
@@ -2278,7 +2365,8 @@ def ensure_local_thumb(video_path):
     import hashlib
     thumb_dir = CACHE_DIR / "thumbs"
     thumb_dir.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha1(str(video_path).encode("utf-8")).hexdigest()
+    stat = os.stat(video_path)
+    key = hashlib.sha1(f"{video_path}:{stat.st_mtime_ns}:{stat.st_size}".encode()).hexdigest()
     thumb = thumb_dir / f"{key}.jpg"
     if not thumb.is_file():
         subprocess.run(
@@ -2286,7 +2374,27 @@ def ensure_local_thumb(video_path):
              "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(thumb)],
             capture_output=True, timeout=10,
         )
-    return ("file://" + str(thumb)) if thumb.is_file() else ""
+    return thumb.as_uri() if thumb.is_file() else ""
+
+
+def installed_has_audio(path):
+    # Share the switcher's metadata cache, including for pre-audio downloads.
+    try:
+        key = hashlib.sha1(f"media:{path}:{os.stat(path).st_mtime_ns}".encode()).hexdigest()
+        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "sencium" / "thumbs" / (key + ".json")
+        if cache.exists():
+            _, audio = json.loads(cache.read_text())
+            return bool(audio)
+    except (OSError, ValueError, TypeError):
+        return probe_video(path)[1]
+    _, audio, duration = probe_video(path)
+    if duration:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps([round(duration), audio]))
+        except OSError:
+            pass
+    return audio
 
 
 def cmd_installed(_args):
@@ -2296,7 +2404,15 @@ def cmd_installed(_args):
     for entry in raw_items:
         p = entry.get("path", "")
         preview = entry.get("preview_url", "")
-        if not preview and p and Path(p).is_file():
+        project = Path(p).name == "project.json"
+        kind = "Video"
+        if project:
+            try:
+                kind = engine.read_project(Path(p))[1].capitalize()
+                preview = engine.preview(Path(p)) or preview
+            except (OSError, ValueError, TypeError):
+                kind = "Project"
+        if not project and not preview and p and Path(p).is_file():
             try:
                 preview = ensure_local_thumb(p)
             except Exception:
@@ -2318,7 +2434,7 @@ def cmd_installed(_args):
             "favorited": 0,
             "views": 0,
             "score_pct": 0,
-            "wp_type": "Video",
+            "wp_type": kind,
             "rating": entry.get("rating") or "Everyone",
             "resolution": entry.get("resolution") or "",
             "tags": [],
@@ -2327,8 +2443,9 @@ def cmd_installed(_args):
             "updated": int(entry.get("installed_at") or 0),
             "installed": True,
             "installed_path": p,
+            "hasAudio": not project and installed_has_audio(p),
             "installed_bucket": entry.get("bucket") or "dynamic",
-            "steam_local": False,
+            "steam_local": find_local_steam_item(str(entry.get("id", ""))) is not None,
         })
     emit({"ok": True, "items": items})
 
@@ -2358,7 +2475,7 @@ def cmd_import_steam(args):
                 wid,
                 child,
                 dest_mode=args.dest,
-                strip_audio=bool(cfg.get("strip_audio", True)),
+                strip_audio=bool(cfg.get("strip_audio", False)),
                 auto_private_mature=bool(cfg.get("auto_private_mature", True)),
             )
             imported.append({"id": wid, "title": title, "path": str(out_path), "bucket": bucket})
@@ -2732,7 +2849,7 @@ def cmd_sync(args):
 
     cfg = load_config()
     auto_priv = bool(cfg.get("auto_private_mature", True))
-    strip_audio = bool(cfg.get("strip_audio", True))
+    strip_audio = bool(cfg.get("strip_audio", False))
     manifest, missing = reconcile_manifest_with_installed()
     total_manifest = len(manifest)
 
@@ -2896,19 +3013,20 @@ def cmd_ui(_args):
     if not qml.is_file():
         sys.exit(f"missing {qml}")
 
-    # Already open: it is a full-screen overlay, so it is already on top.
-    r = subprocess.run(
-        ["pgrep", "-f", r"quickshell.*/config/quickshell/workshop/shell\.qml"],
-        capture_output=True, text=True,
+    # A hidden overlay may still own an active queue. Resume that instance.
+    mode = "private" if os.environ.get("SENCIUM_WALLPAPER_PRIVATE") == "1" else "normal"
+    result = subprocess.run(
+        ["quickshell", "ipc", "-p", str(qml), "call", "workshop", "reopen", mode],
+        capture_output=True,
     )
-    if r.returncode == 0 and r.stdout.strip():
+    if result.returncode == 0:
         return
 
     rt = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
     log_path = rt / "sencium-workshop.log"
     with open(log_path, "wb") as logf:
         subprocess.Popen(
-            ["quickshell", "-p", str(qml)],
+            ["quickshell", "-n", "-p", str(qml)],
             stdin=subprocess.DEVNULL,
             stdout=logf,
             stderr=logf,
@@ -2929,6 +3047,7 @@ def main():
     p_cfg.add_argument("--api-key", default=None)
     p_cfg.add_argument("--auto-private", default=None)
     p_cfg.add_argument("--strip-audio", default=None)
+    p_cfg.add_argument("--private-filters-json", default=None)
     p_cfg.add_argument("--filters-json", default=None)
     p_cfg.add_argument("--reset-filters", action="store_true")
 
@@ -2955,15 +3074,14 @@ def main():
 
     p_dl = sub.add_parser("download")
     p_dl.add_argument("id")
+    p_dl.add_argument("--restore-audio", action="store_true")
     p_dl.add_argument("--dest", default="auto", choices=["auto", "dynamic", "private"])
     p_dl.add_argument("--title", default="")
     p_dl.add_argument("--rating", default="")
     p_dl.add_argument("--author", default="")
     p_dl.add_argument("--resolution", default="")
     p_dl.add_argument("--preview-url", default="")
-    p_dl.add_argument("--target", default="desktop", choices=["desktop", "lock", "both"])
     p_dl.add_argument("--loop", type=int, default=0)
-    p_dl.add_argument("--apply", type=int, default=0)
 
     p_del = sub.add_parser("delete")
     p_del.add_argument("id")
@@ -3006,6 +3124,12 @@ def main():
         "logout": cmd_logout,
         "sync": cmd_sync,
     }
+    if args.cmd in ("download", "sync", "import-steam"):
+        # Unwind staging-directory cleanup on a background timeout.
+        def cancel_job(*_):
+            raise SystemExit(143)
+
+        signal.signal(signal.SIGTERM, cancel_job)
     dispatch[args.cmd](args)
 
 

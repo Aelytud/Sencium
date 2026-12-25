@@ -84,13 +84,23 @@ def clean_title(t):
     return t.strip()
 
 
+def compatible(hit, title, duration):
+    """Reject unrelated titles and recordings with incompatible timing."""
+    if duration and abs((hit.get("duration") or 0) - duration) >= 6:
+        return False
+    def normalized(value):
+        return re.sub(r"[\W_]+", "", clean_title(value).casefold())
+    return normalized(hit.get("trackName") or hit.get("name") or "") == normalized(title)
+
+
 def lookup(artist, title, album, duration):
     params = {"artist_name": artist, "track_name": title}
     if album:
         params["album_name"] = album
     if duration:
         params["duration"] = int(round(duration))
-    res = to_result(get("get", params))
+    exact = get("get", params)
+    res = to_result(exact) if exact and compatible(exact, title, duration) else None
     if res:
         return res
     # Fuzzy fallback: search and take the hit closest in length that has
@@ -98,8 +108,7 @@ def lookup(artist, title, album, duration):
     hits = get("search", {"track_name": clean_title(title), "artist_name": artist}) or []
     if not hits:
         hits = get("search", {"q": f"{artist} {clean_title(title)}"}) or []
-    if duration:
-        hits = [h for h in hits if abs((h.get("duration") or 0) - duration) < 6] or hits
+    hits = [h for h in hits if compatible(h, title, duration)]
     hits.sort(key=lambda h: (not h.get("syncedLyrics"), abs((h.get("duration") or 0) - (duration or 0))))
     for h in hits:
         res = to_result(h)
@@ -124,7 +133,7 @@ def main():
     if re.search(r"\b(instrumental|karaoke|off[ -]?vocal|backing track)\b|\(inst\.?\)", a.title, re.I):
         out({"ok": True, "instrumental": True, "synced": False, "lines": []})
 
-    key = hashlib.sha1(f"{a.artist}\0{a.title}\0{round(a.duration)}".lower().encode()).hexdigest()
+    key = hashlib.sha1(f"v2\0{a.artist}\0{a.title}\0{round(a.duration)}".lower().encode()).hexdigest()
     path = os.path.join(CACHE, key + ".json")
     try:
         with open(path) as f:

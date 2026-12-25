@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sencium Shell
+Comment=Lets KWin share the window list and screens to record with Quickshell (matched by Exec)
+Exec=/usr/bin/quickshell
+Icon=preferences-desktop
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,org_kde_plasma_activation_feedback,zkde_screencast_unstable_v1

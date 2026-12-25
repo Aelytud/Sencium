@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sencium Settings
+Comment=Look, wallpaper, themes, music, updates and shortcuts
+Exec=__SENCIUM_DIR__/bin/sencium-shell settings
+Icon=preferences-desktop
+StartupNotify=false
+X-KDE-StartupNotify=false
+X-KDE-Shortcuts=Meta+Shift+D
+Categories=Settings;

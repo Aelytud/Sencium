@@ -1,0 +1,8 @@
+[
+  {
+    "id": "fr.jourdois.pipewire.sdPlugin",
+    "source": "https://github.com/sjourdois/opendeck-pipewire",
+    "url": "https://github.com/sjourdois/opendeck-pipewire/releases/download/v0.7.0/fr.jourdois.pipewire.sdPlugin.zip",
+    "sha256": "a0a36cdddb9090c7eeb4f2b58de10361c68b95610313d02fadb67bf079b5c384"
+  }
+]

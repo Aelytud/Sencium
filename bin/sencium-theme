@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """sencium-theme: unified Lock, Global Desktop & Cursor theme backend (Meta+Shift+T).
 
-Three core tabs:
+Four tabs:
   * lock:   Switches BOTH SDDM (boot login screen) and Plasma Lock Screen 1:1.
-              Includes Sencium's 4 responsive styles (Silent, Winter, Noir, Split)
-              plus any other SDDM themes installed in /usr/share/sddm/themes/.
+              Two styles: Winter and Split.
   * global: Switches full desktop themes (all 8 Sencium themes plus installed
               KDE Plasma global look-and-feel themes): Plasma colours, icons,
               desktop theme, window decoration, Alacritty, Micro, theme.json,
               and cursor (when Cursor is set to Default).
   * cursor: Switches Xcursor themes (Plasma + SDDM) with a 'Default' option
               that automatically follows the active Global theme's cursor.
+  * switcher: Picks the wallpaper switcher's design (slanted ribbon or fan).
 
 Usage: sencium-theme list
-       sencium-theme set lock|global|cursor VALUE
+       sencium-theme set lock|global|cursor|switcher VALUE
        sencium-theme apply-preset ID [--with-wallpaper]
        sencium-theme set color|icon|decor VALUE
 """
@@ -46,36 +46,18 @@ REPO_LOCKSCREEN_SRC = REPO / "themes/look-and-feel/sencium.noir.desktop/contents
 
 SENCIUM_LOCK_STYLES = [
     {
-        "id": "sencium:silent",
-        "name": "Sencium Silent",
-        "tagline": "SilentSDDM · Avatar Ring, Frosted Pill & Submit Button",
-        "kind": "sencium",
-        "sddmTheme": "sencium",
-        "style": "silent",
-        "colors": {"bg": "#0b0c12", "view": "#151722", "surface": "#232638", "accent": "#f5f5f8", "fg": "#ffffff"},
-    },
-    {
         "id": "sencium:winter",
         "name": "Sencium Winter",
-        "tagline": "qylock Winter · Huge Thin Clock & Animated Underline",
+        "tagline": "Large thin clock, underlined password field",
         "kind": "sencium",
         "sddmTheme": "sencium",
         "style": "winter",
         "colors": {"bg": "#070b12", "view": "#0f1722", "surface": "#1a2838", "accent": "#cde4ef", "fg": "#ffffff"},
     },
     {
-        "id": "sencium:noir",
-        "name": "Sencium Noir",
-        "tagline": "OLED Architectural Glass Card",
-        "kind": "sencium",
-        "sddmTheme": "sencium",
-        "style": "noir",
-        "colors": {"bg": "#0a0a0e", "view": "#121218", "surface": "#1e1e26", "accent": "#e4e4e7", "fg": "#f5f5f8"},
-    },
-    {
         "id": "sencium:split",
         "name": "Sencium Split",
-        "tagline": "Side-by-Side Clock & Frosted Login Panel",
+        "tagline": "Clock on the left, login panel on the right",
         "kind": "sencium",
         "sddmTheme": "sencium",
         "style": "split",
@@ -405,7 +387,7 @@ def cached_wall_thumb(rel_path, fallback_rel=""):
         if not p.is_file():
             continue
         st = os.stat(p)
-        key = hashlib.sha1(f"v2:{p}:{st.st_mtime_ns}".encode()).hexdigest()
+        key = hashlib.sha1(f"v3:{p}:{st.st_mtime_ns}".encode()).hexdigest()
         thumb = CACHE / "thumbs" / f"{key}.jpg"
         if thumb.is_file():
             return str(thumb)
@@ -646,48 +628,22 @@ def list_global_themes(icon_map=None):
 
 
 def list_lock_themes():
-    """List Sencium unified Lock+SDDM styles plus any external SDDM themes."""
     bg_preview = current_sddm_bg_preview()
-    items = []
-    for s in SENCIUM_LOCK_STYLES:
-        entry = dict(s)
-        entry["preview"] = bg_preview
-        items.append(entry)
+    return [{**style, "preview": bg_preview} for style in SENCIUM_LOCK_STYLES]
 
-    if SDDM_THEMES_DIR.is_dir():
-        for d in sorted(SDDM_THEMES_DIR.iterdir()):
-            if not d.is_dir() or d.name == "sencium":
-                continue
-            if not ((d / "Main.qml").is_file() or (d / "metadata.desktop").is_file()):
-                continue
-            name = d.name.replace("-", " ").replace("_", " ").title()
-            desc = "SDDM Login Theme"
-            screenshot = ""
-            meta = d / "metadata.desktop"
-            if meta.is_file():
-                name = read_ini_key(meta, "SddmGreeterTheme", "Name", name)
-                desc = read_ini_key(meta, "SddmGreeterTheme", "Description", desc)
-                sc = read_ini_key(meta, "SddmGreeterTheme", "Screenshot", "")
-                if sc and (d / sc).is_file():
-                    screenshot = str(d / sc)
-            if not screenshot:
-                for cand in ("preview.jpg", "preview.png", "screenshot.jpg", "screenshot.png", "background.jpg", "background.png"):
-                    if (d / cand).is_file():
-                        screenshot = str(d / cand)
-                        break
-            if d.name == "breeze":
-                desc = "Native KDE Plasma SDDM & Lock Screen"
-            items.append({
-                "id": f"sddm:{d.name}",
-                "name": name,
-                "tagline": desc,
-                "kind": "sddm",
-                "sddmTheme": d.name,
-                "style": "",
-                "preview": screenshot,
-                "colors": {"bg": "#11131a", "view": "#1a1d28", "surface": "#252938", "accent": "#7aa2f7", "fg": "#f4f4f8"},
-            })
-    return items
+
+def list_switcher_designs():
+    return [
+        {"id": "slanted", "name": "Slanted", "tagline": "Leaning ribbon, random apply animation"},
+        {"id": "fan", "name": "Fan", "tagline": "Full-screen wedges around a hub"},
+    ]
+
+
+def apply_switcher_design(design):
+    if design not in {d["id"] for d in list_switcher_designs()}:
+        sys.exit(f"unknown switcher design: {design}")
+    save_switcher_state({"wallpaperSwitcher": design})
+    print(f"switcher → {design}")
 
 
 def load_switcher_state():
@@ -724,8 +680,8 @@ def detect_active_lock_theme():
                 m = re.search(r'style\s*=\s*["\']([a-z]+)["\']', sc_js.read_text(encoding="utf-8", errors="ignore"))
                 if m:
                     style = m.group(1)
-        if style not in ("silent", "winter", "noir", "split"):
-            style = "silent"
+        if style not in ("winter", "split"):
+            style = "winter"
         return f"sencium:{style}"
     return f"sddm:{sddm_cur}"
 
@@ -774,6 +730,7 @@ def current_state(globals_list=None):
         "colorScheme": color_scheme,
         "iconTheme": icon_theme,
         "decor": decor,
+        "wallpaperSwitcher": "fan" if sw.get("wallpaperSwitcher") == "fan" else "slanted",
     }
 
 
@@ -928,54 +885,18 @@ def sync_kde_lockscreen_sencium(style):
     (dst / "StyleConfig.js").write_text(f'.pragma library\nvar style = "{style}";\n', encoding="utf-8")
 
 
-def sync_kde_lockscreen_breeze():
-    """Restore native Plasma Breeze lock screen for kscreenlocker."""
-    sys_ls = SYS_PLASMA_SHELL / "contents/lockscreen"
-    dst = USR_PLASMA_SHELL / "contents/lockscreen"
-    if not sys_ls.is_dir():
-        return
-    if dst.is_symlink():
-        dst.unlink()
-    elif dst.is_dir():
-        shutil.rmtree(dst)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.symlink_to(sys_ls)
-
-
 def apply_lock_theme(lock_id):
     """Switch BOTH SDDM (after boot) and Plasma Lock Screen."""
-    if lock_id.startswith("sencium:"):
-        style = lock_id.split(":", 1)[1]
-        if style not in ("silent", "winter", "noir", "split"):
-            sys.exit(f"unknown sencium lock style: {style}")
-        sync_kde_lockscreen_sencium(style)
-        if LOGIN_THEME_HELPER.is_file():
-            r = subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "theme", "sencium", style], capture_output=True, text=True)
-            if r.returncode != 0 and r.stderr:
-                print(r.stderr.strip(), file=sys.stderr)
-        save_switcher_state({"lockTheme": f"sencium:{style}"})
-        print(f"lock → Sencium {style.title()}")
-        return
-
-    if lock_id.startswith("sddm:"):
-        theme = lock_id.split(":", 1)[1]
-    else:
-        theme = lock_id
-
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", theme) or not (SDDM_THEMES_DIR / theme).is_dir():
-        sys.exit(f"unknown SDDM theme: {lock_id}")
-
-    if theme == "breeze":
-        sync_kde_lockscreen_breeze()
-    elif theme == "sencium":
-        sync_kde_lockscreen_sencium("silent")
-
+    if lock_id not in {style["id"] for style in SENCIUM_LOCK_STYLES}:
+        sys.exit(f"unknown lock style: {lock_id}")
+    style = lock_id.split(":", 1)[1]
+    sync_kde_lockscreen_sencium(style)
     if LOGIN_THEME_HELPER.is_file():
-        r = subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "theme", theme], capture_output=True, text=True)
+        r = subprocess.run(["pkexec", str(LOGIN_THEME_HELPER), "theme", "sencium", style], capture_output=True, text=True)
         if r.returncode != 0 and r.stderr:
             print(r.stderr.strip(), file=sys.stderr)
-    save_switcher_state({"lockTheme": f"sddm:{theme}"})
-    print(f"lock → {theme}")
+    save_switcher_state({"lockTheme": lock_id})
+    print(f"lock → Sencium {style.title()}")
 
 
 def apply_global_theme(global_id, with_wallpaper=False):
@@ -1059,6 +980,7 @@ def cmd_list():
         "locks": list_lock_themes(),
         "globals": globals_list,
         "cursors": [default_cursor_entry] + installed_cursors,
+        "switchers": list_switcher_designs(),
     }))
 
 
@@ -1072,7 +994,7 @@ def cmd_apply_preset(args):
 
 def cmd_set(args):
     if len(args) != 2:
-        sys.exit("usage: sencium-theme set lock|global|cursor|color|icon|decor VALUE")
+        sys.exit("usage: sencium-theme set lock|global|cursor|switcher|color|icon|decor VALUE")
     kind, val = args
     if kind == "lock":
         apply_lock_theme(val)
@@ -1080,6 +1002,8 @@ def cmd_set(args):
         apply_global_theme(val)
     elif kind == "cursor":
         apply_cursor_choice(val)
+    elif kind == "switcher":
+        apply_switcher_design(val)
     elif kind == "color":
         apply_color(val)
         print(f"color → {val}")

@@ -11,10 +11,10 @@
 #   output:  [ main F..L-F            ][ main L-F..L × head 0..F ]
 #            ↑ starts at source time F    ↑ ends at source time F
 #
-# The result is FADE seconds shorter than the source, without audio, H.264
+# The result is FADE seconds shorter than the source, with matching audio crossfade, H.264
 # (plays everywhere, also on the login screen), up to 3840 px (4K) wide.
 #
-# Usage: sencium-video-loop SRC OUT [FADE seconds, default 1.5]
+# Usage: sencium-video-loop SRC OUT [FADE seconds, default 1.5] [--strip-audio]
 set -euo pipefail
 
 src="$1"; out="$2"; fade="${3:-1.5}"
@@ -22,9 +22,22 @@ len="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$src")"
 offset="$(awk -v l="$len" -v f="$fade" 'BEGIN { o = l - 2 * f; if (o <= 0) exit 1; printf "%.3f", o }')" \
     || { echo "$src is too short for a ${fade}s crossfade" >&2; exit 1; }
 
+audio_filter=""
+audio_args=(-an)
+if [[ "${4:-}" != "--strip-audio" ]] && [[ -n "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$src")" ]]; then
+    # Use the same head/tail split as xfade. Pad short tracks with silence
+    # so the fade starts at the video seam even for unequal stream lengths.
+    audio_filter=";
+        [0:a:0]aresample=async=1:first_pts=0,apad,atrim=end=$len,asplit[am][ah];
+        [am]atrim=start=$fade,asetpts=PTS-STARTPTS[body];
+        [ah]atrim=end=$fade,asetpts=PTS-STARTPTS[intro];
+        [body][intro]acrossfade=d=$fade[audio]"
+    audio_args=(-map '[audio]' -c:a aac -b:a 192k)
+fi
+
 ffmpeg -nostdin -v error -y -i "$src" -filter_complex "
     [0:v]scale='min(3840,iw)':-2,split[a][b];
     [a]trim=start=$fade,setpts=PTS-STARTPTS[main];
     [b]trim=end=$fade,setpts=PTS-STARTPTS[head];
-    [main][head]xfade=transition=fade:duration=$fade:offset=$offset,format=yuv420p[v]" \
-    -map '[v]' -an -c:v libx264 -crf 20 -preset medium -movflags +faststart "$out"
+    [main][head]xfade=transition=fade:duration=$fade:offset=$offset,format=yuv420p[v]${audio_filter}" \
+    -map '[v]' "${audio_args[@]}" -c:v libx264 -crf 20 -preset medium -movflags +faststart "$out"

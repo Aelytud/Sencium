@@ -1,0 +1,241 @@
+{
+  "Name": "sencium",
+  "Description": "Live system values, media keys and screen recording for the sencium desktop",
+  "Author": "sencium",
+  "Version": "1.0.0",
+  "Category": "sencium",
+  "Icon": "icons/plugin",
+  "CodePath": "plugin.mjs",
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "dev.sencium.deck.cpu",
+      "Name": "CPU",
+      "Tooltip": "Load and temperature; opens the system monitor",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.gpu",
+      "Name": "GPU",
+      "Tooltip": "Load and temperature (amdgpu); opens the system monitor",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.ram",
+      "Name": "RAM",
+      "Tooltip": "Memory in use; opens the system monitor",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.updates",
+      "Name": "Updates",
+      "Tooltip": "Waiting updates; opens the update panel",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.screen1",
+      "Name": "Record screen 1",
+      "Tooltip": "Starts or stops recording screen 1, counted from the left",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.screen2",
+      "Name": "Record screen 2",
+      "Tooltip": "Starts or stops recording screen 2, counted from the left",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.screen3",
+      "Name": "Record screen 3",
+      "Tooltip": "Starts or stops recording screen 3, counted from the left",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.play",
+      "Name": "Play or pause",
+      "Tooltip": "Controls the player that is playing, otherwise the last one or Spotify",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.previous",
+      "Name": "Previous track",
+      "Tooltip": "Controls the player that is playing, otherwise the last one or Spotify",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.next",
+      "Name": "Next track",
+      "Tooltip": "Controls the player that is playing, otherwise the last one or Spotify",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.shuffle",
+      "Name": "Shuffle",
+      "Tooltip": "Controls the player that is playing, otherwise the last one or Spotify",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.repeat",
+      "Name": "Repeat",
+      "Tooltip": "Controls the player that is playing, otherwise the last one or Spotify",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.mic",
+      "Name": "Mute microphone",
+      "Tooltip": "Mutes the default microphone",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.sound",
+      "Name": "Mute sound",
+      "Tooltip": "Mutes the default output",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.voice",
+      "Name": "Mute Discord",
+      "Tooltip": "Mutes the sound of the Discord voice chat",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

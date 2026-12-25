@@ -1,4 +1,7 @@
-// sencium: wallpaper switcher (Slanted Parallelogram Banner)
+// sencium: wallpaper switcher
+//
+// Two designs share this controller: designs/SlantedBanner.qml and
+// designs/Fan.qml. The theme switcher (Meta+Shift+T, Switcher tab) picks one.
 //
 // Start: quickshell -p <repo>/config/quickshell/wallpaper/shell.qml
 //        (Meta+Shift+W, or hold AltGr while opening for wallpapers/Private/)
@@ -19,7 +22,9 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "common"
+import "components"
 import "designs"
+import "designs/FanMath.js" as FanMath
 
 ShellRoot {
     id: root
@@ -79,12 +84,27 @@ ShellRoot {
         printErrors: false
     }
 
+    // Which design to show, saved by bin/sencium-theme. Read before the first frame.
+    FileView {
+        id: designFile
+        path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
+              + "/sencium/theme-switcher.json"
+        blockLoading: true
+        printErrors: false
+    }
+    readonly property string design: {
+        try { return JSON.parse(designFile.text()).wallpaperSwitcher === "fan" ? "fan" : "slanted" }
+        catch (e) { return "slanted" }
+    }
+
     // Hand the keyboard back to the switcher (e.g. after the search field)
     function returnFocus() {
         keyRoot.forceActiveFocus()
     }
 
     function pickApplyAnimation() {
+        // The fan's selected wedge simply opens until it fills the screen
+        if (design === "fan") { applyAnimation = "fan"; return }
         const last = lastAnim.loaded ? lastAnim.text().trim() : ""
         const pool = applyAnimations.filter(a => a !== last)
         applyAnimation = pool[Math.floor(Math.random() * pool.length)]
@@ -113,16 +133,43 @@ ShellRoot {
     property real applyPhase: 0.0
     property real applyFadeOut: 0.0
 
-    // One MediaPlayer, handed from the selected tile to the apply animation
+    // The first exposed output inherits the running preview, even when
+    // the picker itself is on a fully covered desktop.
+    DesktopVisibility { id: desktops }
+    readonly property var revealScreens: applying && appliedWall
+        ? Array.from(Quickshell.screens).filter(screen => desktops.exposed(screen)) : []
+    readonly property var mainReveal: Array.from(reveals.instances).find(
+        win => win.modelData.name === revealScreens[0]?.name) || null
     readonly property alias sharedPlayer: sharedMediaPlayer
     property var cardVideoSink: null
 
+    readonly property alias sound: sound
+    WallpaperAudio {
+        id: sound
+        backend: root.backend
+        canPreview: !!root.selectedWall?.hasAudio && !root.applying && !root.closing && !root.confirmWall
+        onNotice: message => root.showToast(message)
+    }
+    WallpaperShare {
+        id: share
+        backend: root.backend
+        onNotice: message => root.showToast(message)
+    }
+    function shareSelected() { share.copy(selectedWall?.path) }
+
+    WallpaperPreviewOutput {
+        id: previewOutput
+        audio: root.sound
+        current: sharedMediaPlayer.playing && sharedMediaPlayer.source.toString() === "file://" + root.selectedWall?.path
+    }
     MediaPlayer {
         id: sharedMediaPlayer
+        audioOutput: previewOutput
         loops: MediaPlayer.Infinite
-        videoOutput: root.applying ? waveVideoOut : root.cardVideoSink
+        videoOutput: root.applying ? (root.mainReveal?.videoTarget || null) : root.cardVideoSink
         onErrorOccurred: (error, errorString) => {
             if (error !== MediaPlayer.NoError) {
+                sound.stopPreview()
                 console.warn("sencium-wallpaper MediaPlayer:", errorString)
             }
         }
@@ -135,7 +182,7 @@ ShellRoot {
             const w = walls[i]
             if (filter === "fav") {
                 if (!w.favorite) continue
-            } else if (filter !== "all" && w.kind !== filter) {
+            } else if (filter !== "all" && w.kind !== filter && !(filter === "live" && w.kind === "interactive")) {
                 continue
             }
             if (q.length > 0 && w.name.toLowerCase().indexOf(q) < 0) continue
@@ -325,6 +372,10 @@ ShellRoot {
     function apply(path) {
         if (!path || closing || applying) return
         const wall = shown.find(w => w.path === path) || selectedWall
+        if (wall?.kind === "interactive") {
+            if (!wall.engineAvailable) { showToast("Install wallpaper-engine-kde-plugin-new-fork for playback"); return }
+            if (target !== "desktop") { showToast("Interactive wallpapers require Desktop"); return }
+        }
         appliedWall = wall
         applyMarker.setText(String(Date.now()) + "\n")
         setter.command = [backend, "set", path, "--target", target]
@@ -355,10 +406,8 @@ ShellRoot {
     function ask(action) {
         const w = selectedWall
         if (!w || closing || applying || fileOp.running) return
-        if (w.path === current) {
-            showToast("Current wallpaper. Apply another one first")
-            return
-        }
+        // The menu can open during a previous reveal. Only the backend's
+        // live check at confirmation can decide whether this file is in use.
         confirmAction = action
         confirmIdx = 0
         confirmWall = w
@@ -393,9 +442,11 @@ ShellRoot {
 
     function openWorkshop() {
         if (closing || applying) return
+        workshopLauncher.environment = ({ SENCIUM_WALLPAPER_PRIVATE: privateMode ? "1" : "0" })
         workshopLauncher.command = [switcherBin, "workshop"]
+        sound.stopPreview()
         workshopLauncher.startDetached()
-        Qt.quit()
+        close()
     }
 
     onSearchQueryChanged: {
@@ -413,6 +464,29 @@ ShellRoot {
     }
 
     // --- Backend Processes -------------------------------------------------
+    // The previous picker may commit its wallpaper after our list arrived.
+    // Refresh just the badge without moving the user's selection.
+    FileView {
+        path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state"))
+              + "/sencium/wallpaper-history"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: { reload(); refreshCurrent.restart() }
+    }
+    Timer {
+        id: refreshCurrent
+        interval: 100
+        onTriggered: {
+            if (root.closing || root.applying) return
+            if (!root.loaded || currentProc.running) { restart(); return }
+            currentProc.running = true
+        }
+    }
+    Process {
+        id: currentProc
+        command: [root.backend, "current"]
+        stdout: StdioCollector { onStreamFinished: root.current = this.text.trim() }
+    }
     Process {
         id: normalListProc
         command: [root.backend, "list"]
@@ -460,9 +534,9 @@ ShellRoot {
     // Plasma has switched (plus its own short crossfade), then fades out.
     Process {
         id: desktopSetter
-        onExited: settleTimer.start()
+        onExited: { setterTimeout.stop(); settleTimer.start() }
     }
-    Timer { id: settleTimer; interval: 900; onTriggered: applyOutro.start() }
+    Timer { id: settleTimer; interval: 300; onTriggered: applyOutro.start() }
     Timer { id: setterTimeout; interval: 6000; onTriggered: if (!applyOutro.running) applyOutro.start() }
     Process { id: saver }
     Process { id: favSaver }
@@ -479,10 +553,12 @@ ShellRoot {
                 let d = {}
                 try { d = JSON.parse(this.text.trim().split("\n").pop()) } catch (e) {}
                 if (d.ok) {
+                    if (fileOp.path === root.current) refreshCurrent.restart()
                     root.removeWall(fileOp.path)
                     root.showToast(fileOp.action === "delete" ? "Deleted"
                                    : (d.private ? "Moved to Private" : "Moved out of Private"))
                 } else {
+                    refreshCurrent.restart()
                     root.showToast(d.error || (fileOp.action === "delete" ? "Could not delete" : "Could not move"))
                 }
             }
@@ -499,14 +575,17 @@ ShellRoot {
     // --- Animations --------------------------------------------------------
     NumberAnimation {
         id: introAnim
-        running: true
         target: root
         property: "openProgress"
         from: 0.0
         to: 1.0
-        duration: 310
-        easing.type: Easing.OutQuint
+        // The fan eases each wedge itself (FanMath.unfold)
+        duration: root.design === "fan" ? 720 : 310
+        easing.type: root.design === "fan" ? Easing.Linear : Easing.OutQuint
     }
+
+    // Open once there is something to show, so tiles never pop into place
+    onLoadedChanged: if (loaded && openProgress === 0 && !closing) introAnim.start()
 
     SequentialAnimation {
         id: outro
@@ -514,8 +593,8 @@ ShellRoot {
             target: root
             property: "openProgress"
             to: 0.0
-            duration: 190
-            easing.type: Easing.InCubic
+            duration: root.design === "fan" ? 300 : 190
+            easing.type: root.design === "fan" ? Easing.InOutSine : Easing.InCubic
         }
         ScriptAction { script: Qt.quit() }
     }
@@ -534,7 +613,7 @@ ShellRoot {
     }
 
     // Apply:
-    // 1) start the backend right away while the tiles part and the scrim goes
+    // 1) part the tiles and remove the scrim on the picker screen
     // 2) the new wallpaper is revealed by a random apply animation (shaders/)
     // 3) our cover fades into the real wallpaper underneath
     SequentialAnimation {
@@ -553,7 +632,7 @@ ShellRoot {
                 property: "applyExpand"
                 from: 0.0
                 to: 1.0
-                duration: 1150
+                duration: root.design === "fan" ? 1000 : 1150
                 easing.type: Easing.Linear
             }
             NumberAnimation {
@@ -561,7 +640,7 @@ ShellRoot {
                 property: "applyPhase"
                 from: 0.0
                 to: 3.2
-                duration: 1150
+                duration: root.design === "fan" ? 1000 : 1150
                 easing.type: Easing.Linear
             }
         }
@@ -581,71 +660,103 @@ ShellRoot {
         ScriptAction { script: { sharedMediaPlayer.stop(); Qt.quit() } }
     }
 
-    // --- Apply animation, on the background layer behind panels and windows ---
-    PanelWindow {
-        id: revealWin
-        visible: root.applying && root.appliedWall !== null
-        anchors { top: true; bottom: true; left: true; right: true }
-        exclusionMode: ExclusionMode.Ignore
-        color: "transparent"
-        WlrLayershell.layer: WlrLayer.Bottom
-        WlrLayershell.namespace: "sencium-wallpaper-reveal"
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Keep the picker on one output. All exposed desktops share a single
+    // progress clock and a single backend commit after the shader finishes.
+    Variants {
+        id: reveals
+        model: root.revealScreens
+        delegate: PanelWindow {
+            id: revealWin
+            required property ShellScreen modelData
+            readonly property alias videoTarget: waveVideoOut
+            screen: modelData
+            visible: true
+            anchors { top: true; bottom: true; left: true; right: true }
+            exclusionMode: ExclusionMode.Ignore
+            color: "transparent"
+            mask: Region {}
+            WlrLayershell.layer: WlrLayer.Bottom
+            WlrLayershell.namespace: "sencium-wallpaper-reveal"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-        Item {
-            id: waveMediaHost
-            anchors.fill: parent
-
-            // Cached thumb fallback only until live/hi-res frame is painted
-            Image {
+            Item {
+                id: waveMediaHost
                 anchors.fill: parent
-                source: root.appliedWall && root.appliedWall.thumb ? "file://" + root.appliedWall.thumb : ""
-                sourceSize.width: 520
-                fillMode: Image.PreserveAspectCrop
-                cache: true
+
+                // Still until the live frame or the original is painted
+                WallImage {
+                    anchors.fill: parent
+                    wall: root.appliedWall
+                    sharp: true
+                }
+
+                // Full-res static wallpaper (served instantly from Qt pixmap cache)
+                Image {
+                    anchors.fill: parent
+                    visible: root.appliedWall !== null && root.appliedWall.kind === "static"
+                    source: (root.appliedWall && root.appliedWall.kind === "static")
+                            ? "file://" + root.appliedWall.path
+                            : ""
+                    sourceSize.width: Math.max(1920, revealWin.width)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: true
+                }
+
+                // Qt Multimedia accepts one VideoOutput per player. Only extra
+                // exposed live screens need a temporary, audio-free decoder.
+                VideoOutput {
+                    id: waveVideoOut
+                    anchors.fill: parent
+                    visible: root.appliedWall?.kind === "live"
+                    fillMode: VideoOutput.PreserveAspectCrop
+                }
             }
 
-            // Full-res static wallpaper (served instantly from Qt pixmap cache)
-            Image {
-                anchors.fill: parent
-                visible: root.appliedWall !== null && root.appliedWall.kind === "static"
-                source: (root.appliedWall && root.appliedWall.kind === "static")
-                        ? "file://" + root.appliedWall.path
-                        : ""
-                sourceSize.width: Math.max(1920, revealWin.width)
-                fillMode: Image.PreserveAspectCrop
-                cache: true
+            Loader {
+                active: root.appliedWall?.kind === "live"
+                        && root.revealScreens.some((screen, i) => i > 0 && screen.name === revealWin.modelData.name)
+                sourceComponent: MediaPlayer {
+                    source: root.sharedPlayer.source
+                    videoOutput: waveVideoOut
+                    audioOutput: null
+                    loops: MediaPlayer.Infinite
+                    autoPlay: true
+                    property bool aligned: false
+                    onSeekableChanged: canSeek => {
+                        if (canSeek && !aligned) {
+                            aligned = true
+                            position = root.sharedPlayer.position
+                        }
+                    }
+                }
             }
 
-            // Video output, handed over from sharedMediaPlayer without a restart
-            VideoOutput {
-                id: waveVideoOut
-                anchors.fill: parent
-                visible: root.appliedWall !== null && root.appliedWall.kind === "live"
-                fillMode: VideoOutput.PreserveAspectCrop
+            ShaderEffectSource {
+                id: revealTex
+                sourceItem: waveMediaHost
+                live: revealWin.visible
+                hideSource: true
+                smooth: true
+                visible: false
             }
-        }
 
-        ShaderEffectSource {
-            id: revealTex
-            sourceItem: waveMediaHost
-            live: revealWin.visible
-            hideSource: true
-            smooth: true
-            visible: false
-        }
+            ShaderEffect {
+                id: revealOverlay
+                anchors.fill: parent
+                opacity: 1.0 - root.applyFadeOut
 
-        ShaderEffect {
-            id: revealOverlay
-            anchors.fill: parent
-            opacity: 1.0 - root.applyFadeOut
+                property variant source: revealTex
+                property real progress: root.applyExpand
+                property real aspect: width / Math.max(1, height)
+                property real time: root.applyPhase
+                // Only used by fan.frag: the wedge it starts from
+                property vector2d pivot: FanMath.pivot(width, height)
+                property real fromAngle: FanMath.edge(-0.5, root.shown.length)
+                property real toAngle: FanMath.edge(0.5, root.shown.length)
 
-            property variant source: revealTex
-            property real progress: root.applyExpand
-            property real aspect: width / Math.max(1, height)
-            property real time: root.applyPhase
-
-            fragmentShader: Qt.resolvedUrl("shaders/" + root.applyAnimation + ".frag.qsb")
+                fragmentShader: Qt.resolvedUrl("shaders/" + root.applyAnimation + ".frag.qsb")
+            }
         }
     }
 
@@ -678,11 +789,13 @@ ShellRoot {
                 }
             }
 
-            SlantedBanner {
-                id: bannerView
+            Loader {
+                id: designView
                 anchors.fill: parent
-                controller: root
+                sourceComponent: root.design === "fan" ? fanDesign : slantedDesign
             }
+            Component { id: slantedDesign; SlantedBanner { controller: root } }
+            Component { id: fanDesign; Fan { controller: root } }
 
             // Delete confirmation
             Item {
@@ -702,14 +815,13 @@ ShellRoot {
                     id: confirmBox
                     anchors.centerIn: parent
                     readonly property int boxH: 132
-                    readonly property real boxSlant: boxH * 0.24
-                    width: Math.max(440, confirmName.implicitWidth + 80) + boxSlant
+                    width: Math.max(440, confirmName.implicitWidth + 80)
                     height: boxH
 
-                    SlantFrame {
-                        fill: "#f408080c"
-                        stroke: root.confirmAction === "delete" ? "#fafafa" : "#b0ffffff"
-                        strokeWidth: 1.4
+                    PlateFill {
+                        fill: Look.surface
+                        stroke: "transparent"
+                        radius: 14
                     }
                     MouseArea { anchors.fill: parent }
 
@@ -741,13 +853,13 @@ ShellRoot {
                         Row {
                             anchors.horizontalCenter: parent.horizontalCenter
                             spacing: 6
-                            SlantButton {
+                            TextButton {
                                 text: "Cancel"
                                 focused: root.confirmIdx === 0
                                 fontFamily: root.fontSans
                                 onClicked: root.confirmWall = null
                             }
-                            SlantButton {
+                            TextButton {
                                 text: root.confirmAction === "delete" ? "Delete" : "Move"
                                 danger: root.confirmAction === "delete"
                                 active: root.confirmIdx === 1
@@ -760,7 +872,7 @@ ShellRoot {
                 }
             }
 
-            // Matching slanted parallelogram OLED confirmation pill (e.g. Lock & Login apply)
+            // Confirmation pill (e.g. Lock & Login apply)
             Item {
                 id: toastWrap
                 visible: root.toastText.length > 0
@@ -769,28 +881,16 @@ ShellRoot {
                 anchors.top: parent.verticalCenter
                 anchors.topMargin: Math.round(Math.max(380, Math.min(540, parent.height * 0.54)) * 0.5) - 14 + 16 + 42 + 30
                 readonly property int pillH: 38
-                readonly property real pillSlant: pillH * 0.24
                 readonly property int coreW: toastRow.implicitWidth + 30
-                width: coreW + pillSlant
+                width: coreW
                 height: pillH
                 opacity: root.openProgress
                 scale: 0.94 + 0.06 * root.openProgress
                 z: 120
 
-                Shape {
+                Plate {
                     anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        fillColor: "#e80a0a0f"
-                        strokeColor: "#a8ffffff"
-                        strokeWidth: 1.2
-                        joinStyle: ShapePath.BevelJoin
-                        startX: toastWrap.pillSlant + 0.5; startY: 0.5
-                        PathLine { x: toastWrap.coreW + toastWrap.pillSlant - 0.5; y: 0.5 }
-                        PathLine { x: toastWrap.coreW - 0.5; y: toastWrap.pillH - 0.5 }
-                        PathLine { x: 0.5; y: toastWrap.pillH - 0.5 }
-                        PathLine { x: toastWrap.pillSlant + 0.5; y: 0.5 }
-                    }
+                    fill: Look.surface
                 }
 
                 Row {
@@ -800,9 +900,6 @@ ShellRoot {
                     Rectangle {
                         width: 6; height: 11; color: "#fafafa"
                         anchors.verticalCenter: parent.verticalCenter
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(1, -0.24, 0, 1.5,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
-                        }
                     }
                     Text {
                         text: root.toastText
@@ -848,14 +945,16 @@ ShellRoot {
 
                 if ((event.key === Qt.Key_Slash && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
                     || (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier))) {
-                    bannerView.focusSearch()
+                    designView.item.focusSearch()
                     event.accepted = true
                     return
                 }
 
                 if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
 
-                if (bannerView.handleKey(event)) {
+                if (!root.searchFocused && sound.handleKey(event)) { event.accepted = true; return }
+
+                if (designView.item.handleKey(event)) {
                     event.accepted = true
                     return
                 }
@@ -899,6 +998,10 @@ ShellRoot {
                 case Qt.Key_4:
                     root.setFilter("fav")
                     event.accepted = true
+                    break
+                case Qt.Key_C:
+                    if (!root.searchFocused && !event.isAutoRepeat) root.shareSelected()
+                    event.accepted = !root.searchFocused
                     break
                 case Qt.Key_F:
                     root.toggleSelectedFavorite()

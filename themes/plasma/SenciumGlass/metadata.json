@@ -6,12 +6,12 @@
             }
         ],
         "Category": "Plasma Theme",
-        "Description": "Sleek rounded translucent OLED glass theme for KDE Plasma 6 that adapts dynamically to your active color scheme.",
+        "Description": "Square translucent plates with hairline edges and high-contrast selections and levels. Follows the active color scheme.",
         "EnabledByDefault": true,
         "Id": "SenciumGlass",
         "License": "MIT",
         "Name": "Sencium Glass",
-        "Version": "1.0.0"
+        "Version": "2.1.0"
     },
     "X-Plasma-API": "5.0"
 }

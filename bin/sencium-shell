@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# sencium shell (config/quickshell/shell): bar, panels and password prompt.
+#
+#   sencium-shell on            use it instead of the Plasma panel
+#   sencium-shell off           back to the Plasma panel, exactly as it was
+#   sencium-shell toggle NAME   launcher, clipboard, update, quick or calendar
+#   sencium-shell settings [PAGE]   look, themes, music, updates, system or shortcuts;
+#                               also works without the shell
+#   sencium-shell open APP      show the window of an app, or start it (discord)
+#   sencium-shell status
+#
+# plasmashell keeps running for the wallpaper and the desktop icons.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+QML="$REPO/config/quickshell/shell"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sencium"
+LAYOUT="$CONFIG/plasma-org.kde.plasma.desktop-appletsrc"
+VIEWS="$CONFIG/plasmashellrc"                    # height and style of each panel
+BACKUP="$STATE/plasma-panel.appletsrc"
+VIEWS_BACKUP="$STATE/plasma-panel.shellrc"
+SETTINGS="$CONFIG/sencium/install.conf"
+UNIT=sencium-shell.service
+META=16777250 ALT_F1=150994992 META_V=268435542   # Qt key codes
+
+render() { sed "s|__SENCIUM_DIR__|$REPO|g" "$1" > "$2"; chmod 644 "$2"; }
+
+# keys COMPONENT ACTION COMPONENT_NAME ACTION_NAME [CODE...]
+keys() {
+    local id="['$1','$2','$3','$4']"; shift 4
+    local IFS=,
+    gdbus call --session -d org.kde.kglobalaccel -o /kglobalaccel \
+        -m org.kde.KGlobalAccel.setForeignShortcut "$id" "@ai [$*]" >/dev/null
+}
+
+plasma_script() { gdbus call --session -d org.kde.plasmashell -o /PlasmaShell -m org.kde.PlasmaShell.evaluateScript "$1"; }
+
+remember() {
+    mkdir -p "$(dirname "$SETTINGS")"; touch "$SETTINGS"
+    if grep -q '^shell=' "$SETTINGS"; then sed -i "s/^shell=.*/shell=$1/" "$SETTINGS"; else echo "shell=$1" >> "$SETTINGS"; fi
+}
+
+# Copy the panels (and their system trays) of the backup into the current
+# layout; desktops and wallpapers keep whatever they are now.
+#   merge_panels BACKUP LAYOUT [VIEWS_BACKUP VIEWS]
+merge_panels() {
+    python3 - "$@" <<'PY'
+import os, re, sys
+backup, layout, *views = sys.argv[1:]
+def groups(path):
+    parts = re.split(r"(?m)^(?=\[)", open(path, encoding="utf-8").read())
+    return [p for p in parts if p.strip()]
+def owner(group):
+    match = re.match(r"\[Containments\]\[(\d+)\]", group)
+    return match and match[1]
+old, now = groups(backup), groups(layout)
+panels = {owner(g) for g in old if re.match(r"\[Containments\]\[\d+\]\n", g)
+          and re.search(r"(?m)^plugin=org\.kde\.(panel|plasma\.systemtray|plasma\.private\.systemtray)$", g)}
+if not panels:
+    sys.exit("no panel in the backup")
+taken = panels & {owner(g) for g in now}
+if taken:
+    sys.exit(f"the layout already uses the panel ids {sorted(taken)}")
+merged = [g.rstrip("\n") + "\n\n" for g in now + [g for g in old if owner(g) in panels]]
+open(layout, "w", encoding="utf-8").write("".join(merged))
+if views and os.path.exists(views[0]):
+    mine = lambda g: any(g.startswith(f"[PlasmaViews][Panel {i}]") for i in panels)
+    keep = [g for g in groups(views[1]) if not mine(g)] if os.path.exists(views[1]) else []
+    merged = [g.rstrip("\n") + "\n\n" for g in keep + [g for g in groups(views[0]) if mine(g)]]
+    open(views[1], "w", encoding="utf-8").write("".join(merged))
+PY
+}
+
+turn_on() {
+    mkdir -p "$APPS" "$CONFIG/systemd/user" "$CONFIG/autostart" "$STATE"
+    for name in sencium-shell sencium-shell-launcher sencium-shell-clipboard; do
+        render "$REPO/config/applications/$name.desktop" "$APPS/$name.desktop"
+    done
+    render "$REPO/config/systemd/$UNIT" "$CONFIG/systemd/user/$UNIT"
+    systemctl --user daemon-reload
+    kbuildsycoca6 >/dev/null 2>&1 || true
+
+    # plasmashell also owns the notifications; it lets go of them only when it
+    # restarts without a panel.
+    if grep -q '^plugin=org.kde.panel$' "$LAYOUT"; then
+        cp "$LAYOUT" "$BACKUP"
+        cp "$VIEWS" "$VIEWS_BACKUP" 2>/dev/null || rm -f "$VIEWS_BACKUP"
+        plasma_script 'panels().forEach(p => p.remove())' >/dev/null
+        sleep 1
+        systemctl --user restart plasma-plasmashell.service
+    fi
+    systemctl --user enable "$UNIT" 2>/dev/null
+    systemctl --user restart "$UNIT"
+
+    keys plasmashell "activate application launcher" plasmashell "Activate Application Launcher"
+    keys plasmashell show-on-mouse-pos plasmashell "Show Clipboard Items at Mouse Position"
+    keys sencium-shell-launcher.desktop _launch "Sencium Apps" "Sencium Apps" $META $ALT_F1
+    keys sencium-shell-clipboard.desktop _launch "Sencium Clipboard" "Sencium Clipboard" $META_V
+
+    # One update client is enough
+    if systemctl --user is-enabled -q arch-update.timer 2>/dev/null; then
+        systemctl --user disable --now arch-update.timer 2>/dev/null
+        touch "$STATE/arch-update-timer"
+    fi
+    if [[ -f /etc/xdg/autostart/arch-update-tray.desktop && ! -e "$CONFIG/autostart/arch-update-tray.desktop" ]]; then
+        printf '[Desktop Entry]\nType=Application\nName=Arch-Update\nHidden=true\nX-Sencium=true\n' > "$CONFIG/autostart/arch-update-tray.desktop"
+    fi
+    remember yes
+}
+
+turn_off() {
+    systemctl --user disable --now "$UNIT" 2>/dev/null || true
+    keys sencium-shell-launcher.desktop _launch "Sencium Apps" "Sencium Apps"
+    keys sencium-shell-clipboard.desktop _launch "Sencium Clipboard" "Sencium Clipboard"
+    keys plasmashell "activate application launcher" plasmashell "Activate Application Launcher" $META $ALT_F1
+    keys plasmashell show-on-mouse-pos plasmashell "Show Clipboard Items at Mouse Position" $META_V
+    if ! grep -q '^plugin=org.kde.panel$' "$LAYOUT"; then
+        systemctl --user stop plasma-plasmashell.service
+        if [[ ! -f "$BACKUP" ]] || ! merge_panels "$BACKUP" "$LAYOUT" "$VIEWS_BACKUP" "$VIEWS"; then
+            local default=1
+        fi
+        systemctl --user start plasma-plasmashell.service
+        if [[ -n "${default:-}" ]]; then
+            sleep 3
+            plasma_script 'loadTemplate("org.kde.plasma.desktop.defaultPanel")' >/dev/null
+            echo "Added KDE's default panel, the old one could not be restored" >&2
+        fi
+    fi
+    if [[ -f "$STATE/arch-update-timer" ]]; then
+        systemctl --user enable --now arch-update.timer 2>/dev/null || true
+        rm -f "$STATE/arch-update-timer"
+    fi
+    if grep -qs '^X-Sencium=true' "$CONFIG/autostart/arch-update-tray.desktop"; then
+        rm -f "$CONFIG/autostart/arch-update-tray.desktop"
+    fi
+    remember no
+}
+
+case "${1:-}" in
+    on)     turn_on ;;
+    off)    turn_off ;;
+    toggle) quickshell ipc -p "$QML" call shell toggle "${2:?panel name missing}" >/dev/null ;;
+    settings)
+        page="${2:-}"
+        quickshell ipc -p "$QML" call shell settings "$page" >/dev/null 2>&1 && exit
+        quickshell ipc -p "$QML/settings.qml" call settings close >/dev/null 2>&1 && exit
+        SENCIUM_SETTINGS_PAGE="$page" setsid -f quickshell -n -p "$QML/settings.qml" >/dev/null 2>&1
+        ;;
+    open)   # shows the app's window, or starts it when there is none
+        app="${2:?app name missing}"
+        [[ "$(quickshell ipc -p "$QML" call shell raise "$app" 2>/dev/null)" == true ]] || exec kstart --application "$app"
+        ;;
+    status) quickshell ipc -p "$QML" call shell status ;;
+    merge)  shift; merge_panels "$@" ;;   # for the tests
+    *) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

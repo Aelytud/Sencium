@@ -14,7 +14,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Shapes
 import "../components"
 import "../common"
@@ -45,14 +44,16 @@ Item {
     readonly property int floorIdx: Math.floor(rawFocusPos)
     readonly property real frac: rawFocusPos - floorIdx
     readonly property real smoothFrac: frac * frac * (3.0 - 2.0 * frac)
+    // Follows the selection once it pauses; full size stills load around it
+    property int restIdx: 0
+    Timer { id: restTimer; interval: 110; onTriggered: view.restIdx = view.centerIdx }
+    onCenterIdxChanged: restTimer.restart()
+
     readonly property int centerIdx: itemCount > 0
                                      ? Math.max(0, Math.min(itemCount - 1, Math.round(rawFocusPos)))
                                      : -1
 
-    // Keyboard focus: "top" | "banner" | "bottom"
-    property string focusZone: "banner"
-    property int topFocusIdx: 0      // 0:Search 1:Favourite
-    property int barFocusIdx: 0      // 0:All 1:Live 2:Static 3:Favs 4:Target 5:Shuffle 6:Store
+    property alias focusZone: bars.focusZone
     property bool initialized: false
 
     anchors.fill: parent
@@ -94,80 +95,8 @@ Item {
         }
     }
 
-    function activateBarItem(idx) {
-        switch (idx) {
-        case 0: view.controller.setFilter("all"); break
-        case 1: view.controller.setFilter("live"); break
-        case 2: view.controller.setFilter("static"); break
-        case 3: view.controller.setFilter("fav"); break
-        case 4: view.controller.cycleTarget(); break
-        case 5:
-            view.focusZone = "banner"
-            view.controller.pickRandom()
-            break
-        case 6:
-            view.controller.openWorkshop()
-            break
-        }
-    }
-
-    // Keyboard: three zones stacked like on screen: "top", "banner", "bottom"
-    function handleKey(event) {
-        const k = event.key
-        const isUp = (k === Qt.Key_Up || k === Qt.Key_W)
-        const isDown = (k === Qt.Key_Down || k === Qt.Key_S)
-        const isLeft = (k === Qt.Key_Left || k === Qt.Key_A)
-        const isRight = (k === Qt.Key_Right || k === Qt.Key_D)
-        const isAct = (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_E || k === Qt.Key_Space)
-
-        if (focusZone === "banner") {
-            if (isDown) {
-                const f = view.controller.filter
-                barFocusIdx = (f === "live") ? 1 : (f === "static" ? 2 : (f === "fav" ? 3 : 0))
-                focusZone = "bottom"
-                return true
-            }
-            if (isUp) {
-                topFocusIdx = 0
-                focusZone = "top"
-                return true
-            }
-            if (isLeft) { view.controller.moveLinear(-1); return true }
-            if (isRight) { view.controller.moveLinear(1); return true }
-            return false
-        }
-
-        if (focusZone === "top") {
-            if (isDown || k === Qt.Key_Escape) { focusZone = "banner"; return true }
-            if (isUp) return true
-            if (isLeft || isRight) { topFocusIdx = isLeft ? 0 : 1; return true }
-            if (isAct) {
-                if (topFocusIdx === 0) focusSearch()
-                else view.controller.toggleSelectedFavorite()
-                return true
-            }
-            return false
-        }
-
-        if (focusZone === "bottom") {
-            if (isUp || k === Qt.Key_Escape) { focusZone = "banner"; return true }
-            if (isDown) return true
-            if (isLeft || isRight) {
-                barFocusIdx = (barFocusIdx + 7 + (isLeft ? -1 : 1)) % 7
-                // Left/Right switches the filter right away
-                if (barFocusIdx <= 3) view.controller.setFilter(["all", "live", "static", "fav"][barFocusIdx])
-                return true
-            }
-            if (isAct) {
-                if (barFocusIdx <= 3) focusZone = "banner"
-                else activateBarItem(barFocusIdx)
-                return true
-            }
-            return false
-        }
-
-        return false
-    }
+    function handleKey(event) { return bars.handleKey(event) }
+    function focusSearch() { bars.focusSearch() }
 
     Connections {
         target: view.controller
@@ -245,8 +174,13 @@ Item {
                 Item {
                     id: slot
                     required property int index
-                    readonly property int relOffset: index - 9
-                    readonly property int wallIdx: view.centerIdx + relOffset
+                    // A tile keeps its wallpaper while it is in reach, so
+                    // scrolling never reloads the images that stay visible
+                    readonly property int wallIdx: {
+                        const first = view.centerIdx - 9
+                        return first + (((index - first) % 19) + 19) % 19
+                    }
+                    readonly property int relOffset: wallIdx - view.centerIdx
                     readonly property bool valid: wallIdx >= 0 && wallIdx < view.itemCount
                     readonly property var wall: valid ? view.controller.shown[wallIdx] : null
                     readonly property real weight: valid ? view.focusWeightFor(wallIdx) : 0
@@ -330,13 +264,10 @@ Item {
 
                                 Rectangle { anchors.fill: parent; color: "#121217" }
 
-                                Image {
+                                WallImage {
                                     anchors.fill: parent
-                                    source: slot.wall && slot.wall.thumb ? "file://" + slot.wall.thumb : ""
-                                    sourceSize.width: 560
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    cache: true
+                                    wall: slot.wall
+                                    sharp: Math.abs(slot.wallIdx - view.restIdx) <= 3
                                 }
                             }
 
@@ -391,27 +322,16 @@ Item {
                         id: sideFavChip
                         visible: Boolean(slot.wall && slot.wall.favorite && !(slot.isCenter && centerMediaSlot.visible))
                         readonly property int chipH: 22
-                        readonly property real chipSlant: chipH * view.skew
-                        width: 24 + chipSlant
+                        width: 26
                         height: chipH
                         x: slot.cardW + slot.localSlant - width - 10
                         y: 10
                         z: 4
 
-                        Shape {
+                        Plate {
                             anchors.fill: parent
-                            preferredRendererType: Shape.CurveRenderer
-                            ShapePath {
-                                fillColor: "#d809090d"
-                                strokeColor: "#66ffffff"
-                                strokeWidth: 1.0
-                                joinStyle: ShapePath.BevelJoin
-                                startX: sideFavChip.chipSlant + 0.5; startY: 0.5
-                                PathLine { x: sideFavChip.width - 0.5; y: 0.5 }
-                                PathLine { x: sideFavChip.width - sideFavChip.chipSlant - 0.5; y: sideFavChip.chipH - 0.5 }
-                                PathLine { x: 0.5; y: sideFavChip.chipH - 0.5 }
-                                PathLine { x: sideFavChip.chipSlant + 0.5; y: 0.5 }
-                            }
+                            fill: "#d809090d"
+                            stroke: "transparent"
                         }
 
                         Text {
@@ -470,303 +390,18 @@ Item {
         }
     }
 
-    // --- Bars ---------------------------------------------------------------
-    // Top: search, the selected wallpaper's name and details, favourite.
-    // Bottom: filters, target, shuffle, store. ↑/↓ moves between them and the
-    // tiles, ←/→ moves inside a bar, Enter activates.
-    component Bar: Item {
-        id: bar
-        property bool focusedZone: false
-        default property alias content: row.data
-        readonly property int barH: 42
-        readonly property real barSlant: barH * view.skew
-        readonly property int coreW: row.implicitWidth + 28
-        width: coreW + barSlant
-        height: barH
-        opacity: view.chromeAlpha
+    SwitcherBars {
+        id: bars
+        anchors.fill: parent
         z: 15
-
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                fillColor: bar.focusedZone ? "#f00c0c11" : "#d808080c"
-                strokeColor: bar.focusedZone ? "#80ffffff" : "#2affffff"
-                strokeWidth: 1
-                joinStyle: ShapePath.BevelJoin
-                startX: bar.barSlant + 0.5; startY: 0.5
-                PathLine { x: bar.coreW + bar.barSlant - 0.5; y: 0.5 }
-                PathLine { x: bar.coreW - 0.5; y: bar.barH - 0.5 }
-                PathLine { x: 0.5; y: bar.barH - 0.5 }
-                PathLine { x: bar.barSlant + 0.5; y: 0.5 }
-            }
-        }
-
-        MouseArea { anchors.fill: parent }
-
-        Row {
-            id: row
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: 0
-            spacing: 4
-        }
-    }
-
-    component Divider: Item {
-        width: 12; height: 22
-        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeColor: "#2effffff"; strokeWidth: 1; fillColor: "transparent"
-                startX: 8; startY: 2; PathLine { x: 3; y: 20 }
-            }
-        }
-    }
-
-    component Meta: Text {
-        color: "#8a8a96"
-        font.family: view.controller.fontMono
-        font.pixelSize: 10
-        font.letterSpacing: 1.2
-        font.capitalization: Font.AllUppercase
-        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-    }
-
-    readonly property var selWall: view.controller.selectedWall
-    function sizeLabel(bytes) {
-        if (!bytes) return ""
-        return bytes >= 1048576 ? Math.round(bytes / 1048576) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"
-    }
-
-    function focusSearch() {
-        focusZone = "top"
-        topFocusIdx = 0
-        searchInput.forceActiveFocus()
-    }
-
-    function leaveSearch(clear) {
-        if (clear) view.controller.searchQuery = ""
-        focusZone = "banner"
-        view.controller.returnFocus()
-    }
-
-    Bar {
-        id: topBar
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: banner.top
-        anchors.bottomMargin: 16 + (1.0 - view.chromeAlpha) * 18
-        focusedZone: view.focusZone === "top"
-
-        // Search (/)
-        Item {
-            id: searchBox
-            readonly property bool focused: view.focusZone === "top" && view.topFocusIdx === 0
-            readonly property bool editing: searchInput.activeFocus
-            height: 30
-            width: 196
-
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    fillColor: searchBox.editing ? "#14ffffff" : (searchBox.focused || searchMouse.containsMouse ? "#1fffffff" : "transparent")
-                    strokeColor: searchBox.editing ? "#fafafa" : (searchBox.focused ? "#b0ffffff" : "#24ffffff")
-                    strokeWidth: 1
-                    joinStyle: ShapePath.BevelJoin
-                    startX: 30 * view.skew + 0.5; startY: 0.5
-                    PathLine { x: searchBox.width - 0.5; y: 0.5 }
-                    PathLine { x: searchBox.width - 30 * view.skew - 0.5; y: 29.5 }
-                    PathLine { x: 0.5; y: 29.5 }
-                    PathLine { x: 30 * view.skew + 0.5; y: 0.5 }
-                }
-            }
-
-            Text {
-                x: 18
-                anchors.verticalCenter: parent.verticalCenter
-                text: "/"
-                color: searchBox.focused || searchBox.editing ? "#fafafa" : "#6a6a76"
-                font.family: view.controller.fontMono
-                font.pixelSize: 13
-                font.weight: Font.Bold
-            }
-
-            TextInput {
-                id: searchInput
-                x: 34
-                width: parent.width - 52
-                anchors.verticalCenter: parent.verticalCenter
-                color: "#f4f4f5"
-                selectionColor: "#40ffffff"
-                font.family: view.controller.fontSans
-                font.pixelSize: 13
-                clip: true
-                text: view.controller.searchQuery
-                onTextChanged: if (view.controller.searchQuery !== text) view.controller.searchQuery = text
-                onActiveFocusChanged: view.controller.searchFocused = activeFocus
-
-                Text {
-                    visible: !searchInput.text
-                    text: "Search"
-                    color: "#6a6a76"
-                    font: searchInput.font
-                }
-
-                Keys.onPressed: event => {
-                    const k = event.key
-                    if (k === Qt.Key_Escape) view.leaveSearch(searchInput.text.length === 0)
-                    else if (k === Qt.Key_Down || k === Qt.Key_Return || k === Qt.Key_Enter) view.leaveSearch(false)
-                    else if (k === Qt.Key_Tab) { view.controller.returnFocus(); view.topFocusIdx = 1 }
-                    else return
-                    event.accepted = true
-                }
-            }
-
-            MouseArea {
-                id: searchMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.IBeamCursor
-                visible: !searchInput.activeFocus
-                onClicked: view.focusSearch()
-            }
-        }
-
-        Divider {}
-
-        // Selected wallpaper
-        Item {
-            width: 330
-            height: 30
-            anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-                id: nameText
-                width: parent.width - metaRow.width - 14
-                anchors.left: parent.left
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                text: view.selWall ? view.controller.prettyName(view.selWall.name) : ""
-                color: "#f4f4f5"
-                font.family: view.controller.fontSans
-                font.pixelSize: 13
-                font.weight: Font.Medium
-                elide: Text.ElideRight
-            }
-
-            Row {
-                id: metaRow
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-
-                Rectangle {
-                    visible: Boolean(view.selWall && view.selWall.path === view.controller.current)
-                    width: 6; height: 6; radius: 3
-                    color: "#fafafa"
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                Meta {
-                    text: !view.selWall ? ""
-                          : [view.selWall.kind === "live" ? "Live" : view.controller.fileExt(view.selWall.path),
-                             view.controller.formatDuration(view.selWall.duration),
-                             view.sizeLabel(view.selWall.size)].filter(x => x).join(" · ")
-                }
-            }
-        }
-
-        Divider {}
-
-        SlantButton {
-            text: view.selWall && view.selWall.favorite ? "★" : "☆"
-            width: 40
-            fontFamily: view.controller.fontSans
-            skew: view.skew
-            focused: view.focusZone === "top" && view.topFocusIdx === 1
-            onClicked: view.controller.toggleSelectedFavorite()
-        }
-
-        Meta {
-            leftPadding: 6
-            rightPadding: 4
-            text: view.itemCount > 0 ? (view.centerIdx + 1) + " / " + view.itemCount : "0"
-        }
-    }
-
-    Bar {
-        id: bottomBarWrap
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: banner.bottom
-        anchors.topMargin: 16 + (1.0 - view.chromeAlpha) * 18
-        focusedZone: view.focusZone === "bottom"
-
-        Repeater {
-            model: view.controller.filters
-            SlantButton {
-                required property var modelData
-                required property int index
-                text: modelData.label
-                active: view.controller.filter === modelData.key
-                focused: view.focusZone === "bottom" && view.barFocusIdx === index
-                fontFamily: view.controller.fontSans
-                skew: view.skew
-                onClicked: { view.focusZone = "banner"; view.controller.setFilter(modelData.key) }
-            }
-        }
-
-        Divider {}
-
-        SlantButton {
-            text: view.controller.targetDetail(view.controller.target)
-            focused: view.focusZone === "bottom" && view.barFocusIdx === 4
-            fontFamily: view.controller.fontSans
-            skew: view.skew
-            onClicked: view.controller.cycleTarget()
-        }
-
-        SlantButton {
-            text: "Shuffle"
-            focused: view.focusZone === "bottom" && view.barFocusIdx === 5
-            fontFamily: view.controller.fontSans
-            skew: view.skew
-            onClicked: { view.focusZone = "banner"; view.controller.pickRandom() }
-        }
-
-        SlantButton {
-            text: "Store"
-            focused: view.focusZone === "bottom" && view.barFocusIdx === 6
-            fontFamily: view.controller.fontSans
-            skew: view.skew
-            onClicked: view.controller.openWorkshop()
-        }
-
-        Row {
-            visible: view.controller.privateMode
-            spacing: 6
-            leftPadding: 8
-            rightPadding: 4
-            anchors.verticalCenter: parent.verticalCenter
-            Meta { text: "Private"; color: "#e4e4ea" }
-        }
-    }
-
-    // Scroll position, a hairline under the bottom bar
-    Item {
-        visible: view.itemCount > 1
-        anchors.horizontalCenter: bottomBarWrap.horizontalCenter
-        anchors.top: bottomBarWrap.bottom
-        anchors.topMargin: 10
-        width: bottomBarWrap.coreW - 20
-        height: 1
-        opacity: view.chromeAlpha
-        Rectangle { anchors.fill: parent; color: "#1affffff" }
-        Rectangle {
-            width: 18; height: 1
-            x: (parent.width - width) * (view.itemCount > 1 ? view.rawFocusPos / (view.itemCount - 1) : 0)
-            color: "#fafafa"
-        }
+        controller: view.controller
+        alpha: view.chromeAlpha
+        topY: banner.y - 16 - 34
+        bottomY: banner.y + banner.height + 16
+        current: view.centerIdx
+        count: view.itemCount
+        position: view.itemCount > 1 ? view.rawFocusPos / (view.itemCount - 1) : 0
+        onStep: delta => view.controller.moveLinear(delta)
     }
 
     // Live preview of the selected tile (its MediaPlayer is handed to the apply animation)
@@ -840,7 +475,7 @@ Item {
                           : view.controller.selectedWall
                     active: view.controller.applying || Math.abs(stripScroll.currentVelocity) < 850
                     closing: view.controller.closing
-                    debounceMs: view.controller.applying ? 0 : 45
+                    debounceMs: view.controller.applying ? 0 : 140
                     highResWidth: Math.max(1920, view.width)
                     placeholderColor: "transparent"
                     Component.onCompleted: view.controller.cardVideoSink = videoOutputItem
@@ -872,27 +507,16 @@ Item {
             readonly property bool isFav: Boolean(curWall && curWall.favorite)
             visible: isFav && !view.controller.applying
             readonly property int chipH: 26
-            readonly property real chipSlant: chipH * view.skew
-            width: 32 + chipSlant
+            width: 32
             height: chipH
             x: centerMediaSlot.curW + centerMediaSlot.curSlant - width - 14
             y: 12
             z: 6
 
-            Shape {
+            Plate {
                 anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    fillColor: centerFavMouse.containsMouse ? "#f0121218" : "#dd09090d"
-                    strokeColor: "#99ffffff"
-                    strokeWidth: 1.2
-                    joinStyle: ShapePath.BevelJoin
-                    startX: centerFavChip.chipSlant + 0.5; startY: 0.5
-                    PathLine { x: centerFavChip.width - 0.5; y: 0.5 }
-                    PathLine { x: centerFavChip.width - centerFavChip.chipSlant - 0.5; y: centerFavChip.chipH - 0.5 }
-                    PathLine { x: 0.5; y: centerFavChip.chipH - 0.5 }
-                    PathLine { x: centerFavChip.chipSlant + 0.5; y: 0.5 }
-                }
+                fill: centerFavMouse.containsMouse ? "#f02a2a2e" : "#dd09090d"
+                stroke: "transparent"
             }
 
             Text {

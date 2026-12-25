@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sencium Wallpaper Audio
+Comment=Mute wallpaper sound when all desktops are covered
+Exec=__SENCIUM_DIR__/bin/sencium-wallpaper watch-audio
+Terminal=false
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

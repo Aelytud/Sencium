@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""sencium-deck: Stream Deck pages for OpenDeck (streamdeck/).
+
+  sencium-deck setup           install the plugins and add the missing pages
+  sencium-deck setup --reset   also rebuild the sencium pages (old ones are backed up)
+  sencium-deck start           run OpenDeck in the background
+  sencium-deck status          what is installed
+
+Pages: Desktop, Media, System, Live. The bottom corners switch between them.
+Setup leaves pages that already exist alone, so changes made in OpenDeck stay.
+"""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+REPO = Path(__file__).resolve().parent.parent
+SOURCE = REPO / "streamdeck"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "opendeck"
+PLUGINS = CONFIG / "plugins"
+OWN = "dev.sencium.deck.sdPlugin"
+STARTER = "com.amansprojects.starterpack.sdPlugin"
+BUNDLED = Path("/usr/lib/opendeck/plugins")
+SENCIUM, AUDIO = "dev.sencium.deck", "fr.jourdois.pipewire"
+VOICE = "WEBRTC VoiceEngine"    # what Discord calls its sound
+# Elgato models with 5 × 3 keys: original, original V2, MK.2, scissor keys
+MODELS = {"0060", "006D", "0080", "00A5"}
+PAGES = ["Desktop", "Media", "System", "Live"]
+INK, MUTED = "#f5f5f5", "#a9a9ae"
+
+# Line icons on a 24 px grid, as in config/quickshell/shell/Glyph.qml
+GLYPHS = {
+    "left": "M15 5l-7 7 7 7",
+    "right": "M9 5l7 7-7 7",
+    "minus": "M3 9.500h3.500L11 6v12l-4.500-3.500H3z M15 12h6",
+    "plus": "M3 9.500h3.500L11 6v12l-4.500-3.500H3z M15 12h6 M18 9v6",
+    "lyrics": "M4 6h16 M4 10.500h11 M4 15h16 M4 19.500h8",
+    "tune": "M4 7h9 M17 7h3 M15 5v4 M4 12h3 M11 12h9 M9 10v4 M4 17h11 M19 17h1 M17 15v4",
+    "ask": "M4 5h16v11h-9l-4.500 4V16H4z",
+    "clipboard": "M8 5H5.500v15h13V5H16 M8.500 3.500h7v3.500h-7z M8.500 11.500h7 M8.500 15.500h5",
+    "crop": "M7 3v14h14 M3 7h14v14",
+    "folder": "M3 6h6.500l2 2.500H21V19H3z",
+    "window": "M3.500 5h17v14h-17z M3.500 9.500h17",
+    "region": "M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M12 9.500a2.500 2.500 0 1 1 0 5a2.500 2.500 0 1 1 0-5z",
+    "picture": "M4 5h16v14H4z M4 16l5-5 4 4 2.500-2.500L20 17 M15 8.500h1",
+    "palette": "M12 4a8 8 0 1 0 0 16c1.500 0 1.500-1.500 1-2.500s0-2.500 1.500-2.500H17c2 0 3-1.500 3-3.500C20 7 16.500 4 12 4z M8 11h.1 M11 8h.1 M15 8.500h.1",
+    "lock": "M5.500 11h13v9h-13z M8 11V8a4 4 0 0 1 8 0v3",
+    "bulb": "M9 17.500c0-2.500-3-3.500-3-7.500a6 6 0 0 1 12 0c0 4-3 5-3 7.500z M9.500 20.500h5",
+    "speaker": "M7 3.500h10v17H7z M12 11.500a2.500 2.500 0 1 1 0 5a2.500 2.500 0 1 1 0-5z M12 7h.1",
+}
+
+
+def glyph_svg(name, label="", color=INK):
+    top = 24 if label else 32
+    text = (f'<text x="72" y="130" font-family="IBM Plex Sans, Geist, sans-serif" font-size="21" '
+            f'fill="{MUTED}" text-anchor="middle">{escape(label)}</text>') if label else ""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144">'
+            f'<g transform="translate(32 {top - 8 if label else top}) scale(3.333)" fill="none" stroke="{color}" '
+            f'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="{GLYPHS[name]}"/></g>{text}</svg>')
+
+
+def draw(svg, target):
+    subprocess.run(["rsvg-convert", "-w", "144", "-h", "144", "-o", str(target)],
+                   input=svg.encode(), check=True)
+
+
+def app_icon(names, target):
+    """Draws an app's icon from the icon theme onto a key."""
+    for name in names:
+        found = subprocess.run(["kiconfinder6", name], capture_output=True, text=True).stdout.strip()
+        if found and Path(found).is_file():
+            path = Path(found).resolve()
+            kind = "svg+xml" if path.suffix in (".svg", ".svgz") else "png"
+            if path.suffix == ".svgz":
+                continue
+            import base64
+            data = base64.b64encode(path.read_bytes()).decode()
+            draw(f'<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><image x="20" y="20" width="104" '
+                 f'height="104" href="data:image/{kind};base64,{data}"/></svg>', target)
+            return True
+    return False
+
+
+# ── Plugins ──────────────────────────────────────────────────────────
+def install_plugins():
+    PLUGINS.mkdir(parents=True, exist_ok=True)
+    if not (PLUGINS / STARTER).exists() and (BUNDLED / STARTER).exists():
+        shutil.copytree(BUNDLED / STARTER, PLUGINS / STARTER)
+    failed = []
+    for plugin in json.loads((SOURCE / "plugins.json").read_text()):
+        target = PLUGINS / plugin["id"]
+        if target.exists():
+            print(f"  {plugin['id']}: already there")
+            continue
+        try:
+            with urllib.request.urlopen(plugin["url"], timeout=60) as reply:
+                data = reply.read()
+            if hashlib.sha256(data).hexdigest() != plugin["sha256"]:
+                raise ValueError("checksum does not match")
+            unpack = PLUGINS / f".{plugin['id']}.new"
+            shutil.rmtree(unpack, ignore_errors=True)
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                archive.extractall(unpack)
+            (unpack / plugin["id"]).rename(target)
+            shutil.rmtree(unpack)
+            print(f"  {plugin['id']}: installed")
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            print(f"  {plugin['id']}: failed ({error})", file=sys.stderr)
+            failed.append(plugin["id"])
+
+    own = PLUGINS / OWN
+    shutil.copytree(SOURCE / OWN, own, dirs_exist_ok=True)
+    (own / "config.json").write_text(json.dumps({"repo": str(REPO)}))
+    return failed
+
+
+# ── Keys ─────────────────────────────────────────────────────────────
+STATE = {
+    "image": "actionDefaultImage", "image_override": None, "image_scale": 100, "background_colour": "#000000",
+    "name": "", "text": "", "text_override": None, "show": True, "colour": "#FFFFFF", "stroke_colour": "#000000",
+    "alignment": "middle", "family": "Liberation Sans", "style": "Regular", "size": 16, "stroke_size": 3, "underline": False,
+}
+STATE_KEYS = {"Image": "image", "Name": "name", "Title": "text", "ShowTitle": "show", "TitleColor": "colour",
+              "TitleAlignment": "alignment", "FontFamily": "family", "FontStyle": "style", "FontUnderline": "underline"}
+
+
+class Builder:
+    def __init__(self, device):
+        self.device = device
+        self.icons = PLUGINS / OWN / "keys"
+        self.icons.mkdir(parents=True, exist_ok=True)
+        self.manifests = {}
+
+    def image(self, name, svg):
+        draw(svg, self.icons / f"{name}.png")
+        return f"plugins/{OWN}/keys/{name}.png"
+
+    def action(self, plugin, uuid):
+        """The action as OpenDeck stores it in a profile, from the plugin's manifest."""
+        if plugin not in self.manifests:
+            path = PLUGINS / plugin / "manifest.json"
+            self.manifests[plugin] = json.loads(path.read_text()) if path.is_file() else None
+        manifest = self.manifests[plugin]
+        found = next((a for a in manifest["Actions"] if a["UUID"] == uuid), None) if manifest else None
+        if not found:
+            return None
+
+        def icon(path):
+            for suffix in (".svg", "@2x.png", ".png"):
+                if (PLUGINS / plugin / (path + suffix)).exists():
+                    break
+            return f"plugins/{plugin}/{path}{suffix}"
+
+        inspector = found.get("PropertyInspectorPath") or manifest.get("PropertyInspectorPath") or ""
+        states = []
+        for given in found["States"]:
+            state = dict(STATE, **{ours: given[theirs] for theirs, ours in STATE_KEYS.items() if theirs in given})
+            if "FontSize" in given:
+                state["size"] = int(given["FontSize"])
+            state["image"] = icon(found["Icon"] if state["image"] == "actionDefaultImage" else state["image"])
+            states.append(state)
+        return {
+            "name": found["Name"], "uuid": uuid, "plugin": plugin, "tooltip": found.get("Tooltip", ""),
+            "icon": icon(found["Icon"]), "disable_automatic_states": found.get("DisableAutomaticStates", False),
+            "visible_in_action_list": found.get("VisibleInActionsList", True),
+            "supported_in_multi_actions": found.get("SupportedInMultiActions", True),
+            "property_inspector": f"plugins/{plugin}/{inspector}" if inspector else "",
+            "controllers": found.get("Controllers", ["Keypad"]), "encoder": None, "states": states,
+        }
+
+    def key(self, plugin, name, settings=None, images=(), title=True):
+        action = self.action(f"{plugin}.sdPlugin", f"{plugin}.{name}")
+        if not action:
+            return None
+        states = [dict(state) for state in action["states"]]
+        for state in states:
+            state["show"] = state["show"] and title
+        for state, image in zip(states, images):
+            state["image_override"] = image
+        return {"action": action, "context": "", "states": states, "current_state": 0,
+                "settings": settings or {}, "children": None}
+
+    # Keys that start something
+    def run(self, command, image):
+        # Detached, because OpenDeck waits for the command's output to end
+        return self.key("com.amansprojects.starterpack", "runcommand",
+                        {"down": None, "up": f"setsid -f {command} >/dev/null 2>&1", "rotate": None, "file": None, "show": False}, [image])
+
+    def app(self, *desktop_ids, icons=()):
+        data = [Path.home() / ".local/share"] + [Path(p) for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
+        for app in desktop_ids:
+            entry = next((d / "applications" / f"{app}.desktop" for d in data if (d / "applications" / f"{app}.desktop").is_file()), None)
+            if not entry:
+                continue
+            named = [line[5:].strip() for line in entry.read_text(errors="replace").splitlines() if line.startswith("Icon=")][:1]
+            if app_icon([*named, app, *icons], self.icons / f"app-{app}.png"):
+                return self.run(f"'{REPO}/bin/sencium-shell' open {app}", f"plugins/{OWN}/keys/app-{app}.png")
+        return None
+
+    def tool(self, command, glyph, label):
+        return self.run(f"'{REPO}/bin/{command.split()[0]}' {' '.join(command.split()[1:])}",
+                        self.image(f"tool-{glyph}", glyph_svg(glyph, label)))
+
+    def volume(self, mode, glyph, label):
+        return self.key(AUDIO, "volume", {"mode": mode, "step": 5, "limit_100": True}, [self.image(glyph, glyph_svg(glyph, label))], False)
+
+    def voice(self, mode, glyph, label):
+        """Volume of the voice chat; needs no Discord login, unlike a Discord plugin."""
+        return self.key(AUDIO, "appvolume", {"app": VOICE, "mode": mode, "step": 5, "limit_100": True, "name": "Discord"},
+                        [self.image(f"voice-{glyph}", glyph_svg(glyph, label))], False)
+
+    def pages(self):
+        rgb = Path("/run/sencium-rgb/control").exists()
+        return {
+            "Desktop": [
+                self.app("helium", "firefox", icons=["helium-browser"]), self.app("org.kde.dolphin"),
+                self.app("Alacritty", "org.kde.konsole"), self.app("dev.zed.Zed", "visual-studio-code-electron"), self.app("discord"),
+                self.app("steam"), self.app("bitwarden"),
+                self.tool("sencium-switcher ai", "ask", "Ask AI"),
+                self.tool("sencium-shell toggle clipboard", "clipboard", "Clipboard"),
+                self.run("spectacle -r", self.image("tool-crop", glyph_svg("crop", "Screenshot"))),
+            ],
+            "Media": [
+                *(self.key(SENCIUM, name) for name in ("previous", "next", "shuffle", "repeat")), self.app("spotify"),
+                self.volume("down", "minus", "Volume"), self.volume("up", "plus", "Volume"),
+                self.key(AUDIO, "output", {"sinks": sinks()}, [self.image("speaker", glyph_svg("speaker", "Output"))], False),
+                self.tool("sencium-music lyrics", "lyrics", "Lyrics"), self.tool("sencium-shell settings music", "tune", "Music"),
+            ],
+            "System": [
+                self.key(SENCIUM, "cpu"), self.key(SENCIUM, "gpu"), self.key(SENCIUM, "ram"),
+                self.key(SENCIUM, "updates"),
+                self.run(f"sh -c \"'{REPO}/bin/sencium-rgb' status | grep -q off && p=magma || p=off; '{REPO}/bin/sencium-rgb' \\$p\"",
+                         self.image("tool-bulb", glyph_svg("bulb", "RGB"))) if rgb else None,
+                self.tool("sencium-switcher wallpaper", "picture", "Wallpaper"), self.tool("sencium-switcher theme", "palette", "Theme"),
+                self.tool("sencium-shell settings", "tune", "Settings"), self.app("systemsettings"),
+                self.run("loginctl lock-session", self.image("tool-lock", glyph_svg("lock", "Lock"))),
+            ],
+            "Live": [
+                self.app("discord"), self.voice("down", "minus", "Discord"), self.voice("up", "plus", "Discord"),
+                self.key(SENCIUM, "voice"),
+                self.run("spectacle -R w", self.image("tool-window", glyph_svg("window", "Window"))),
+                *(self.key(SENCIUM, f"screen{n}") for n in (1, 2, 3)),
+                self.run("spectacle -R r", self.image("tool-region", glyph_svg("region", "Region"))),
+                self.run("sh -c 'd=$(xdg-user-dir VIDEOS)/Screencasts; mkdir -p \"$d\"; xdg-open \"$d\"'", self.image("tool-folder", glyph_svg("folder", "Videos"))),
+            ],
+        }
+
+    def switch(self, page, side):
+        return self.key("com.amansprojects.starterpack", "switchprofile", {"device": self.device, "profile": page},
+                        [self.image(f"{side}-{page}", glyph_svg(side, page))])
+
+    def profile(self, page, keys):
+        at = PAGES.index(page)
+        # The bottom row is the same on every page, only the corners differ
+        row = [self.switch(PAGES[at - 1], "left"), self.key(SENCIUM, "play"), self.key(SENCIUM, "mic"), self.key(SENCIUM, "sound"),
+               self.switch(PAGES[(at + 1) % len(PAGES)], "right")]
+        slots = [*keys, *row]
+        for position, key in enumerate(slots):
+            if key:
+                key["context"] = f"Keypad.{position}.0"
+        return {"keys": slots, "sliders": [], "infobars": []}
+
+
+def sinks():
+    try:
+        out = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
+
+
+# ── Devices, OpenDeck ────────────────────────────────────────────────
+def devices():
+    found = []
+    for uevent in Path("/sys/class/hidraw").glob("*/device/uevent"):
+        values = dict(line.split("=", 1) for line in uevent.read_text().splitlines() if "=" in line)
+        parts = values.get("HID_ID", "").split(":")
+        if len(parts) == 3 and parts[1].endswith("0FD9") and parts[2][-4:].upper() in MODELS and values.get("HID_UNIQ"):
+            found.append(f"sd-{values['HID_UNIQ']}")
+    return sorted(set(found))
+
+
+def running():
+    pids = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "opendeck"], capture_output=True, text=True).stdout.split()
+    return [int(pid) for pid in pids]
+
+
+def stop():
+    pids = running()
+    for pid in pids:
+        os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        if not running():
+            break
+        time.sleep(0.1)
+    return bool(pids)
+
+
+def start():
+    if not running():
+        subprocess.Popen(["opendeck", "--hide"], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps(value, indent=2, ensure_ascii=False))
+    new.replace(path)
+
+
+def setup(reset):
+    missing = [tool for tool in ("opendeck", "rsvg-convert", "node") if not shutil.which(tool)]
+    if missing:
+        sys.exit(f"sencium-deck: missing {', '.join(missing)}")
+    # OpenDeck writes its files when it quits, so it must not run meanwhile
+    was_running = stop()
+    if not (CONFIG / "settings.json").exists():
+        write_json(CONFIG / "settings.json", {"statistics": False})    # on by default
+    print("Plugins")
+    failed = install_plugins()
+    decks = devices()
+    if not decks:
+        print("No Stream Deck with 15 keys connected. Plug it in and run: bin/sencium-deck setup")
+    for device in decks:
+        print(f"Pages for {device}")
+        folder = CONFIG / "profiles" / device
+        builder = Builder(device)
+        for page, keys in builder.pages().items():
+            target = folder / f"{page}.json"
+            if target.exists():
+                if not reset:
+                    print(f"  {page}: kept")
+                    continue
+                backup = CONFIG / "sencium-backup" / f"{device}-{page}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, backup)
+            write_json(target, builder.profile(page, keys))
+            print(f"  {page}: written")
+        # Open on the first page, unless another page with keys was selected
+        chosen = CONFIG / "profiles" / f"{device}.json"
+        try:
+            selected = json.loads(chosen.read_text())["selected_profile"]
+            used = any(json.loads((folder / f"{selected}.json").read_text())["keys"])
+        except (OSError, ValueError, KeyError):
+            used = False
+        if not used:
+            write_json(chosen, {"selected_profile": PAGES[0]})
+    if was_running or decks:
+        start()
+    return 1 if failed else 0
+
+
+def status():
+    print("OpenDeck:", "running" if running() else "not running")
+    for plugin in [*(p["id"] for p in json.loads((SOURCE / "plugins.json").read_text())), OWN]:
+        print(f"  {plugin}: {'installed' if (PLUGINS / plugin).exists() else 'missing'}")
+    for device in devices():
+        have = [page for page in PAGES if (CONFIG / "profiles" / device / f"{page}.json").exists()]
+        print(f"{device}: {', '.join(have) or 'no pages'}")
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "setup" and set(args[1:]) <= {"--reset"}:
+        return setup("--reset" in args)
+    if args == ["start"]:
+        return start()
+    if args == ["status"]:
+        return status()
+    print(__doc__.strip())
+    return 0 if args in ([], ["help"], ["-h"], ["--help"]) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

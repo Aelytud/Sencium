@@ -309,8 +309,8 @@ _launch=Meta+§\tMeta+Shift+§\tMeta+Alt+Shift+W
 [services][sencium-theme-switcher.desktop]
 _launch=Meta+Shift+T
 
-[services][sencium-music-settings.desktop]
-_launch=Meta+Shift+L
+[services][sencium-settings.desktop]
+_launch=Meta+Shift+D
 
 [services][sencium-ai-ask.desktop]
 _launch=F23\tMeta+Shift+F23

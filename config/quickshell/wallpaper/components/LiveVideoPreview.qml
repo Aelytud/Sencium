@@ -1,10 +1,11 @@
 // Video preview for the selected tile. One MediaPlayer is kept alive and
-// switched between files (no audio output); the frame fades in over the
-// thumbnail once it is ready.
+// switched between files with optional audio; it starts on the frame the still
+// underneath shows and fades in over it.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtMultimedia
+import "../common"
 
 Item {
     id: root
@@ -26,11 +27,47 @@ Item {
     readonly property string desiredVideoUrl: (active && !closing && isLiveWall)
                                               ? ("file://" + wall.path)
                                               : ""
-    readonly property bool frameVisible: desiredVideoUrl.length > 0
-                                         && mp.source.toString() === desiredVideoUrl
-                                         && mp.hasVideo
-                                         && mp.playbackState === MediaPlayer.PlayingState
-                                         && (mp.position > 0 || mp.mediaStatus === MediaPlayer.BufferedMedia)
+    // Where the poster was taken; the video starts on the same frame
+    readonly property int startMs: (wall?.posterAt || 0) * 1000
+    // Latched once the video shows its own frames, until the source changes
+    property bool frameVisible: false
+    property real videoMix: 0
+
+    function checkFrame() {
+        if (desiredVideoUrl.length === 0 || mp.source.toString() !== desiredVideoUrl) {
+            frameVisible = false
+        } else if (!frameVisible) {
+            frameVisible = mp.hasVideo && mp.playbackState === MediaPlayer.PlayingState
+                           && mp.position > 0 && mp.position >= startMs
+        }
+    }
+    function alignStart() {
+        if (startMs > 0 && mp.seekable && mp.position < startMs && !frameVisible
+            && mp.source.toString() === desiredVideoUrl) mp.position = startMs
+    }
+    onFrameVisibleChanged: {
+        mixFade.stop()
+        if (!frameVisible) { videoMix = 0; return }
+        mixFade.start()
+    }
+    NumberAnimation {
+        id: mixFade
+        target: root
+        property: "videoMix"
+        to: 1
+        duration: 320
+        easing.type: Easing.InOutQuad
+    }
+    Connections {
+        target: root.mp
+        function onSeekableChanged() { root.alignStart() }
+        function onPlaybackStateChanged() { root.alignStart(); root.checkFrame() }
+        function onSourceChanged() { root.checkFrame() }
+    }
+    Connections {
+        target: videoOut.videoSink
+        function onVideoFrameChanged() { if (!root.frameVisible) root.checkFrame() }
+    }
     readonly property bool playingLive: frameVisible
 
     clip: true
@@ -40,27 +77,19 @@ Item {
         color: root.placeholderColor
     }
 
-    // Instant cached thumbnail underneath: zero blank frames ever.
-    Image {
+    // The still is always underneath: zero blank frames
+    WallImage {
         anchors.fill: parent
-        source: root.wall && root.wall.thumb ? "file://" + root.wall.thumb : ""
-        sourceSize.width: 520
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
+        wall: root.wall
+        sharp: true
     }
 
-    // Full-resolution static image overlay for static wallpapers.
-    Image {
+    // The original image, where the poster is too small for the screen
+    FadeImage {
+        readonly property bool wanted: root.wall?.kind === "static" && (!root.wall.poster || root.highResWidth > 1920)
         anchors.fill: parent
-        visible: root.wall !== null && root.wall.kind === "static"
-        source: (root.wall && root.wall.kind === "static") ? "file://" + root.wall.path : ""
+        source: wanted ? "file://" + root.wall.path : ""
         sourceSize.width: root.highResWidth
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        opacity: status === Image.Ready ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
     }
 
     // Internal fallback MediaPlayer (unused when externalPlayer is supplied)
@@ -79,8 +108,7 @@ Item {
         id: videoOut
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectCrop
-        opacity: root.frameVisible ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        opacity: root.videoMix
     }
 
     readonly property int effRadius: Math.max(0, Math.min(radius, Math.floor(Math.min(width, height) / 2)))
@@ -129,7 +157,7 @@ Item {
         }
     }
 
-    onDesiredVideoUrlChanged: syncVideo()
+    onDesiredVideoUrlChanged: { checkFrame(); syncVideo() }
     onClosingChanged: if (closing) { switchTimer.stop(); root.mp.stop() }
     Component.onCompleted: syncVideo()
     Component.onDestruction: { if (!root.externalPlayer) internalPlayer.stop() }

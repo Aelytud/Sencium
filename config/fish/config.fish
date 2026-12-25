@@ -136,3 +136,6 @@ alias egrep='grep -E --color=auto'
 alias fgrep='grep -F --color=auto'
 alias dir='dir --color=auto'
 alias vdir='vdir --color=auto'
+
+# Added by LM Studio CLI tool (lms)
+set -gx PATH $PATH $HOME/.lmstudio/bin

@@ -28,6 +28,8 @@ SET_LOGIN_SHELL=-1    # make fish the login shell?
 RESTART_PLASMA=-1     # allowed to stop and restart plasmashell?
 DO_REBOOT=-1          # reboot at the end?
 RGB=-1                # RGB setup (OpenRGB + effects)? -1 = ask (default: no)
+DECK=-1               # Stream Deck pages (OpenDeck)? -1 = ask (default: no)
+DECK_EXPLICIT=0       # came from --streamdeck/--no-streamdeck or interactive prompt
 RGB_EXPLICIT=0        # RGB came from --rgb/--no-rgb or interactive prompt
 SKIP_APPS=-1          # -1 = ask (default: install apps)
 PANEL_MODE=""         # "normal" (always visible) or "oled" (auto-hide); "" = ask
@@ -104,7 +106,10 @@ explain() {
 # them; --reconfigure asks again. The file is plain key=value:
 #
 #   panel=normal|oled     taskbar always visible, or auto-hiding (OLED)
+#   shell=yes|no          sencium shell instead of the Plasma panel; switch it
+#                         with bin/sencium-shell on|off
 #   rgb=yes|no            OpenRGB + effects
+#   streamdeck=yes|no     OpenDeck + the sencium pages for a Stream Deck
 #   apps=yes|no           install the desktop applications
 #   ai_shortcut=Meta+A    key for the AI overlay instead of Copilot/F23;
 #                         taken away from any other action that holds it
@@ -181,7 +186,7 @@ EOF
 # pasted images through wl-paste on Wayland.
 PKGS_CORE=(
     alacritty micro fastfetch fish konsole
-    eza bat hwinfo expac wl-clipboard
+    eza bat hwinfo expac wl-clipboard python-dbus python-gobject python-numpy libpulse
     git jq rsync ripgrep wget unzip openssh
     kde-gtk-config xsettingsd kdeplasma-addons
     ttf-meslo-nerd otf-geist noto-fonts noto-fonts-emoji ttf-liberation
@@ -199,7 +204,10 @@ PKGS_THEME=(
     tela-icon-theme
     miku-cursor-theme
     plasma6-wallpapers-smart-video-wallpaper-reborn
+    wallpaper-engine-kde-plugin-new-fork  # interactive Scene and Web wallpapers
     quickshell ffmpeg         # wallpaper switcher + its video thumbnails
+    pacman-contrib            # checkupdates, paccache, pacdiff (bin/sencium-update)
+    gst-plugin-pipewire gst-plugins-base # adaptive visualizer text
     steamdepotdownloader-bin  # Wallpaper Engine Workshop downloader (bin/sencium-workshop)
 )
 
@@ -207,6 +215,12 @@ PKGS_THEME=(
 PKGS_LOGIN=(
     sddm
     qt6-multimedia qt6-multimedia-ffmpeg
+)
+
+# Stream Deck: OpenDeck, plus what bin/sencium-deck draws the keys with and
+# what the live keys run on. Only with DECK=1.
+PKGS_DECK=(
+    opendeck librsvg nodejs
 )
 
 # RGB: OpenRGB server + key presses for sencium-rgbd. Only with RGB=1 —
@@ -283,9 +297,10 @@ COPIES=(
     "config/applications/sencium-wallpaper-workshop.desktop|.local/share/applications/sencium-wallpaper-workshop.desktop"
     "config/applications/sencium-theme-switcher.desktop|.local/share/applications/sencium-theme-switcher.desktop"
     "config/applications/sencium-ai-ask.desktop|.local/share/applications/sencium-ai-ask.desktop"
+    "config/applications/sencium-settings.desktop|.local/share/applications/sencium-settings.desktop"
     # Music island + floating lyrics (Quickshell), started with the session.
     "config/autostart/sencium-music.desktop|.config/autostart/sencium-music.desktop"
-    "config/applications/sencium-music-settings.desktop|.local/share/applications/sencium-music-settings.desktop"
+    "config/autostart/sencium-wallpaper-audio.desktop|.config/autostart/sencium-wallpaper-audio.desktop"
     # Helium's own icon fills the whole 256 px, the Tela icons around it in the
     # panel only about 208 — this copy has the same margin. Tela has no Helium
     # icon, so the lookup falls through to hicolor, and ~/.local comes first.
@@ -297,6 +312,13 @@ COPIES=(
 RGB_COPIES=(
     "config/applications/sencium-rgb-magma.desktop|.local/share/applications/sencium-rgb-magma.desktop"
     "config/applications/sencium-rgb-off.desktop|.local/share/applications/sencium-rgb-off.desktop"
+)
+
+# Starts OpenDeck in the background — only deployed with DECK=1.
+DECK_COPIES=(
+    "config/autostart/sencium-deck.desktop|.config/autostart/sencium-deck.desktop"
+    # Lets Quickshell record a screen (bin/sencium-record)
+    "config/applications/sencium-shell.desktop|.local/share/applications/sencium-shell.desktop"
 )
 
 # Bitwarden Desktop ships its own SSH agent. The socket path is fixed, but
@@ -314,7 +336,8 @@ TEMPLATED=(
     ".local/share/applications/sencium-theme-switcher.desktop"
     ".local/share/applications/sencium-ai-ask.desktop"
     ".config/autostart/sencium-music.desktop"
-    ".local/share/applications/sencium-music-settings.desktop"
+    ".config/autostart/sencium-wallpaper-audio.desktop"
+    ".local/share/applications/sencium-settings.desktop"
     ".local/share/applications/sencium-rgb-magma.desktop"
     ".local/share/applications/sencium-rgb-off.desktop"
 )
@@ -325,6 +348,7 @@ THEME_ASSETS=(
     "themes/look-and-feel/quarkssplashdarkerp6|.local/share/plasma/look-and-feel/quarkssplashdarkerp6"
     "themes/look-and-feel/sencium.noir.desktop|.local/share/plasma/look-and-feel/sencium.noir.desktop"
     "themes/plasma/SenciumGlass|.local/share/plasma/desktoptheme/SenciumGlass"
+    "themes/kwin/tabbox/sencium-switcher|.local/share/kwin/tabbox/sencium-switcher"
     "themes/cursors/volantes_light_cursors|.icons/volantes_light_cursors"
 )
 
@@ -634,6 +658,7 @@ install_packages() {
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}")
     (( SKIP_APPS )) || wanted+=("${PKGS_APPS[@]}")
     (( RGB == 1 )) && wanted+=("${PKGS_RGB[@]}")
+    (( DECK == 1 )) && wanted+=("${PKGS_DECK[@]}")
 
     local -a missing=()
     local p
@@ -1287,6 +1312,20 @@ apply_ai_shortcut_live() {
         && ok "AI overlay on $sc"
 }
 
+# The configs above bring the Plasma panel and its keys back. Whoever uses the
+# sencium shell instead gets it switched on again.
+apply_shell() {
+    [[ "$(setting shell)" == yes ]] || return 0
+    if (( DRY_RUN )); then info "dry-run: sencium shell instead of the Plasma panel"; return 0; fi
+    if ! plasmashell_running; then
+        warn "sencium shell: run bin/sencium-shell on from the desktop"
+    elif "$SENCIUM_DIR/bin/sencium-shell" on; then
+        ok "sencium shell"; note "sencium shell on"
+    else
+        warn "sencium shell could not be switched on"
+    fi
+}
+
 # ======================================================================
 # Step 5b — Login screen (SDDM + Sencium Noir)
 # ======================================================================
@@ -1420,6 +1459,60 @@ install_login_screen() {
             err "sddm could not be enabled — restoring ${current_dm:-the old login manager}"
             [[ -n "$current_dm" ]] && sudo systemctl enable "$current_dm" &>/dev/null
         fi
+    fi
+}
+
+# ======================================================================
+# Step 5b'' — Stream Deck (OpenDeck)
+# ======================================================================
+# bin/sencium-deck installs the plugins and writes the pages; everything lives
+# in ~/.config/opendeck, so this needs no root.
+DECK_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opendeck/plugins"
+DECK_PLUGIN="dev.sencium.deck.sdPlugin"
+
+deck_leftovers() {
+    local f
+    for f in "$DECK_DIR/$DECK_PLUGIN" "$HOME/.config/autostart/sencium-deck.desktop"; do
+        [[ -e "$f" ]] && printf '%s\n' "$f"
+    done
+    return 0
+}
+
+# The pages, the other plugins and OpenDeck itself stay: they may hold keys
+# the user set up.
+remove_deck() {
+    local -a left; mapfile -t left < <(deck_leftovers)
+    if (( ${#left[@]} == 0 )); then
+        skip "no Stream Deck setup on this machine"; return
+    fi
+    if (( DRY_RUN )); then
+        info "dry-run: would remove: ${left[*]}"; return
+    fi
+    rm -rf -- "${left[@]}" && ok "Stream Deck setup removed"
+    note "Stream Deck setup removed"
+    info "OpenDeck and its pages stay — if unused: paru -Rns opendeck"
+}
+
+install_deck() {
+    step "Stream Deck (OpenDeck)"
+    if (( DECK == 0 )); then
+        if (( DECK_EXPLICIT )); then
+            remove_deck
+        else
+            skip "Stream Deck disabled — skipped (enable with --streamdeck)"
+        fi
+        return
+    fi
+    if ! command -v opendeck &>/dev/null; then
+        skip "OpenDeck not installed"; return
+    fi
+    if (( DRY_RUN )); then
+        info "dry-run: bin/sencium-deck setup"; return
+    fi
+    if "$SENCIUM_DIR/bin/sencium-deck" setup; then
+        ok "plugins and pages in place"
+    else
+        err "Stream Deck setup incomplete — run bin/sencium-deck setup again"
     fi
 }
 
@@ -2114,13 +2207,15 @@ mode_status() {
     DRY_RUN=1
 
     resolve_rgb
+    resolve_deck
     resolve_panel
     (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+    (( DECK == 1 )) && COPIES+=("${DECK_COPIES[@]}")
 
     step "Machine settings"
     if [[ -f "$SETTINGS_FILE" ]]; then
         local k
-        for k in panel rgb apps ai_shortcut mouse_scroll_factor touchpad_scroll_factor; do
+        for k in panel rgb streamdeck apps ai_shortcut mouse_scroll_factor touchpad_scroll_factor; do
             [[ -n "$(setting "$k")" ]] && ok "$k = $(setting "$k")"
         done
     else
@@ -2130,6 +2225,7 @@ mode_status() {
     step "Packages"
     local -a wanted=("${PKGS_CORE[@]}" "${PKGS_THEME[@]}" "${PKGS_LOGIN[@]}" "${PKGS_APPS[@]}")
     (( RGB == 1 )) && wanted+=("${PKGS_RGB[@]}")
+    (( DECK == 1 )) && wanted+=("${PKGS_DECK[@]}")
     local p entry src dst target tmp dir glob pkg id want
     local -a missing=()
     mapfile -t missing < <(find_missing_packages "${wanted[@]}")
@@ -2311,6 +2407,19 @@ mode_status() {
         done
     fi
 
+    step "Stream Deck"
+    if (( DECK == 0 )); then
+        skip "Stream Deck off on this machine"
+        [[ -n "$(deck_leftovers)" ]] && warn "Stream Deck setup still installed — ./install.sh --no-streamdeck removes it"
+    elif ! command -v opendeck &>/dev/null; then
+        warn "OpenDeck not installed"
+    else
+        for f in "$SENCIUM_DIR/streamdeck/$DECK_PLUGIN"/{manifest.json,plugin.mjs}; do
+            cmp -s "$f" "$DECK_DIR/$DECK_PLUGIN/$(basename "$f")" && ok "$(basename "$f") installed" \
+                || warn "$(basename "$f") missing / differs — run bin/sencium-deck setup"
+        done
+    fi
+
     step "Helium"
     if ! command -v helium-browser &>/dev/null; then
         skip "Helium not installed"
@@ -2370,6 +2479,11 @@ resolve_rgb() {
     [[ "$(setting rgb)" == yes ]] && RGB=1 || RGB=0
 }
 
+resolve_deck() {
+    (( DECK != -1 )) && return
+    [[ "$(setting streamdeck)" == yes ]] && DECK=1 || DECK=0
+}
+
 # Status mode never asks: without a remembered choice it compares against the
 # repo panel as-is (the auto-hiding one).
 resolve_panel() {
@@ -2381,7 +2495,7 @@ resolve_panel() {
 collect_answers() {
     step "Setup options"
 
-    (( RECONFIGURE )) && unset 'SETTINGS[panel]' 'SETTINGS[rgb]' 'SETTINGS[apps]'
+    (( RECONFIGURE )) && unset 'SETTINGS[panel]' 'SETTINGS[rgb]' 'SETTINGS[streamdeck]' 'SETTINGS[apps]'
 
     if (( SKIP_PACKAGES )); then
         SYS_UPDATE=0
@@ -2423,6 +2537,21 @@ collect_answers() {
     fi
     (( RGB == 1 )) && save_setting rgb yes || save_setting rgb no
     (( RGB == 1 )) && COPIES+=("${RGB_COPIES[@]}")
+
+    if (( DECK == -1 )); then
+        case "$(setting streamdeck)" in
+            yes) DECK=1 ;;
+            no)  DECK=0 ;;
+            *)   if ask "Set up a Stream Deck (OpenDeck + sencium pages)?" n; then
+                     DECK=1
+                 else
+                     DECK=0
+                 fi
+                 DECK_EXPLICIT=1 ;;
+        esac
+    fi
+    (( DECK == 1 )) && save_setting streamdeck yes || save_setting streamdeck no
+    (( DECK == 1 )) && COPIES+=("${DECK_COPIES[@]}")
 
     if [[ -z "$PANEL_MODE" ]]; then
         PANEL_MODE="$(setting panel)"
@@ -2515,9 +2644,11 @@ mode_setup() {
         # the login screen is left out then, RGB asks for the password itself.
         (( SKIP_PACKAGES )) || install_login_screen
         install_rgb
+        install_deck
         apply_wallpaper
         setup_ssh_agent
         setup_helium_profile
+        apply_shell
     fi
     finish
 }
@@ -2532,7 +2663,7 @@ sencium — install / update
 
 All prompts are asked once up front and can be pre-answered with flags:
 
-  -y, --yes                   Take all defaults without prompting (RGB: off, reboot: off)
+  -y, --yes                   Take all defaults without prompting (RGB, Stream Deck: off, reboot: off)
       --update-widgets        Pull widget sources from upstream first
       --no-update-widgets     Use the repo state (default)
       --sys-update            Run 'paru -Syu' first (default)
@@ -2546,10 +2677,13 @@ All prompts are asked once up front and can be pre-answered with flags:
       --no-reboot             Don't reboot, without asking
       --rgb                   Set up OpenRGB + the effects
       --no-rgb                No RGB (default); removes an existing RGB setup
+      --streamdeck            Set up OpenDeck + the Stream Deck pages
+      --no-streamdeck         No Stream Deck (default); removes the autostart and
+                              the sencium plugin again
       --panel normal|oled     Taskbar always visible, or auto-hiding (OLED)
       --reconfigure           Ask the remembered machine settings again
 
-Machine settings (taskbar, RGB, apps, AI key) are asked once and remembered
+Machine settings (taskbar, RGB, Stream Deck, apps, AI key) are asked once and remembered
 in $SETTINGS_FILE — flags update them.
 
 More options:
@@ -2590,6 +2724,8 @@ while (( $# )); do
         --no-reboot)          DO_REBOOT=0 ;;
         --rgb)                RGB=1; RGB_EXPLICIT=1 ;;
         --no-rgb)             RGB=0; RGB_EXPLICIT=1 ;;
+        --streamdeck)         DECK=1; DECK_EXPLICIT=1 ;;
+        --no-streamdeck)      DECK=0; DECK_EXPLICIT=1 ;;
         --panel)              PANEL_MODE="${2:-}"; shift ;;
         --panel=*)            PANEL_MODE="${1#--panel=}" ;;
         --reconfigure)        RECONFIGURE=1 ;;

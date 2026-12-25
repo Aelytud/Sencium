@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""System updates for the sencium shell: one password, then no more questions.
+
+  sencium-update check   look for updates and store the list
+  sencium-update run     read the password from stdin, then update everything
+                         (exit 2: wrong password, 3: already running)
+
+`run` answers its caller as soon as the password is accepted and carries on in
+the background, so the shell may restart meanwhile. Progress is published to
+$XDG_RUNTIME_DIR/sencium-update.json, the full output to
+~/.local/state/sencium/update.log.
+
+Steps: repo packages, AUR packages, orphans, old package cache. pacman runs
+with --noconfirm, which takes the *default* answer: on a package conflict that
+means it stops, and the update ends with an error instead of removing things.
+"""
+import fcntl
+import json
+import os
+import pty
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+STATE = RUNTIME / "sencium-update.json"
+LOCK = RUNTIME / "sencium-update.lock"
+LOG = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "sencium/update.log"
+ENV = {**os.environ, "LC_ALL": "C"}
+# Packages that only take full effect after a restart
+RESTART = re.compile(r"^(linux(-(cachyos|zen|lts|hardened|rt)\S*)?|systemd|glibc|nvidia\S*|(amd|intel)-ucode)$")
+
+
+def load():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {"phase": "idle", "packages": []}
+
+
+def save(state):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(STATE)
+
+
+def output(*cmd, **kw):
+    return subprocess.run(cmd, env=kw.pop("env", ENV), text=True, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+
+
+def lock():
+    handle = open(LOCK, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(3)
+    return handle
+
+
+# --- check -------------------------------------------------------------------
+def find_updates():
+    db = RUNTIME / "sencium-checkupdates"
+    env = {**ENV, "CHECKUPDATES_DB": str(db)}
+    result = output("checkupdates", "--nocolor", env=env)
+    if result.returncode not in (0, 2):
+        return None
+    packages = []
+    for line in result.stdout.splitlines():
+        match = re.match(r"(\S+) (\S+) -> (\S+)", line)
+        if match:
+            name, old, new = match.groups()
+            packages.append({"name": name, "old": old, "new": new, "size": 0, "source": "", "status": ""})
+    if packages:
+        # Size and repository from the freshly synced copy of the database
+        info = output("pacman", "-Sup", "--noconfirm", "--dbpath", str(db), "--print-format", "%r|%n|%s")
+        details = {p[1]: p for p in (row.split("|") for row in info.stdout.splitlines()) if len(p) == 3}
+        for package in packages:
+            if package["name"] in details:
+                package["source"], _, size = details[package["name"]]
+                package["size"] = int(size) if size.isdigit() else 0
+    if shutil.which("paru"):
+        for line in output("paru", "-Qua", "--color", "never").stdout.splitlines():
+            match = re.match(r"(\S+) (\S+) -> (\S+)$", line.strip())
+            if match:
+                name, old, new = match.groups()
+                packages.append({"name": name, "old": old, "new": new, "size": 0, "source": "AUR", "status": ""})
+    # What needs a restart first, then by name
+    packages.sort(key=lambda p: (not RESTART.match(p["name"]), p["name"]))
+    return packages
+
+
+def check():
+    guard = lock()
+    packages = find_updates()
+    state = load()
+    if packages is None:
+        state["offline"] = True
+        save(state)
+        sys.exit(1)
+    save({"phase": "idle", "checked": int(time.time()), "packages": packages, "offline": False,
+          "restart": any(RESTART.match(p["name"]) for p in packages)})
+    guard.close()
+
+
+# --- run ---------------------------------------------------------------------
+class Update:
+    def __init__(self):
+        old = load()
+        self.state = {"phase": "running", "step": "Starting", "percent": 0, "removed": [], "pacnew": [],
+                      "error": "", "restart": False, "log": [],
+                      "packages": [{**p, "status": ""} for p in old.get("packages", [])]}
+        self.index = {p["name"]: p for p in self.state["packages"]}
+        self.current = None
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        self.log = LOG.open("w")
+
+    def publish(self, **changes):
+        self.state.update(changes)
+        weight = {"": 0, "downloading": 0.25, "installing": 0.6, "done": 1}
+        if self.state["phase"] == "running" and self.index:
+            done = sum(weight[p["status"]] for p in self.state["packages"])
+            self.state["percent"] = min(99, round(100 * done / len(self.index)))
+        save(self.state)
+
+    def note(self, line):
+        self.log.write(line + "\n")
+        self.log.flush()
+        self.state["log"] = (self.state["log"] + [line])[-12:]
+
+    def mark(self, name, status):
+        package = self.index.get(name)
+        if package is None:
+            if status != "installing":
+                return
+            # A new dependency or a replacement that was not in the list
+            package = self.index[name] = {"name": name, "old": "", "new": "", "size": 0, "source": "new", "status": ""}
+            self.state["packages"].append(package)
+        package["status"] = status
+
+    def finish_current(self):
+        if self.current:
+            self.mark(self.current, "done")
+            self.current = None
+
+    def line(self, line):
+        self.note(line)
+        download = re.match(r"\s*(\S+)-[^-\s]+-[^-\s]+-[^-\s]+ downloading", line)
+        change = re.match(r"(?:upgrading|installing|reinstalling|downgrading) (\S+?)\.\.\.", line)
+        if download:
+            self.mark(download[1], "downloading")
+            self.publish(step="Downloading")
+        elif change:
+            self.finish_current()
+            self.current = change[1]
+            self.mark(self.current, "installing")
+            self.publish(step=f"Installing {self.current}")
+        elif line.startswith(":: Running post-transaction hooks"):
+            self.finish_current()
+            self.publish(step="Finishing up")
+        elif line.startswith("==> Making package:"):
+            self.publish(step=f"Building {line.split()[3]}")
+
+    def command(self, *cmd):
+        self.note("$ " + " ".join(cmd))
+        with subprocess.Popen(cmd, env=ENV, text=True, errors="replace", bufsize=1, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            for line in process.stdout:
+                self.line(line.rstrip())
+        if process.returncode == 0:
+            self.finish_current()
+        return process.returncode
+
+    def fail(self, message):
+        reason = next((l for l in reversed(self.state["log"]) if l.startswith("error:")), "")
+        self.publish(phase="error", error=f"{message} {reason[6:].strip()}".strip())
+
+    def run(self):
+        self.publish(step="Downloading")
+        if self.command("sudo", "-n", "pacman", "-Syu", "--noconfirm"):
+            return self.fail("pacman stopped.")
+        for package in self.state["packages"]:
+            if package["source"] != "AUR":
+                package["status"] = "done"
+
+        aur_failed = False
+        if any(p["source"] == "AUR" for p in self.state["packages"]):
+            self.publish(step="AUR packages")
+            aur_failed = self.command("paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags", "-n") != 0
+
+        self.publish(step="Cleaning up")
+        orphans = output("pacman", "-Qtdq").stdout.split()
+        if orphans and self.command("sudo", "-n", "pacman", "-Rns", "--noconfirm", *orphans) == 0:
+            self.state["removed"] = orphans
+        if shutil.which("paccache"):
+            self.command("sudo", "-n", "paccache", "-rk3")
+            self.command("sudo", "-n", "paccache", "-ruk0")
+        self.state["pacnew"] = output("pacdiff", "-o").stdout.split() if shutil.which("pacdiff") else []
+
+        changed = [p["name"] for p in self.state["packages"] if p["status"] == "done"]
+        self.state["restart"] = any(RESTART.match(n) for n in changed) \
+            or not Path(f"/usr/lib/modules/{os.uname().release}").is_dir()
+        if aur_failed:
+            return self.fail("Repo packages are up to date, but an AUR package failed.")
+        self.publish(phase="done", step="", percent=100, finished=int(time.time()))
+
+
+def worker(password, answer):
+    # Own terminal session: sudo remembers the password per terminal, so every
+    # later call here, paru's included, finds it already entered.
+    check = subprocess.run(["sudo", "-S", "-v", "-p", ""], input=password + "\n", text=True, env=ENV,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    del password
+    os.write(answer, b"ok" if check.returncode == 0 else b"no")
+    os.close(answer)
+    if check.returncode:
+        return
+    stop = threading.Event()
+
+    def keep_alive():
+        while not stop.wait(50):
+            subprocess.run(["sudo", "-n", "-v"], stdin=subprocess.DEVNULL, capture_output=True)
+
+    threading.Thread(target=keep_alive, daemon=True).start()
+    inhibitor = None
+    if shutil.which("systemd-inhibit"):
+        inhibitor = subprocess.Popen(["systemd-inhibit", "--what=shutdown:sleep", "--who=Sencium",
+                                      "--why=Installing updates", "sleep", "infinity"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    update = Update()
+    try:
+        update.run()
+    except Exception as error:  # the shell must never be left waiting
+        update.note(repr(error))
+        update.fail("The updater crashed.")
+    finally:
+        stop.set()
+        if inhibitor:
+            inhibitor.terminate()
+        subprocess.run(["sudo", "-k"], stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def run():
+    guard = lock()
+    password = sys.stdin.readline().rstrip("\n")
+    answer, tell = os.pipe()
+    if os.fork():
+        os.close(tell)
+        accepted = os.read(answer, 2) == b"ok"
+        sys.exit(0 if accepted else 2)
+    os.close(answer)
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            worker(password, tell)
+        finally:
+            os._exit(0)
+    os.close(tell)
+    del password
+    try:
+        while os.read(master, 4096):
+            pass
+    except OSError:  # the terminal closes together with the worker
+        pass
+    os.waitpid(pid, 0)
+    state = load()
+    if state["phase"] == "running":
+        save({**state, "phase": "error", "error": "The updater ended unexpectedly."})
+    guard.close()
+
+
+if __name__ == "__main__":
+    commands = {"check": check, "run": run}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit(__doc__)
+    commands[sys.argv[1]]()

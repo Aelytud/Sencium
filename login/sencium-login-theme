@@ -70,7 +70,7 @@ case "$cmd" in
 
         if [[ "$theme" == "sencium" && -n "$style" ]]; then
             case "$style" in
-                silent|winter|noir|split) ;;
+                winter|split) ;;
                 *) die "unsupported sencium style: $style" ;;
             esac
             conf="$sddm_themes/sencium/theme.conf.user"

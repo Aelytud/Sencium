@@ -1,10 +1,8 @@
 // Sencium — SDDM Qt6 Login Theme (1:1 Mirror of LockScreenUi.qml)
 //
-// Supports 4 switchable lock/login layouts via theme.conf / theme.conf.user:
-//   * silent  — SilentSDDM 1.5.1 inspired (avatar ring, frosted pill + submit button)
-//   * winter  — qylock Winter inspired (huge thin clock, wide centered underline input)
-//   * noir    — Sencium OLED architectural glass card
-//   * split   — Side-by-side clock & frosted login column
+// Two layouts via theme.conf / theme.conf.user:
+//   * winter  — huge thin clock, wide centered underline input
+//   * split   — side-by-side clock & frosted login column
 //
 // Fully scaled via responsive `s` so inputs, typography, and controls remain
 // generous and crisp across 1080p, 1440p, 4K, HiDPI, and laptop screens.
@@ -28,15 +26,10 @@ Item {
     readonly property bool startLocked: (config && config.startOnLockScreen !== undefined)
                                         ? (String(config.startOnLockScreen) !== "false")
                                         : true
-    readonly property string rawStyle: (config && config.style) ? String(config.style).trim().toLowerCase() : "silent"
-    readonly property string activeStyle: (rawStyle === "winter" || rawStyle === "noir" || rawStyle === "split")
-                                          ? rawStyle
-                                          : "silent"
+    readonly property string rawStyle: (config && config.style) ? String(config.style).trim().toLowerCase() : "winter"
 
-    readonly property bool isSilent: activeStyle === "silent"
-    readonly property bool isWinter: activeStyle === "winter"
-    readonly property bool isNoir:   activeStyle === "noir"
-    readonly property bool isSplit:  activeStyle === "split"
+    readonly property bool isWinter: !isSplit
+    readonly property bool isSplit: rawStyle === "split"
     readonly property bool splitActive: isSplit && uiVisible && width >= 1000
 
     // Generous responsive scale across laptops, 1080p, 1440p, 4K & ultrawide
@@ -460,7 +453,6 @@ Item {
                 if (root.splitActive) return Math.round((parent.height - height) * 0.46)
                 if (!root.uiVisible) return Math.round(parent.height * (root.isWinter ? 0.22 : 0.25))
                 if (root.isWinter) return Math.round(parent.height * 0.09)
-                if (root.isNoir) return Math.round(parent.height * 0.10)
                 return Math.round(parent.height * 0.08)
             }
             scale: (root.uiVisible && !root.splitActive) ? (root.isWinter ? 0.88 : 0.72) : 1.0
@@ -477,8 +469,8 @@ Item {
                 anchors.horizontalCenter: root.splitActive ? undefined : parent.horizontalCenter
                 width: clockRow.implicitWidth
                 height: clockRow.implicitHeight
-                readonly property int clockPx: Math.round((root.isWinter ? 184 : (root.isSilent ? 166 : (root.isSplit ? 164 : 148))) * root.s)
-                readonly property int clockWeight: root.isWinter ? Font.Light : (root.isSilent ? Font.DemiBold : Font.Medium)
+                readonly property int clockPx: Math.round((root.isWinter ? 184 : 164) * root.s)
+                readonly property int clockWeight: root.isWinter ? Font.Light : Font.Medium
                 readonly property real clockTracking: (root.isWinter ? -2 : -4) * root.s
 
                 // Soft shadow for readability on bright wallpapers
@@ -556,7 +548,7 @@ Item {
             }
         }
 
-        // SilentSDDM-style subtle bottom hint when locked/idle
+        // subtle bottom hint when locked/idle
         Text {
             id: idleHint
             anchors.horizontalCenter: parent.horizontalCenter
@@ -579,13 +571,13 @@ Item {
             }
         }
 
-        // --- 4. Login Container (SilentSDDM / Winter / Noir / Split) -------
+        // --- 4. Login Container (Winter / Split) -------
         Item {
             id: loginWrap
-            readonly property bool showCardChrome: root.isNoir || root.splitActive
+            readonly property bool showCardChrome: root.splitActive
             readonly property int padH: showCardChrome ? Math.round(34 * root.s) : 0
             readonly property int padV: showCardChrome ? Math.round(32 * root.s) : 0
-            readonly property int innerW: Math.round((root.isWinter ? 468 : (root.isNoir ? 424 : 454)) * root.s)
+            readonly property int innerW: Math.round((root.isWinter ? 408 : 400) * root.s)
 
             width: innerW + padH * 2
             height: loginStack.implicitHeight + padV * 2
@@ -597,7 +589,6 @@ Item {
                 const offset = root.uiVisible ? 0 : Math.round(28 * root.s)
                 if (root.splitActive) return Math.round((parent.height - height) * 0.48) + offset
                 if (root.isWinter) return Math.round(parent.height * 0.51) + offset
-                if (root.isNoir) return Math.round(parent.height * 0.42) + offset
                 return Math.round(parent.height * 0.36) + offset
             }
 
@@ -609,7 +600,7 @@ Item {
             Behavior on y { NumberAnimation { duration: 460; easing.type: Easing.OutExpo } }
             Behavior on scale { NumberAnimation { duration: 440; easing.type: Easing.OutExpo } }
 
-            // Frosted card chrome for Noir & Split layouts
+            // Frosted card chrome for the Split layout
             Rectangle {
                 anchors.fill: parent
                 visible: loginWrap.showCardChrome
@@ -625,12 +616,12 @@ Item {
                 width: loginWrap.innerW
                 spacing: Math.round((root.isWinter ? 22 : 16) * root.s)
 
-                // Circular Avatar Ring (SilentSDDM / Noir / Split)
+                // Circular Avatar Ring (Split)
                 Rectangle {
                     id: avatarBadge
                     visible: !root.isWinter
                     anchors.horizontalCenter: parent.horizontalCenter
-                    readonly property int sz: Math.round((root.isNoir ? 74 : (root.isSplit ? 96 : 114)) * root.s)
+                    readonly property int sz: Math.round(96 * root.s)
                     width: sz
                     height: sz
                     radius: sz * 0.5
@@ -691,7 +682,7 @@ Item {
                         text: root.isWinter ? root.curDisplayName.toUpperCase() : root.curDisplayName
                         color: (nameMA.containsMouse && root.userCount > 1) ? root.cAccent : root.cFg
                         font.family: root.fontSans
-                        font.pixelSize: Math.round((root.isWinter ? 23 : (root.isNoir ? 22 : 26)) * root.s)
+                        font.pixelSize: Math.round((root.isWinter ? 23 : 26) * root.s)
                         font.weight: root.isWinter ? Font.Bold : Font.DemiBold
                         font.letterSpacing: (root.isWinter ? 4.0 : 0.2) * root.s
 
@@ -752,8 +743,8 @@ Item {
                     visible: root.userCount === 0
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width
-                    height: Math.round(54 * root.s)
-                    radius: Math.round((root.isWinter ? 8 : 14) * root.s)
+                    height: Math.round(48 * root.s)
+                    radius: Math.round((root.isWinter ? 8 : 12) * root.s)
                     color: root.cSurface
                     border.width: 1.5
                     border.color: manualUser.activeFocus ? root.cBorderFocus : root.cBorder
@@ -791,7 +782,7 @@ Item {
                 Item {
                     id: pwRowWrap
                     width: parent.width
-                    height: Math.round((root.isWinter ? 66 : (root.isNoir ? 56 : 60)) * root.s)
+                    height: Math.round((root.isWinter ? 54 : 50) * root.s)
 
                     SequentialAnimation {
                         id: shakeAnim
@@ -815,7 +806,7 @@ Item {
                             id: pwBox
                             width: parent.width - (root.isWinter ? 0 : (pwRow.submitW + pwRow.spacing))
                             height: parent.height
-                            radius: Math.round((root.isWinter ? 8 : (root.isNoir ? 10 : 15)) * root.s)
+                            radius: Math.round((root.isWinter ? 8 : 12) * root.s)
                             color: root.cSurface
                             border.width: root.isWinter ? 0 : 1.5
                             border.color: root.statusError
@@ -854,15 +845,16 @@ Item {
                                 }
                             }
 
-                            // Crisp pure-QML vector lock icon (SilentSDDM / Noir / Split)
+                            // Crisp pure-QML vector lock icon (Split)
                             Item {
                                 id: lockIcon
                                 visible: !root.isWinter
                                 anchors.left: parent.left
-                                anchors.leftMargin: Math.round(18 * root.s)
+                                anchors.leftMargin: Math.round(15 * root.s)
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: Math.round(20 * root.s)
+                                width: Math.round(18 * root.s)
                                 height: Math.round(22 * root.s)
+                                scale: 0.86
                                 opacity: pwInput.activeFocus ? 0.9 : 0.55
                                 Behavior on opacity { NumberAnimation { duration: 160 } }
 
@@ -904,21 +896,21 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.horizontalCenter: root.isWinter ? parent.horizontalCenter : undefined
                                 anchors.left: root.isWinter ? undefined : lockIcon.right
-                                anchors.leftMargin: root.isWinter ? 0 : Math.round(14 * root.s)
+                                anchors.leftMargin: root.isWinter ? 0 : Math.round(12 * root.s)
                                 text: root.isWinter ? "PASSWORD" : "Password"
                                 color: root.cDim
                                 opacity: pwInput.text.length === 0 ? 0.85 : 0.0
                                 font.family: root.fontSans
-                                font.pixelSize: Math.round((root.isWinter ? 15 : 16) * root.s)
-                                font.italic: root.isSilent || root.isSplit
-                                font.letterSpacing: (root.isWinter ? 7 : 0.3) * root.s
+                                font.pixelSize: Math.round((root.isWinter ? 14 : 15) * root.s)
+                                font.italic: root.isSplit
+                                font.letterSpacing: (root.isWinter ? 6 : 0.3) * root.s
                             }
 
                             TextInput {
                                 id: pwInput
                                 anchors.fill: parent
-                                anchors.leftMargin: root.isWinter ? Math.round(44 * root.s) : Math.round(52 * root.s)
-                                anchors.rightMargin: root.isWinter ? Math.round(44 * root.s) : Math.round(18 * root.s)
+                                anchors.leftMargin: root.isWinter ? Math.round(44 * root.s) : lockIcon.x + lockIcon.width + Math.round(12 * root.s)
+                                anchors.rightMargin: root.isWinter ? Math.round(44 * root.s) : Math.round(15 * root.s)
                                 horizontalAlignment: root.isWinter ? TextInput.AlignHCenter : TextInput.AlignLeft
                                 verticalAlignment: Text.AlignVCenter
                                 echoMode: TextInput.Password
@@ -927,9 +919,10 @@ Item {
                                 selectionColor: "#48ffffff"
                                 selectedTextColor: "#ffffff"
                                 cursorVisible: root.uiVisible && activeFocus && !root.authenticating
+                                               && (!root.isWinter || text.length > 0)
                                 font.family: root.fontSans
-                                font.pixelSize: Math.round((root.isWinter ? 34 : 20) * root.s)
-                                font.letterSpacing: (root.isWinter ? 10 : 4) * root.s
+                                font.pixelSize: Math.round((root.isWinter ? 28 : 17) * root.s)
+                                font.letterSpacing: (root.isWinter ? 8 : 3) * root.s
                                 enabled: !root.authenticating
                                 clip: true
 
@@ -985,7 +978,7 @@ Item {
                                 text: "→"
                                 color: winterGoMA.containsMouse ? "#ffffff" : root.cAccent
                                 font.family: root.fontSans
-                                font.pixelSize: Math.round(22 * root.s)
+                                font.pixelSize: Math.round(19 * root.s)
                                 MouseArea {
                                     id: winterGoMA
                                     anchors.fill: parent
@@ -997,13 +990,13 @@ Item {
                             }
                         }
 
-                        // Dedicated SilentSDDM-style Submit Button (Silent / Noir / Split)
+                        // Dedicated Submit Button (Split)
                         Rectangle {
                             id: submitBtn
                             visible: !root.isWinter
                             width: pwRow.submitW
                             height: parent.height
-                            radius: Math.round((root.isNoir ? 10 : 15) * root.s)
+                            radius: Math.round(12 * root.s)
                             color: submitMA.containsMouse ? "#f5f5f8" : (pwInput.text.length > 0 ? "#2effffff" : root.cSurface)
                             border.width: 1.5
                             border.color: submitMA.containsMouse ? "#ffffff" : (pwInput.text.length > 0 ? "#66ffffff" : root.cBorder)
@@ -1015,7 +1008,7 @@ Item {
                                 text: root.authenticating ? "···" : "→"
                                 color: submitMA.containsMouse ? "#0c0d13" : root.cFg
                                 font.family: root.fontSans
-                                font.pixelSize: Math.round(23 * root.s)
+                                font.pixelSize: Math.round(20 * root.s)
                                 font.weight: Font.Medium
                                 Behavior on color { ColorAnimation { duration: 140 } }
                             }

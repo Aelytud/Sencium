@@ -1,13 +1,14 @@
 // sencium: theme switcher (Meta+Shift+T)
 //
-// Three focused tabs on the slanted ribbon:
+// Four focused tabs on one ribbon:
 //   1. Lock:   switches SDDM (after boot) and KDE Lock Screen together
 //   2. Global: switches full desktop themes (Sencium & KDE global themes)
 //   3. Cursor: switches Xcursor themes, with a Default option that always
 //               follows the active Global theme's cursor
+//   4. Switcher: picks the wallpaper switcher's design (slanted or fan)
 //
 // Keys:  ←/→ / A/D  move     ↑/↓ / W/S  ribbon ↔ tab bar     Enter / E  apply
-//        1 / 2 / 3  tabs     /          search               Esc / Q    close
+//        1-4        tabs     /          search               Esc / Q    close
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,6 +17,7 @@ import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.Widgets
 import "common"
 
 ShellRoot {
@@ -31,17 +33,18 @@ ShellRoot {
     readonly property var tabs: [
         { key: "lock",    label: "Lock" },
         { key: "global",  label: "Global" },
-        { key: "cursors", label: "Cursor" }
+        { key: "cursors", label: "Cursor" },
+        { key: "switchers", label: "Switcher" }
     ]
 
     // --- State -------------------------------------------------------------
-    property var payload: ({ current: {}, locks: [], globals: [], cursors: [] })
+    property var payload: ({ current: {}, locks: [], globals: [], cursors: [], switchers: [] })
     property string activeTab: "lock"
     property string searchQuery: ""
     property bool searchFocused: false
     property int selectedIndex: 0
     property string focusZone: "banner"   // "banner" | "bottom"
-    property int barFocusIdx: 0           // 0..2 instant tabs
+    property int barFocusIdx: 0           // instant tabs
     property bool closing: false
     property bool initialized: false
     property real openProgress: 0.0
@@ -55,6 +58,7 @@ ShellRoot {
         if (activeTab === "lock")    return payload.locks || []
         if (activeTab === "global")  return payload.globals || []
         if (activeTab === "cursors") return payload.cursors || []
+        if (activeTab === "switchers") return payload.switchers || []
         return []
     }
     readonly property var shown: {
@@ -83,6 +87,7 @@ ShellRoot {
         if (!item) return false
         if (activeTab === "lock") return item.id === currentState.lockTheme
         if (activeTab === "global") return item.id === currentState.globalTheme
+        if (activeTab === "switchers") return item.id === currentState.wallpaperSwitcher
         if (activeTab === "cursors") {
             if (item.isDefault || item.id === "default") {
                 return (currentState.cursorMode || "default") === "default"
@@ -189,6 +194,10 @@ ShellRoot {
                 next.cursorTheme = item.id
                 appliedToast = "Cursor → " + item.name
             }
+        } else if (activeTab === "switchers") {
+            applier.command = [backend, "set", "switcher", item.id]
+            next.wallpaperSwitcher = item.id
+            appliedToast = "Wallpaper switcher → " + item.name
         }
 
         payload = Object.assign({}, payload, { current: next, cursors: nextCursors })
@@ -274,8 +283,6 @@ ShellRoot {
             readonly property int bannerH: Math.max(380, Math.min(540, Math.round(height * 0.54)))
             readonly property int padV: 18
             readonly property int sliceH: bannerH - padV * 2
-            readonly property real skew: 0.24
-            readonly property int slant: Math.round(sliceH * skew)
             readonly property int baseW: 126
             readonly property int expandedW: Math.max(520, Math.min(680, Math.round(sliceH * 1.42)))
             readonly property int sliceGap: 12
@@ -300,7 +307,7 @@ ShellRoot {
             }
 
             function sliceXFor(i) {
-                const cLeft = banner.width * 0.5 - (expandedW + slant) * 0.5
+                const cLeft = banner.width * 0.5 - expandedW * 0.5
                 const xU = cLeft - frac * scrollUnit
                 if (i < floorIdx) return xU - (floorIdx - i) * scrollUnit
                 if (i === floorIdx) return xU
@@ -336,12 +343,7 @@ ShellRoot {
                 height: stage.bannerH
                 clip: false
                 opacity: root.openProgress
-                transform: Scale {
-                    origin.x: banner.width * 0.5
-                    origin.y: banner.height * 0.5
-                    xScale: 1.0
-                    yScale: 0.88 + 0.12 * root.openProgress
-                }
+                transform: Translate { y: (root.openProgress - 1) * 60 }
 
                 Flickable {
                     id: scrollTrack
@@ -360,7 +362,7 @@ ShellRoot {
                     }
                 }
 
-                // Fixed pool of slanted parallelogram slices
+                // Fixed pool of slices
                 Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -391,55 +393,30 @@ ShellRoot {
                             readonly property real insetY: (1.0 - weight) * stage.sideInset - (hovered && !isCenter ? 5 : 0)
                             readonly property real cardW: valid ? stage.sliceWidthFor(itemIdx) : stage.baseW
                             readonly property real cardH: Math.max(120, stage.sliceH - Math.max(0, insetY) * 2)
-                            readonly property real localSlant: cardH * stage.skew
                             readonly property real screenX: valid ? stage.sliceXFor(itemIdx) : -2000
-                            readonly property bool onScreen: valid && (screenX + cardW + localSlant > -40) && (screenX < banner.width + 40)
+                            readonly property bool onScreen: valid && (screenX + cardW > -40) && (screenX < banner.width + 40)
 
                             visible: onScreen
                             x: screenX
                             y: Math.max(0, insetY)
-                            width: cardW + localSlant
+                            width: cardW
                             height: cardH
                             z: isCenter ? 15 : (hovered ? 8 : 2)
 
-                            // Parallelogram clip
-                            Item {
-                                width: slot.cardW
-                                height: slot.cardH
-                                clip: true
-
-                                transform: Matrix4x4 {
-                                    matrix: Qt.matrix4x4(
-                                        1, -stage.skew, 0, slot.localSlant,
-                                        0,  1,          0, 0,
-                                        0,  0,          1, 0,
-                                        0,  0,          0, 1
-                                    )
-                                }
-
-                                Item {
-                                    x: 0; y: 0
-                                    width: slot.cardW + slot.localSlant
-                                    height: slot.cardH
-
-                                    transform: Matrix4x4 {
-                                        matrix: Qt.matrix4x4(
-                                            1, stage.skew, 0, -slot.localSlant,
-                                            0, 1,          0, 0,
-                                            0, 0,          1, 0,
-                                            0, 0,          0, 1
-                                        )
-                                    }
+                            ClippingRectangle {
+                                anchors.fill: parent
+                                radius: Look.radius(14)
+                                color: "transparent"
 
                                     Item {
-                                        width: stage.expandedW + stage.slant
+                                        width: stage.expandedW
                                         height: stage.sliceH
                                         anchors.centerIn: parent
 
                                         Rectangle { anchors.fill: parent; color: slot.cBg }
 
                                         // Backdrop preview image (Lock wallpaper / Global wallpaper or KDE preview)
-                                        Image {
+                                        FadeImage {
                                             readonly property string bgSrc: {
                                                 if (!slot.item) return ""
                                                 if (root.activeTab === "lock" && slot.item.preview) return "file://" + slot.item.preview
@@ -453,7 +430,7 @@ ShellRoot {
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
-                                            opacity: root.activeTab === "lock" ? (0.38 + 0.16 * slot.weight) : (0.30 + 0.14 * slot.weight)
+                                            strength: root.activeTab === "lock" ? (0.38 + 0.16 * slot.weight) : (0.30 + 0.14 * slot.weight)
                                         }
 
                                         // Palette-tinted readability veil
@@ -487,9 +464,8 @@ ShellRoot {
                                                 clip: true
 
                                                 readonly property string st: slot.item && slot.item.style ? slot.item.style : ""
-                                                readonly property bool isExt: slot.item && slot.item.kind === "sddm"
 
-                                                Image {
+                                                FadeImage {
                                                     visible: Boolean(slot.item && slot.item.preview)
                                                     anchors.fill: parent
                                                     source: (slot.item && slot.item.preview) ? ("file://" + slot.item.preview) : ""
@@ -497,48 +473,14 @@ ShellRoot {
                                                     fillMode: Image.PreserveAspectCrop
                                                     asynchronous: true
                                                     cache: true
-                                                    opacity: lockFrame.isExt ? 0.92 : 0.62
+                                                    strength: 0.62
                                                 }
 
                                                 Rectangle {
-                                                    visible: !lockFrame.isExt
                                                     anchors.fill: parent
                                                     gradient: Gradient {
                                                         GradientStop { position: 0.0; color: "#2a06070c" }
                                                         GradientStop { position: 1.0; color: "#a805070c" }
-                                                    }
-                                                }
-
-                                                // Mockup: Sencium Silent (SilentSDDM)
-                                                Column {
-                                                    visible: lockFrame.st === "silent"
-                                                    anchors.centerIn: parent
-                                                    spacing: 7
-                                                    Text {
-                                                        anchors.horizontalCenter: parent.horizontalCenter
-                                                        text: "09:42"
-                                                        color: "#ffffff"
-                                                        font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.DemiBold
-                                                    }
-                                                    Rectangle {
-                                                        anchors.horizontalCenter: parent.horizontalCenter
-                                                        width: 30; height: 30; radius: 15
-                                                        color: "#2cffffff"; border.width: 1; border.color: "#77ffffff"
-                                                        Text { anchors.centerIn: parent; text: "E"; color: "#ffffff"; font.pixelSize: 12; font.weight: Font.Medium }
-                                                    }
-                                                    Row {
-                                                        anchors.horizontalCenter: parent.horizontalCenter
-                                                        spacing: 5
-                                                        Rectangle {
-                                                            width: 120; height: 22; radius: 6
-                                                            color: "#cc11131a"; border.width: 1; border.color: "#66ffffff"
-                                                            Text { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "● ● ● ● ●"; color: "#f5f5f8"; font.pixelSize: 7 }
-                                                        }
-                                                        Rectangle {
-                                                            width: 22; height: 22; radius: 6
-                                                            color: "#f5f5f8"
-                                                            Text { anchors.centerIn: parent; text: "→"; color: "#0c0d13"; font.pixelSize: 10; font.weight: Font.Bold }
-                                                        }
                                                     }
                                                 }
 
@@ -577,33 +519,6 @@ ShellRoot {
                                                     }
                                                 }
 
-                                                // Mockup: Sencium Noir (OLED Card)
-                                                Column {
-                                                    visible: lockFrame.st === "noir"
-                                                    anchors.centerIn: parent
-                                                    spacing: 10
-                                                    Text {
-                                                        anchors.horizontalCenter: parent.horizontalCenter
-                                                        text: "09:42"
-                                                        color: "#ffffff"
-                                                        font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.Medium
-                                                    }
-                                                    Rectangle {
-                                                        anchors.horizontalCenter: parent.horizontalCenter
-                                                        width: 162; height: 74; radius: 7
-                                                        color: "#dc0c0d13"; border.width: 1; border.color: "#36ffffff"
-                                                        Column {
-                                                            anchors.centerIn: parent; spacing: 7
-                                                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 20; height: 20; radius: 10; color: "#2affffff"; border.width: 1; border.color: "#55ffffff" }
-                                                            Row {
-                                                                spacing: 4
-                                                                Rectangle { width: 104; height: 20; radius: 4; color: "#cc151722"; border.width: 1; border.color: "#44ffffff" }
-                                                                Rectangle { width: 20; height: 20; radius: 4; color: "#2affffff"; Text { anchors.centerIn: parent; text: "→"; color: "#ffffff"; font.pixelSize: 9 } }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
                                                 // Mockup: Sencium Split (Side-by-side)
                                                 Row {
                                                     visible: lockFrame.st === "split"
@@ -629,15 +544,6 @@ ShellRoot {
                                                             }
                                                         }
                                                     }
-                                                }
-
-                                                // External SDDM theme without screenshot fallback
-                                                Text {
-                                                    visible: lockFrame.isExt && !(slot.item && slot.item.preview)
-                                                    anchors.centerIn: parent
-                                                    text: "SDDM"
-                                                    color: "#88ffffff"
-                                                    font.family: root.fontSans; font.pixelSize: 22; font.weight: Font.DemiBold; font.letterSpacing: 4
                                                 }
 
                                                 // Active badge inside frame
@@ -690,7 +596,7 @@ ShellRoot {
                                                 spacing: 18
                                                 Repeater {
                                                     model: slot.item && slot.item.iconSamples ? slot.item.iconSamples : []
-                                                    Image {
+                                                    FadeImage {
                                                         required property var modelData
                                                         width: 46; height: 46
                                                         source: "file://" + modelData
@@ -777,7 +683,7 @@ ShellRoot {
                                                     color: "#e8e8ee"
                                                 }
 
-                                                Image {
+                                                FadeImage {
                                                     anchors.centerIn: parent
                                                     width: 74; height: 74
                                                     source: (slot.item && slot.item.preview) ? ("file://" + slot.item.preview) : ""
@@ -842,13 +748,81 @@ ShellRoot {
                                         }
                                     }
 
+                                    // === 4) SWITCHER TAB: line drawing of each design ===
+                                    Column {
+                                        visible: root.activeTab === "switchers"
+                                        anchors.centerIn: parent
+                                        spacing: 22
+                                        opacity: Math.max(0.25, slot.weight)
+
+                                        Canvas {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: 320
+                                            height: 180
+                                            readonly property string design: slot.item && root.activeTab === "switchers" ? slot.item.id : ""
+                                            onDesignChanged: requestPaint()
+                                            onPaint: {
+                                                const c = getContext("2d")
+                                                c.reset()
+                                                c.fillStyle = "#08080c"
+                                                c.fillRect(0, 0, width, height)
+                                                c.lineWidth = 1
+                                                c.strokeStyle = "#80ffffff"
+                                                const poly = (points, fill) => {
+                                                    c.beginPath()
+                                                    points.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))
+                                                    c.closePath()
+                                                    if (fill) { c.fillStyle = fill; c.fill() }
+                                                    c.stroke()
+                                                }
+                                                if (design === "slanted") {
+                                                    for (const x of [18, 44, 70, 218, 244, 270])
+                                                        poly([[x + 24, 40], [x + 44, 40], [x + 20, 140], [x, 140]], "#14ffffff")
+                                                    poly([[120, 36], [240, 36], [214, 144], [94, 144]], "#e6ffffff")
+                                                } else if (design === "fan") {
+                                                    const px = 34, py = 140
+                                                    const at = deg => [px + 400 * Math.cos(deg * Math.PI / 180), py + 400 * Math.sin(deg * Math.PI / 180)]
+                                                    poly([[px, py], at(-66), at(-31), at(4)], "#e6ffffff")
+                                                    for (const deg of [-98, -112, -126, -146, -168, 38, 54, 70, 86, 104, 124, 146, 168])
+                                                        poly([[px, py], at(deg)], "")
+                                                    c.beginPath()
+                                                    c.arc(px, py, 11, 0, 2 * Math.PI)
+                                                    c.fillStyle = "#08080c"
+                                                    c.fill()
+                                                    c.stroke()
+                                                }
+                                                c.strokeStyle = "#30ffffff"
+                                                c.strokeRect(0.5, 0.5, width - 1, height - 1)
+                                            }
+                                        }
+
+                                        Column {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            spacing: 4
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: slot.item ? slot.item.name + (slot.isApplied ? "  ·  active" : "") : ""
+                                                color: "#fafafa"
+                                                font.family: root.fontSans
+                                                font.pixelSize: 26
+                                                font.weight: Font.DemiBold
+                                            }
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: slot.item ? (slot.item.tagline || "") : ""
+                                                color: "#b0b2c0"
+                                                font.family: root.fontSans
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                    }
+
                                     // Contrast veil on unselected slices
                                     Rectangle {
                                         anchors.fill: parent
                                         color: "#050508"
                                         opacity: Math.max(0, (1.0 - slot.weight) * (slot.hovered ? 0.14 : 0.42))
                                     }
-                                }
 
                                 MouseArea {
                                     id: sliceMA
@@ -870,23 +844,14 @@ ShellRoot {
                                 }
                             }
 
-                            // Parallelogram outline
-                            Shape {
+                            Rectangle {
                                 anchors.fill: parent
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    fillColor: "transparent"
-                                    strokeColor: slot.isCenter
-                                                 ? (root.focusZone === "banner" ? "#ffffff" : "#88ffffff")
-                                                 : (slot.hovered ? "#88ffffff" : "#30ffffff")
-                                    strokeWidth: slot.isCenter ? 2.0 : 1.0
-                                    joinStyle: ShapePath.BevelJoin
-                                    startX: slot.localSlant + 0.5; startY: 0.5
-                                    PathLine { x: slot.cardW + slot.localSlant - 0.5; y: 0.5 }
-                                    PathLine { x: slot.cardW - 0.5; y: slot.cardH - 0.5 }
-                                    PathLine { x: 0.5; y: slot.cardH - 0.5 }
-                                    PathLine { x: slot.localSlant + 0.5; y: 0.5 }
-                                }
+                                radius: Look.radius(14)
+                                color: "transparent"
+                                border.color: slot.isCenter
+                                              ? (root.focusZone === "banner" ? "#ffffff" : "#88ffffff")
+                                              : (slot.hovered ? "#88ffffff" : "#30ffffff")
+                                border.width: slot.isCenter ? 2 : 1
                             }
                         }
                     }
@@ -933,34 +898,23 @@ ShellRoot {
                 }
             }
 
-            // Tab bar (↓ / S): Lock · Global · Cursor
+            // Tab bar (↓ / S): Lock · Global · Cursor · Switcher
             Item {
                 id: bottomBarWrap
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: banner.bottom
-                anchors.topMargin: 16 + (1.0 - root.openProgress) * 18
-                readonly property int barH: 42
-                readonly property real barSlant: barH * stage.skew
+                anchors.topMargin: 16 - (1.0 - root.openProgress) * 60
+                readonly property int barH: 34
                 readonly property int coreW: bottomRow.implicitWidth + 24
-                width: coreW + barSlant
+                width: coreW
                 height: barH
                 opacity: root.openProgress
                 z: 15
 
-                Shape {
+                Plate {
                     anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        fillColor: root.focusZone === "bottom" ? "#eb0d0d13" : "#d408080c"
-                        strokeColor: root.focusZone === "bottom" ? "#99ffffff" : "#33ffffff"
-                        strokeWidth: root.focusZone === "bottom" ? 1.5 : 1.0
-                        joinStyle: ShapePath.BevelJoin
-                        startX: bottomBarWrap.barSlant + 0.5; startY: 0.5
-                        PathLine { x: bottomBarWrap.coreW + bottomBarWrap.barSlant - 0.5; y: 0.5 }
-                        PathLine { x: bottomBarWrap.coreW - 0.5; y: bottomBarWrap.barH - 0.5 }
-                        PathLine { x: 0.5; y: bottomBarWrap.barH - 0.5 }
-                        PathLine { x: bottomBarWrap.barSlant + 0.5; y: 0.5 }
-                    }
+                    fill: Look.surface
+                    stroke: root.focusZone === "bottom" ? "#99ffffff" : "transparent"
                 }
 
                 MouseArea { anchors.fill: parent }
@@ -978,23 +932,13 @@ ShellRoot {
                             required property int index
                             readonly property bool active: root.activeTab === modelData.key
                             readonly property bool focused: root.focusZone === "bottom" && root.barFocusIdx === index
-                            readonly property real itemSlant: height * stage.skew
-                            height: 30
+                            height: 24
                             width: tLbl.implicitWidth + 32
 
-                            Shape {
+                            Plate {
                                 anchors.fill: parent
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    fillColor: tBtn.active ? "#fafafa" : (tBtn.focused || tA.containsMouse ? "#26ffffff" : "transparent")
-                                    strokeColor: (tBtn.focused && !tBtn.active) ? "#88ffffff" : "transparent"
-                                    strokeWidth: 1
-                                    startX: tBtn.itemSlant; startY: 0
-                                    PathLine { x: tBtn.width; y: 0 }
-                                    PathLine { x: tBtn.width - tBtn.itemSlant; y: tBtn.height }
-                                    PathLine { x: 0; y: tBtn.height }
-                                    PathLine { x: tBtn.itemSlant; y: 0 }
-                                }
+                                fill: tBtn.active ? "#fafafa" : (tBtn.focused || tA.containsMouse ? "#26ffffff" : "transparent")
+                                stroke: (tBtn.focused && !tBtn.active) ? "#88ffffff" : "transparent"
                             }
 
                             Text {
@@ -1024,26 +968,14 @@ ShellRoot {
                 anchors.bottom: banner.top
                 anchors.bottomMargin: 16
                 readonly property int pillH: 38
-                readonly property real pillSlant: pillH * stage.skew
                 readonly property int coreW: toastRow.implicitWidth + 30
-                width: coreW + pillSlant
+                width: coreW
                 height: pillH
                 z: 40
 
-                Shape {
+                Plate {
                     anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        fillColor: "#e80a0a0f"
-                        strokeColor: root.activeAccent
-                        strokeWidth: 1.2
-                        joinStyle: ShapePath.BevelJoin
-                        startX: toastWrap.pillSlant + 0.5; startY: 0.5
-                        PathLine { x: toastWrap.coreW + toastWrap.pillSlant - 0.5; y: 0.5 }
-                        PathLine { x: toastWrap.coreW - 0.5; y: toastWrap.pillH - 0.5 }
-                        PathLine { x: 0.5; y: toastWrap.pillH - 0.5 }
-                        PathLine { x: toastWrap.pillSlant + 0.5; y: 0.5 }
-                    }
+                    fill: Look.surface
                 }
 
                 Row {
@@ -1053,9 +985,6 @@ ShellRoot {
                     Rectangle {
                         width: 6; height: 11; color: root.activeAccent
                         anchors.verticalCenter: parent.verticalCenter
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(1, -stage.skew, 0, 1.5,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
-                        }
                     }
                     Text {
                         text: root.appliedToast
@@ -1157,6 +1086,7 @@ ShellRoot {
                 case Qt.Key_1: root.setTab("lock");    event.accepted = true; break
                 case Qt.Key_2: root.setTab("global");  event.accepted = true; break
                 case Qt.Key_3: root.setTab("cursors"); event.accepted = true; break
+                case Qt.Key_4: root.setTab("switchers"); event.accepted = true; break
                 }
             }
         }

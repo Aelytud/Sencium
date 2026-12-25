@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Authors": [{ "Name": "Sencium" }],
+        "Description": "Grid of the open windows with live previews",
+        "Id": "sencium-switcher",
+        "License": "MIT",
+        "Name": "Sencium"
+    },
+    "X-Plasma-API": "declarativeappletscript"
+}

@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sencium shell variants</title>
+<meta name="claude:search" content="Clickable mock-up of a KDE desktop shell where the screen frame, taskbar and every panel are one continuous outline. Four variants, Slant, Cut, Square and Round, plus switches for bar position, corners and frame. Try the system update with one password and automatic restart, the admin password prompt, app launcher, quick settings and notifications. Near-black, dense, sharp-edged.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--s0:#0a0a0b;--s1:#141416;--s2:#1e1e21;--s3:#2b2b2f;--line:#2a2a2e;--edge:#3d3d43;--ctl:#5c5c62;--ink:#f5f5f5;--mut:#a9a9ae;--sub:#8b8b91;--live:#f6821f;--bad:#ff7b7e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#222226;color:var(--ink);font:14px/20px "IBM Plex Sans",system-ui,sans-serif;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+input{font:inherit;color:inherit}
+p,h2{margin:0;font:inherit}
+:focus-visible{outline:2px solid #e9e9e9;outline-offset:1px}
+code,.mono{font:12.5px/18px "IBM Plex Mono",monospace}
+.n{font-variant-numeric:tabular-nums}.mut{color:var(--mut)}.sub{color:var(--sub)}.sp{flex:1}
+
+/* page controls, not part of the design */
+.ctl{display:flex;flex-wrap:wrap;gap:4px 22px;padding:6px 14px;align-items:center}
+.ctl div{display:flex;align-items:center;overflow-x:auto;scrollbar-width:none}
+.ctl span{color:var(--mut);margin-right:6px;flex:none}
+.ctl button{flex:none;height:34px;padding:0 10px;color:var(--mut);border-radius:4px}
+.ctl button:hover{color:#fff}.ctl button[aria-pressed=true]{background:#3b3b41;color:#fff}
+#stage{flex:1;position:relative;overflow:auto hidden}
+
+/* desktop */
+#desk{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:#111 url(assets/bg.jpg) center/cover}
+#shape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#shape path:first-child{fill:var(--s0);fill-rule:evenodd}#shape path:last-child{fill:none;stroke:var(--edge)}
+.win{position:absolute;background:var(--s0);border:1px solid var(--edge);display:flex;flex-direction:column;overflow:hidden}
+.c-round .win{border-radius:10px}
+.tb{height:32px;display:flex;align-items:center;padding:0 12px;gap:10px;color:var(--mut);border-bottom:1px solid var(--line);flex:none}
+.tb svg{width:12px;height:12px}
+.win pre{margin:0;padding:12px 14px;font:13px/20px "IBM Plex Mono",monospace;color:#d6d6d9}.win pre b{font-weight:500;color:#fff}.win pre i{font-style:normal;color:var(--sub)}
+.dol{display:grid;grid-template-columns:150px 1fr;flex:1}.dol nav{border-right:1px solid var(--line);padding:8px 0}.dol nav p{padding:5px 14px;color:var(--mut)}.dol nav .on{background:var(--s2);color:#fff}
+.fg{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:14px 4px;padding:16px 10px;align-content:start}.fg div{text-align:center;font-size:13px}.fg img{width:52px;height:52px;display:block;margin:0 auto 3px}
+
+/* bar: sits on the shape, has no background of its own */
+#bar{position:absolute;display:flex;align-items:center}
+.it{position:relative;z-index:0;height:36px;min-width:42px;padding:0 10px;display:flex;align-items:center;justify-content:center;gap:9px;white-space:nowrap;flex:none}
+.it img{width:23px;height:23px}
+.it::before,.btn::before,.li::before{content:"";position:absolute;inset:0;z-index:-1}
+.it:hover::before{background:var(--s2)}.it.on::before,.it.op::before{background:var(--s3)}
+.it.run::after{content:"";position:absolute;bottom:0;left:50%;width:10px;margin-left:-5px;height:2px;background:var(--ctl)}.it.on::after{background:#fff;width:22px;margin-left:-11px}
+.v{flex-direction:column}.v .it{width:42px;padding:0;height:40px}.v .it.run::after{left:-5px;top:50%;bottom:auto;width:2px;height:10px;margin:-5px 0 0}.v .it.on::after{height:22px;margin-top:-11px}
+.v .it.tx{height:auto;padding:6px 0;flex-direction:column;gap:1px;text-align:center;line-height:17px}
+.top .it.run::after{bottom:auto;top:0}
+.sep{width:1px;height:20px;background:var(--line);margin:0 6px;flex:none}.v .sep{width:20px;height:1px;margin:6px 0}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;display:block;flex:none}
+
+/* corner language, one rule per style */
+.c-slant .it::before,.c-slant .btn::before{transform:skewX(-13.5deg)}
+.c-slant .v .it::before{transform:none}
+.c-cut .it::before{clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+.c-cut .btn.pri::before{clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+.c-round .it::before,.c-round .btn::before,.c-round .fld,.c-round .tg button,.c-round .li::before{border-radius:6px}
+.c-round .sl i,.c-round .bar i,.c-round .bar{border-radius:4px}
+
+/* panels */
+.pan{position:absolute}
+.hd{display:flex;align-items:baseline;gap:12px;padding:15px 18px 11px}.hd h2{font-weight:600;font-size:16px;line-height:22px}
+table{border-collapse:collapse;width:100%}
+th{font-weight:400;color:var(--sub);text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
+td{padding:4px 8px;height:29px;border-bottom:1px solid #1b1b1e;white-space:nowrap}
+th:first-child,td:first-child{padding-left:18px}th:last-child,td:last-child{padding-right:18px}
+td:first-child{font-weight:500}.r{text-align:right}
+tr.ok td{color:var(--sub);font-weight:400}tr.now td{background:var(--s2)}tr.now td:last-child{color:var(--live)}
+.bar{height:2px;background:var(--line)}.bar i{display:block;height:100%;background:var(--live)}
+.ft{display:flex;align-items:center;gap:10px;padding:12px 18px;min-height:58px}
+.btn{position:relative;z-index:0;height:34px;padding:0 17px;white-space:nowrap;flex:none}
+.btn::before{border:1px solid var(--ctl)}.btn:hover::before{background:var(--s2)}
+.btn.pri{color:#0a0a0b;font-weight:600}.btn.pri::before{background:#fafafa;border:0}.btn.pri:hover::before{background:#d9d9dc}
+.fld{height:34px;flex:1;background:var(--s1);border:1px solid var(--ctl);display:flex;align-items:center}.fld:focus-within{border-color:#fff}
+.fld input{flex:1;width:100%;height:100%;background:none;border:0;outline:0;padding:0 10px}.fld button{padding:0 9px;height:100%;color:var(--mut)}
+.fld.bad{border-color:var(--bad)}.er{color:var(--bad)}
+label.ck{display:flex;gap:10px;align-items:center;cursor:pointer}
+label.ck input{appearance:none;width:17px;height:17px;border:1px solid var(--ctl);margin:0;display:grid;place-items:center;cursor:pointer}
+label.ck input:checked{background:#fafafa;border-color:#fafafa}label.ck input:checked::after{content:"";width:9px;height:4px;border:solid #0a0a0b;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.c-round label.ck input{border-radius:4px}
+.li{position:relative;z-index:0;display:flex;align-items:center;gap:12px;width:100%;height:42px;padding:0 12px}.li img{width:26px;height:26px}.li.sel::before{background:var(--s3)}
+.li .sub{margin-left:auto;font-size:13px}
+.tg{display:grid;grid-template-columns:1fr 1fr;gap:6px}.tg button{height:44px;background:var(--s1);display:flex;align-items:center;gap:10px;padding:0 12px;color:var(--mut)}.tg button:hover{background:var(--s2)}.tg .y{background:#fafafa;color:#0a0a0b;font-weight:500}.tg .y:hover{background:#e2e2e5}
+.sl{display:flex;align-items:center;gap:12px;height:34px}.sl output{width:28px;text-align:right}
+input[type=range]{appearance:none;flex:1;height:24px;background:none;margin:0;cursor:pointer}
+input[type=range]::-moz-range-track{height:6px;background:linear-gradient(90deg,#fafafa var(--p),var(--s3) var(--p))}
+input[type=range]::-webkit-slider-runnable-track{height:6px;background:linear-gradient(90deg,#fafafa var(--p),var(--s3) var(--p))}
+input[type=range]::-moz-range-thumb{width:4px;height:18px;border:0;border-radius:0;background:#fafafa}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:4px;height:18px;margin-top:-6px;background:#fafafa}
+.sec{padding:12px 18px;border-top:1px solid var(--line)}
+.med{display:flex;align-items:center;gap:12px}.med img{width:36px;height:36px}.med .b{padding:8px 6px}.med .b:hover{color:#fff}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;line-height:30px}.cal b{background:#fafafa;color:#0a0a0b;font-weight:600}.c-round .cal b{border-radius:6px}.c-slant .cal b{transform:skewX(-13.5deg)}
+.no{display:flex;gap:12px;padding:12px 18px;border-top:1px solid var(--line)}.no img{width:22px;height:22px;margin-top:1px}.no b{font-weight:500;display:block}
+#off{position:absolute;inset:0;background:#000;display:grid;place-items:center;color:var(--mut)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header class="ctl"><div id="cv"></div><div id="cs"></div><div id="ce"></div><div id="cc"></div><div id="cf"></div></header>
+<main id="stage"><div id="desk"><div id="wins"></div><svg id="shape" aria-hidden="true"><path/><path/></svg><div id="bar"></div><div id="pans"></div><div id="off" hidden>Restarting</div></div></main>
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s);
+/* ---------- data (sample) ---------- */
+const PK=[['linux-cachyos','7.4.0-3','7.4.1-1',148],['systemd','259.1-1','259.2-1',11],['mesa','26.3.1-2','26.3.2-1',42],['plasma-workspace','6.8.4-1','6.8.5-1',24],['kwin','6.8.4-1','6.8.5-1',13],['pipewire','1.6.2-1','1.6.3-1',2],['quickshell','0.3.1-1','0.3.2-1',6],['firefox','148.0-1','148.0.1-1',79],['zed','0.236.1-1','0.237.0-1',96],['discord','0.0.140-1','0.0.141-1',101],['helium-browser-bin','0.9.4-1','0.9.5-1',118],['spotify','1.2.84-1','1.2.85-1',139]];
+const SRC=['cachyos','core','extra','extra','extra','extra','extra','extra','extra','extra','AUR','AUR'];
+const N=PK.length,MB=PK.reduce((a,p)=>a+p[3],0);
+const AP=[['settings','System Settings','Settings'],['konsole','Konsole','Terminal',1],['dolphin','Dolphin','File manager',2],['zed','Zed','Code editor'],['bitwarden','Bitwarden','Passwords'],['steam','Steam','Games'],['discord','Discord','Chat'],['helium','Helium','Web browser',1],['spotify','Spotify','Music',1]];
+const img=n=>`<img src="assets/${n}.${n==='helium'?'png':'svg'}" alt="">`;
+const I={apps:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',up:'<path d="M12 20V5M5.500 11.500 12 5l6.500 6.500"/>',wifi:'<path d="M2.500 9.500c5.500-5 13.500-5 19 0M6 13.200c3.500-3 8.500-3 12 0M9.300 16.700c1.700-1.300 3.700-1.300 5.400 0"/><path d="M11 19.500h2"/>',vol:'<path d="M4 9.500h3.500L12 6v12l-4.500-3.500H4zM15.500 9c1.700 1.800 1.700 4.200 0 6M18.300 6.500c3 3.200 3 7.800 0 11"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2 2M16.700 16.700l2 2M5.300 18.700l2-2M16.700 7.300l2-2"/>',bt:'<path d="M7 8l10 8-5 4.500v-17L17 8 7 16"/>',moon:'<path d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z"/>',bell:'<path d="M6 17v-6a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10.500 21h3"/>',eye:'<path d="M3 12c4.500-6.500 13.500-6.500 18 0-4.500 6.500-13.500 6.500-18 0z"/><circle cx="12" cy="12" r="2.500"/>',prev:'<path d="M18 5v14L8 12zM6 5v14"/>',play:'<path d="M8 5v14M16 5v14"/>',next:'<path d="M6 5v14l10-7zM18 5v14"/>'};
+const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+
+/* ---------- state ---------- */
+const VAR={slant:['Slant','bottom','slant',1],cut:['Cut','left','cut',1],square:['Square','bottom','square',0],round:['Round','top','round',1]};
+let L={v:'slant',edge:'bottom',corner:'slant',frame:1};
+const fresh=()=>({open:null,toast:false,ph:'ready',done:0,part:0,reboot:true,cd:0,avail:true,ask:false,err:'',vol:62,bri:80,tg:{'Wi-Fi':1,Bluetooth:1,'Night light':0,'Do not disturb':0},q:'',sel:0,p:1});
+let S=fresh();
+const pct=()=>S.ph==='done'?100:Math.round((S.done+S.part)/N*100);
+const time=()=>new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+const day=()=>new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+const btn=(a,t,c='')=>`<button type="button" class="btn ${c}" data-a="${a}">${t}</button>`;
+const pw=()=>`<div class="fld ${S.err?'bad':''}"><input type="password" data-pw aria-label="Password" placeholder="Password" autocomplete="off"><button type="button" data-a="eye" aria-label="Show password">${ic('eye')}</button></div>`;
+
+/* ---------- panel contents. side = where along the bar, w = width ---------- */
+const PAN={
+update:{side:'end',w:640,html(){
+  const st=i=>S.ph==='done'||i<S.done?['ok','Installed']:S.ph==='run'&&i===S.done?['now','Installing']:['',S.ph==='run'?'Waiting':SRC[i]];
+  const h=S.ph==='ready'?[`${N} updates`,`${MB} MB, includes a new kernel`]:S.ph==='run'?[`Updating, ${pct()}%`,`${S.done} of ${N} installed`]:['System is up to date',`${N} installed, 1 config file to review: /etc/pacman.conf.pacnew`];
+  const f=S.ph==='ready'?(S.ask?`<form class="ft" data-f="up">${pw()}${btn('unask','Back')}<button class="btn pri">Continue</button></form><p class="${S.err?'er':'sub'}" role="alert" style="padding:0 18px 13px;margin-top:-4px">${S.err||'Asked once for the whole run. No more questions after this.'}</p>`
+    :`<div class="ft"><label class="ck"><input type="checkbox" data-k ${S.reboot?'checked':''}>Restart when finished, if needed</label><span class="sp"></span>${btn('ask','Update','pri')}</div>`)
+   :S.ph==='run'?`<div class="ft"><span class="mut">${S.reboot?'Restarts when finished':'Will not restart'}</span><span class="sp"></span>${btn('close','Hide')}</div>`
+   :S.cd?`<div class="ft"><span class="n">New kernel, restarting in ${S.cd} s</span><span class="sp"></span>${btn('stay','Not now')}${btn('boot','Restart now','pri')}</div>`
+   :`<div class="ft"><span>Restart to use the new kernel</span><span class="sp"></span>${btn('close','Later')}${btn('boot','Restart','pri')}</div>`;
+  return `<div class="hd"><h2 class="n">${h[0]}</h2><span class="mut n">${h[1]}</span></div><div class="bar">${S.ph==='ready'?'':`<i style="width:${pct()}%"></i>`}</div><table class="n"><thead><tr><th>Package<th>Installed<th>New<th class="r">Size<th class="r" style="width:104px">${S.ph==='ready'?'Source':'State'}</tr></thead><tbody>${PK.map((p,i)=>{const [c,t]=st(i);return `<tr class="${c}"><td>${p[0]}<td class="mono mut">${p[1]}<td class="mono">${p[2]}<td class="r">${p[3]} MB<td class="r">${t}</tr>`}).join('')}</tbody></table>${f}`}},
+password:{side:'mid',edge:'top',w:460,html:()=>`<form data-f="auth"><div class="hd" style="display:block;padding-bottom:14px"><h2>Mount “Data”?</h2><p class="mut">Dolphin needs administrator rights for this.</p><code class="sub">/dev/nvme1n1p2</code></div><div style="display:flex;padding:0 18px">${pw()}</div><div class="ft"><span class="er" role="alert">${S.err}</span><span class="sp"></span>${btn('close','Cancel')}<button class="btn pri">Mount</button></div></form>`},
+launcher:{side:'start',w:400,html(){const r=hits();const l=r.map((a,i)=>`<button type="button" class="li ${i===S.sel?'sel':''}" data-a="close">${img(a[0])}<span>${a[1]}</span><span class="sub">${a[2]}</span></button>`).join('')||'<p class="mut" style="padding:10px 12px">No app found</p>';
+  const s=`<div style="padding:10px 12px;display:flex"><div class="fld"><input data-q aria-label="Search apps" placeholder="Search apps" value="${S.q.replace(/[&"<]/g,'')}" autocomplete="off"></div></div>`;
+  return L.edge==='bottom'?`<div style="padding:8px 12px 0;min-height:386px">${l}</div>${s}`:`${s}<div style="padding:0 12px 10px;min-height:388px">${l}</div>`}},
+quick:{side:'end',w:360,html:()=>`<div class="tg" style="padding:14px 18px 8px">${[['Wi-Fi','wifi'],['Bluetooth','bt'],['Night light','moon'],['Do not disturb','bell']].map(([n,i])=>`<button type="button" data-a="t:${n}" class="${S.tg[n]?'y':''}" aria-pressed="${!!S.tg[n]}">${ic(i)}${n}</button>`).join('')}</div><div style="padding:0 18px 10px">${[['vol','Volume','vol'],['bri','Brightness','sun']].map(([k,n,i])=>`<div class="sl">${ic(i)}<input type="range" data-r="${k}" aria-label="${n}" value="${S[k]}" style="--p:${S[k]}%"><output class="n">${S[k]}</output></div>`).join('')}</div><div class="sec med">${img('spotify')}<div class="sp"><p>Nightcall</p><p class="mut">Kavinsky</p></div>${['prev','play','next'].map((n,i)=>`<button type="button" class="b mut" aria-label="${['Previous','Pause','Next'][i]}">${ic(n)}</button>`).join('')}</div><div class="sec" style="display:flex;gap:8px">${btn('close','Lock')}<span class="sp"></span>${btn('boot','Restart')}${btn('boot','Shut down')}</div>`},
+clock:{side:'end',w:340,html(){const d=new Date(),y=d.getFullYear(),m=d.getMonth(),f=(new Date(y,m,1).getDay()+6)%7,n=new Date(y,m+1,0).getDate();
+  return `<div class="hd"><h2>${d.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</h2><span class="sp"></span><span class="mut">${day()}</span></div><div class="cal n" style="padding:0 14px 12px">${['Mo','Tu','We','Th','Fr','Sa','Su'].map(x=>`<span class="sub">${x}</span>`).join('')}${'<i></i>'.repeat(f)}${Array.from({length:n},(_,i)=>i+1===d.getDate()?`<b>${i+1}</b>`:`<span>${i+1}</span>`).join('')}</div><div class="no">${img('discord')}<div><b>Discord</b><span class="mut">2 new messages in #general</span></div></div><div class="no">${img('steam')}<div><b>Steam</b><span class="mut">Download finished: Hades II</span></div></div>`}},
+toast:{side:'end',w:400,html:()=>`<div class="ft"><div class="sp"><p style="font-weight:500">${N} updates available</p><p class="mut">Includes a new kernel</p></div>${btn('untoast','Later')}${btn('update','Show','pri')}</div>`}
+};
+const hits=()=>AP.filter(a=>(a[1]+a[2]).toLowerCase().includes(S.q.toLowerCase()));
+
+/* ---------- one outline: screen frame + bar + open panel ---------- */
+const BAR=46,RAIL=52,LEAN=22;
+let W=1280,H=800;
+const work=()=>{const f=L.frame?8:0;return {x0:L.edge==='left'?RAIL:f,y0:L.edge==='top'?BAR:f,x1:W-f,y1:L.edge==='bottom'?H-BAR:H-f}};
+// Returns the panel's corner points in clockwise order of the hole, and where its content goes
+const bump=(P,h,p)=>{const r=work(),e=P.edge||L.edge,ln=L.corner==='slant'?LEAN:0,s=P.side,lf=s!=='start',rf=s!=='end';
+  if(e==='left'){const y=s==='start'?r.y0:s==='end'?r.y1-h:(r.y0+r.y1-h)/2,d=P.w*p;return {e,x:r.x0,y,pts:[[r.x0,y+h],[r.x0+d,y+h],[r.x0+d+ln*p,y],[r.x0,y]],clip:`inset(0 ${(1-p)*100}% 0 0)`}}
+  const w=P.w+((e==='bottom'?lf:rf)?ln:0),a=s==='start'?r.x0:s==='end'?r.x1-w:(r.x0+r.x1-w)/2,b=a+w,d=h*p,k=ln*p;
+  return e==='bottom'?{e,x:a+(lf?ln:0),y:r.y1-h,pts:[[b,r.y1],[b+(rf?k:0),r.y1-d],[a+(lf?k:0),r.y1-d],[a,r.y1]],clip:`inset(${(1-p)*100}% 0 0 0)`}
+   :{e,x:a,y:r.y0,pts:[[a,r.y0],[a-(lf?k:0),r.y0+d],[b-(rf?k:0),r.y0+d],[b,r.y0]],clip:`inset(0 0 ${(1-p)*100}% 0)`}};
+const outline=bs=>{const r=work(),on=e=>bs.filter(b=>b.e===e).flatMap(b=>b.pts);
+  let q=[[r.x0,r.y0],...on('top'),[r.x1,r.y0],[r.x1,r.y1],...on('bottom'),[r.x0,r.y1],...on('left')];
+  for(let go=true;go;){go=false;for(let i=0;i<q.length;i++){const a=q[(i+q.length-1)%q.length],b=q[i],c=q[(i+1)%q.length];
+    if(Math.abs((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))<.5){q.splice(i,1);go=true;break}}}
+  const R=L.corner==='round'?14:L.corner==='cut'?12:0,g=([x,y])=>`${x.toFixed(1)} ${y.toFixed(1)}`;
+  return q.map((b,i)=>{const a=q[(i+q.length-1)%q.length],c=q[(i+1)%q.length],la=Math.hypot(a[0]-b[0],a[1]-b[1]),lc=Math.hypot(c[0]-b[0],c[1]-b[1]);
+    const c0=Math.min(R,la/2,lc/2),rim=b[0]<=0||b[1]<=0||b[0]>=W||b[1]>=H,t=(o,l)=>[b[0]+(o[0]-b[0])*c0/l,b[1]+(o[1]-b[1])*c0/l];
+    if(!R||rim)return (i?'L':'M')+g(b);
+    return (i?'L':'M')+g(t(a,la))+(L.corner==='round'?`Q${g(b)} `:'L')+g(t(c,lc))}).join('')+'Z'};
+
+/* ---------- rendering ---------- */
+const desk=$('#desk'),pans=$('#pans'),bar=$('#bar');
+let shown=[];   // [{key,el}]
+const layout=()=>{const bs=shown.map(o=>{const P=PAN[o.k];o.el.style.width=P.w+'px';const b=bump(P,o.el.offsetHeight,S.p);o.el.style.left=b.x+'px';o.el.style.top=b.y+'px';o.el.style.clipPath=S.p<1?b.clip:'';return b});
+  const d=outline(bs),[f,s]=$('#shape').children;f.setAttribute('d',`M0 0H${W}V${H}H0Z`+d);s.setAttribute('d',d)};
+const panels=()=>{const k=S.open||(S.toast?'toast':null);const old=shown[0]?.k;
+  if(!k){pans.innerHTML='';shown=[]}
+  else{if(old!==k){pans.innerHTML='<section class="pan"></section>';shown=[{k,el:pans.firstChild}]}
+    const el=shown[0].el,q=el.querySelector('[data-q]'),c=q&&q===document.activeElement?q.selectionStart:null;el.innerHTML=PAN[k].html();
+    const i=$('[data-pw]',el)||$('[data-q]',el);if(i){i.focus({preventScroll:true});if(c!==null&&i.dataset.q!==undefined)i.setSelectionRange(c,c)}}
+  layout();return old!==k};
+const drawBar=()=>{const v=L.edge==='left',f=L.frame?8:0,o=S.open,r=work();
+  bar.className=(v?'v ':'')+L.edge;bar.style.cssText=v?`left:0;top:${f}px;bottom:${f}px;width:${RAIL}px`:`left:${f+2}px;right:${f+2}px;height:${BAR}px;${L.edge}:0`;
+  const it=(a,t,c='',n='')=>`<button type="button" class="it ${c}" data-a="${a}" ${n?`title="${n}" aria-label="${n}"`:''}>${t}</button>`;
+  bar.innerHTML=it('launcher',ic('apps'),o==='launcher'?'op':'','Apps')+'<span class="sep"></span>'+AP.map(a=>it('close',img(a[0]),a[3]?a[3]>1?'run on':'run':'',a[1])).join('')+'<span class="sp"></span>'
+   +(S.avail?it('update',v?`${ic('up')}<span class="n">${S.ph==='run'?pct()+'%':N}</span>`:`${ic('up')}<span class="n">${S.ph==='run'?`Updating ${pct()}%`:`${N} updates`}</span>`,'tx'+(o==='update'?' op':''),'Updates'):'')
+   +it('quick',v?ic('wifi')+ic('vol'):`${ic('wifi')}${ic('vol')}<span class="n">${S.vol}</span>`,'tx'+(o==='quick'?' op':''),'Quick settings')
+   +it('clock',v?`<span class="n" style="font-weight:600">${time().replace(':','<br>')}</span>`:`<span class="mut">${day()}</span><span class="n" style="font-weight:600">${time()}</span>`,'tx'+(o==='clock'?' op':''),'Calendar and notifications')};
+const wins=()=>{const r=work(),w=r.x1-r.x0,h=r.y1-r.y0,x='<svg viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="M2 2l8 8M10 2l-8 8"/></svg>';
+  const at=(a,b,c,d)=>`left:${r.x0+w*a}px;top:${r.y0+h*b}px;width:${w*c}px;height:${h*d}px`;
+  $('#wins').innerHTML=`<div class="win" style="${at(.05,.08,.46,.52)}"><div class="tb">${'Konsole'}<span class="sp"></span>${x}</div><pre><i>~/sencium main</i>\n<b>❯</b> git status --short\n M config/quickshell/wallpaper/shell.qml\n?? design/\n\n<i>~/sencium main</i>\n<b>❯</b> ./install.sh status\nwidgets     up to date\nconfigs     2 files differ\nlogin       up to date\n\n<i>~/sencium main</i>\n<b>❯</b> </pre></div><div class="win" style="${at(.36,.3,.52,.58)}"><div class="tb" style="color:#fff">Home<span class="sp"></span>${x}</div><div class="dol"><nav>${['Home','Documents','Downloads','Pictures','Videos','Data'].map((n,i)=>`<p class="${i?'':'on'}">${n}</p>`).join('')}</nav><div class="fg">${['Desktop','Documents','Downloads','Music','Pictures','Projects','Videos','sencium'].map(n=>`<div><img src="assets/folder.svg" alt="">${n}</div>`).join('')}</div></div></div>`};
+
+let raf=0;const calm=matchMedia('(prefers-reduced-motion: reduce)');
+const slide=()=>{cancelAnimationFrame(raf);if(calm.matches||!shown.length){S.p=1;return layout()}
+  const t0=performance.now(),f=t=>{const x=Math.min(1,Math.max(0,(t-t0)/130));S.p=1-(1-x)**3;layout();if(x<1)raf=requestAnimationFrame(f)};S.p=.02;layout();raf=requestAnimationFrame(f)};
+const draw=()=>{desk.className='c-'+L.corner;drawBar();S.p=1;if(panels())slide();ctl()};
+const full=()=>{shown=[];wins();draw()};
+const tick=()=>{drawBar();if(S.open==='update')panels()};
+const fit=()=>{const s=$('#stage'),w=s.clientWidth,h=s.clientHeight,z=Math.max(.6,Math.min(1,w/1160,h/600));W=Math.round(Math.max(w/z,1160));H=Math.round(h/z);desk.style.cssText=`width:${W}px;height:${H}px;transform:scale(${z})`;wins();drawBar();layout()};
+
+/* ---------- update run ---------- */
+let tm=0;const stop=()=>clearInterval(tm);
+const run=()=>{S.ph='run';S.ask=false;S.done=S.part=0;stop();tm=setInterval(()=>{S.part+=.25;if(S.part>=1){S.part=0;S.done++}
+  if(S.done<N)return tick();S.ph='done';S.avail=false;S.toast=false;S.open='update';stop();if(S.reboot){S.cd=10;tm=setInterval(()=>{if(--S.cd<=0)boot();else if(S.open==='update')panels()},1000)}draw()},130)};
+const boot=()=>{stop();S.open=null;S.toast=false;$('#off').hidden=false;draw();setTimeout(()=>{S=fresh();$('#off').hidden=true;draw()},1500)};
+
+/* ---------- controls ---------- */
+const SC=[['desktop','Desktop'],['update','Update'],['password','Password'],['launcher','Launcher'],['quick','Quick settings'],['clock','Calendar']];
+const seg=(id,lab,list,cur,k)=>$(id).innerHTML=(lab?`<span>${lab}</span>`:'')+list.map(([v,n])=>`<button type="button" data-${k}="${v}" aria-pressed="${String(v)===String(cur)}">${n}</button>`).join('');
+const ctl=()=>{seg('#cv','',Object.entries(VAR).map(([k,v])=>[k,v[0]]),L.v,'v');seg('#cs','Show',SC,S.open||'desktop','s');seg('#ce','Bar',[['bottom','Bottom'],['left','Left'],['top','Top']],L.edge,'e');seg('#cc','Corners',[['slant','Slant'],['cut','Cut'],['square','Square'],['round','Round']],L.corner,'c');seg('#cf','Frame',[[1,'On'],[0,'Off']],L.frame,'f')};
+const scene=k=>{S.err='';S.ask=false;S.q='';S.sel=0;S.open=k==='desktop'?null:k;S.toast=k==='desktop'&&S.avail&&S.ph==='ready'};
+const pick=v=>{const [,e,c,f]=VAR[v];L={v,edge:e,corner:c,frame:f}};
+$('.ctl').addEventListener('click',e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
+  if(d.v)pick(d.v);else if(d.s)scene(d.s);else{if(d.e)L.edge=d.e;if(d.c)L.corner=d.c;if(d.f)L.frame=+d.f;L.v=Object.keys(VAR).find(k=>VAR[k][1]===L.edge&&VAR[k][2]===L.corner&&VAR[k][3]===L.frame)||''}
+  if(d.v||d.s)history.replaceState(null,'','#'+(L.v||'slant')+'-'+(S.open||'desktop'));full()});
+const act=a=>{if(a.startsWith('t:')){const k=a.slice(2);S.tg[k]^=1;return draw()}
+  if(a==='eye'){const p=$('[data-pw]',desk);p.type=p.type==='password'?'text':'password';return p.focus()}
+  if(a==='boot')return boot();S.err='';
+  if(a==='ask')S.ask=true;else if(a==='unask')S.ask=false;else if(a==='close')S.open=null;else if(a==='untoast')S.toast=false;else if(a==='stay'){stop();S.cd=0}
+  else{const o=S.open===a;scene('desktop');S.toast=false;S.open=o?null:a}draw()};
+desk.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(t)act(t.dataset.a);else if(!e.target.closest('.pan')&&S.open){S.open=null;S.ask=false;draw()}});
+desk.addEventListener('submit',e=>{e.preventDefault();const p=$('[data-pw]',desk).value;if(!p||p==='wrong'){S.err=p?'Wrong password, try again':'Enter your password';return draw()}S.err='';if(e.target.dataset.f==='up')run();else S.open=null;draw()});
+desk.addEventListener('input',e=>{const t=e.target;if(t.dataset.r){S[t.dataset.r]=+t.value;t.style.setProperty('--p',t.value+'%');t.nextElementSibling.textContent=t.value;drawBar()}
+  if('k' in t.dataset)S.reboot=t.checked;if('q' in t.dataset){S.q=t.value;S.sel=0;panels()}});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&(S.open||S.toast)){if(S.ask)S.ask=false;else S.open=null,S.toast=false;S.err='';draw()}
+  if(S.open==='launcher'){const n=hits().length;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();S.sel=(S.sel+(e.key==='ArrowDown'?1:n-1))%Math.max(1,n);panels()}else if(e.key==='Enter'&&'q' in e.target.dataset){S.open=null;draw()}}});
+const route=()=>{const [v,s]=location.hash.slice(1).split('-');pick(VAR[v]?v:'slant');scene(SC.some(x=>x[0]===s)?s:'update');full()};
+addEventListener('hashchange',route);
+fit();route();
+const ro=new ResizeObserver(fit);ro.observe($('#stage'));
+document.fonts?.ready.then(()=>layout());
+setInterval(drawBar,30000);
+}
+</script>
+</body>
+</html>

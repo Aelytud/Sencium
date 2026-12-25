@@ -1,6 +1,6 @@
 // Sencium — KDE Plasma 6 Lock Screen (1:1 Mirror of themes/sddm/sencium/Main.qml)
 //
-// Reads the active lock style ("silent" | "winter" | "noir" | "split") from
+// Reads the active lock style ("winter" | "split") from
 // StyleConfig.js so SDDM (boot login) and Plasma lock screen stay 1:1 in sync.
 // Authentication follows Plasma's PamAuthenticators flow (heartbeat timer,
 // promptForSecret, pamTimeout, QTBUG-55460 focus parking, 8 s safety watchdog).
@@ -20,15 +20,10 @@ Item {
     id: lockScreenUi
 
     // --- Style & Responsive Scale (1:1 with Main.qml) ----------------------
-    readonly property string rawStyle: (LockStyle && LockStyle.style) ? String(LockStyle.style).trim().toLowerCase() : "silent"
-    readonly property string activeStyle: (rawStyle === "winter" || rawStyle === "noir" || rawStyle === "split")
-                                          ? rawStyle
-                                          : "silent"
+    readonly property string rawStyle: (LockStyle && LockStyle.style) ? String(LockStyle.style).trim().toLowerCase() : "winter"
 
-    readonly property bool isSilent: activeStyle === "silent"
-    readonly property bool isWinter: activeStyle === "winter"
-    readonly property bool isNoir:   activeStyle === "noir"
-    readonly property bool isSplit:  activeStyle === "split"
+    readonly property bool isWinter: !isSplit
+    readonly property bool isSplit: rawStyle === "split"
     readonly property bool splitActive: isSplit && lockScreenRoot.uiVisible && width >= 1000
 
     readonly property real s: Math.max(0.95, Math.min(2.2, Math.min(width / 1600, height / 1080)))
@@ -460,7 +455,6 @@ Item {
                 if (lockScreenUi.splitActive) return Math.round((parent.height - height) * 0.46)
                 if (!lockScreenRoot.uiVisible) return Math.round(parent.height * (lockScreenUi.isWinter ? 0.22 : 0.25))
                 if (lockScreenUi.isWinter) return Math.round(parent.height * 0.09)
-                if (lockScreenUi.isNoir) return Math.round(parent.height * 0.10)
                 return Math.round(parent.height * 0.08)
             }
             scale: (lockScreenRoot.uiVisible && !lockScreenUi.splitActive) ? (lockScreenUi.isWinter ? 0.88 : 0.72) : 1.0
@@ -476,8 +470,8 @@ Item {
                 anchors.horizontalCenter: lockScreenUi.splitActive ? undefined : parent.horizontalCenter
                 width: clockRow.implicitWidth
                 height: clockRow.implicitHeight
-                readonly property int clockPx: Math.round((lockScreenUi.isWinter ? 184 : (lockScreenUi.isSilent ? 166 : (lockScreenUi.isSplit ? 164 : 148))) * lockScreenUi.s)
-                readonly property int clockWeight: lockScreenUi.isWinter ? Font.Light : (lockScreenUi.isSilent ? Font.DemiBold : Font.Medium)
+                readonly property int clockPx: Math.round((lockScreenUi.isWinter ? 184 : 164) * lockScreenUi.s)
+                readonly property int clockWeight: lockScreenUi.isWinter ? Font.Light : Font.Medium
                 readonly property real clockTracking: (lockScreenUi.isWinter ? -2 : -4) * lockScreenUi.s
 
                 Row {
@@ -579,10 +573,10 @@ Item {
         // Login Container (1:1 with Main.qml)
         Item {
             id: loginWrap
-            readonly property bool showCardChrome: lockScreenUi.isNoir || lockScreenUi.splitActive
+            readonly property bool showCardChrome: lockScreenUi.splitActive
             readonly property int padH: showCardChrome ? Math.round(34 * lockScreenUi.s) : 0
             readonly property int padV: showCardChrome ? Math.round(32 * lockScreenUi.s) : 0
-            readonly property int innerW: Math.round((lockScreenUi.isWinter ? 468 : (lockScreenUi.isNoir ? 424 : 454)) * lockScreenUi.s)
+            readonly property int innerW: Math.round((lockScreenUi.isWinter ? 468 : 454) * lockScreenUi.s)
 
             width: innerW + padH * 2
             height: loginStack.implicitHeight + padV * 2
@@ -594,7 +588,6 @@ Item {
                 const offset = lockScreenRoot.uiVisible ? 0 : Math.round(28 * lockScreenUi.s)
                 if (lockScreenUi.splitActive) return Math.round((parent.height - height) * 0.48) + offset
                 if (lockScreenUi.isWinter) return Math.round(parent.height * 0.51) + offset
-                if (lockScreenUi.isNoir) return Math.round(parent.height * 0.42) + offset
                 return Math.round(parent.height * 0.36) + offset
             }
 
@@ -626,7 +619,7 @@ Item {
                     id: avatarBadge
                     visible: !lockScreenUi.isWinter
                     anchors.horizontalCenter: parent.horizontalCenter
-                    readonly property int sz: Math.round((lockScreenUi.isNoir ? 74 : (lockScreenUi.isSplit ? 96 : 114)) * lockScreenUi.s)
+                    readonly property int sz: Math.round(96 * lockScreenUi.s)
                     width: sz
                     height: sz
                     radius: sz * 0.5
@@ -675,7 +668,7 @@ Item {
                         text: lockScreenUi.isWinter ? lockScreenUi.displayName.toUpperCase() : lockScreenUi.displayName
                         color: lockScreenUi.cFg
                         font.family: lockScreenUi.fontSans
-                        font.pixelSize: Math.round((lockScreenUi.isWinter ? 23 : (lockScreenUi.isNoir ? 22 : 26)) * lockScreenUi.s)
+                        font.pixelSize: Math.round((lockScreenUi.isWinter ? 23 : 26) * lockScreenUi.s)
                         font.weight: lockScreenUi.isWinter ? Font.Bold : Font.DemiBold
                         font.letterSpacing: (lockScreenUi.isWinter ? 4.0 : 0.2) * lockScreenUi.s
                     }
@@ -685,7 +678,7 @@ Item {
                 Item {
                     id: pwRowWrap
                     width: parent.width
-                    height: Math.round((lockScreenUi.isWinter ? 66 : (lockScreenUi.isNoir ? 56 : 60)) * lockScreenUi.s)
+                    height: Math.round((lockScreenUi.isWinter ? 66 : 60) * lockScreenUi.s)
 
                     SequentialAnimation {
                         id: shakeAnim
@@ -709,7 +702,7 @@ Item {
                             id: pwBox
                             width: parent.width - (lockScreenUi.isWinter ? 0 : (pwRow.submitW + pwRow.spacing))
                             height: parent.height
-                            radius: Math.round((lockScreenUi.isWinter ? 8 : (lockScreenUi.isNoir ? 10 : 15)) * lockScreenUi.s)
+                            radius: Math.round((lockScreenUi.isWinter ? 8 : 15) * lockScreenUi.s)
                             color: lockScreenUi.cSurface
                             border.width: lockScreenUi.isWinter ? 0 : 1.5
                             border.color: lockScreenUi.statusError
@@ -803,7 +796,7 @@ Item {
                                 opacity: pwInput.text.length === 0 ? 0.85 : 0.0
                                 font.family: lockScreenUi.fontSans
                                 font.pixelSize: Math.round((lockScreenUi.isWinter ? 15 : 16) * lockScreenUi.s)
-                                font.italic: lockScreenUi.isSilent || lockScreenUi.isSplit
+                                font.italic: lockScreenUi.isSplit
                                 font.letterSpacing: (lockScreenUi.isWinter ? 7 : 0.3) * lockScreenUi.s
                             }
 
@@ -877,13 +870,13 @@ Item {
                             }
                         }
 
-                        // Dedicated SilentSDDM-style Submit Button
+                        // Dedicated Submit Button
                         Rectangle {
                             id: submitBtn
                             visible: !lockScreenUi.isWinter
                             width: pwRow.submitW
                             height: parent.height
-                            radius: Math.round((lockScreenUi.isNoir ? 10 : 15) * lockScreenUi.s)
+                            radius: Math.round(15 * lockScreenUi.s)
                             color: submitMA.containsMouse ? "#f5f5f8" : (pwInput.text.length > 0 ? "#2effffff" : lockScreenUi.cSurface)
                             border.width: 1.5
                             border.color: submitMA.containsMouse ? "#ffffff" : (pwInput.text.length > 0 ? "#66ffffff" : lockScreenUi.cBorder)

@@ -1,8 +1,8 @@
 // sencium: Ask AI
 //
-// Same language as the wallpaper switcher: a full-screen scrim, one leaning
-// prompt bar, the conversation on a chamfered plate underneath and a floating
-// tool bar below. Backed by Google Antigravity's CLI (`agy`) via bin/sencium-ai.
+// A panel above the bar. It starts as one line to type in and grows
+// upwards with the conversation; the rest of the
+// screen stays visible. Backed by Google Antigravity's CLI via bin/sencium-ai.
 //
 // Start: sencium-switcher ai   (Copilot key / F23, or ai_shortcut in install.conf)
 //
@@ -15,7 +15,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -36,17 +35,10 @@ ShellRoot {
                                    ? "MesloLGS Nerd Font"
                                    : (installedFonts.indexOf("IBM Plex Mono") >= 0 ? "IBM Plex Mono" : "Noto Sans Mono")
 
-    readonly property real skew: 0.24
-    // Slanted like the switcher until the first question; from then on the
-    // whole overlay straightens out into plain horizontal bars.
-    property real lean: hasConversation ? 0 : skew
-    Behavior on lean { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
     readonly property color cFg: "#f4f4f5"
     readonly property color cSoft: "#b8b8c4"
     readonly property color cMuted: "#8a8a96"
     readonly property color cSubtle: "#5e5e6c"
-    readonly property color cLine: "#1cffffff"
-    readonly property color cRed: "#fafafa"
 
     // --- State -------------------------------------------------------------
     property var models: []
@@ -76,7 +68,6 @@ ShellRoot {
     property bool closing: false
 
     readonly property bool hasConversation: history.length > 0 || busy
-    readonly property bool expanded: hasConversation || picking
     readonly property var activeBlocks: toBlocks(activeAnswer)
     readonly property string latestAnswer: {
         if (activeAnswer.trim().length > 0) return activeAnswer.trim()
@@ -278,7 +269,6 @@ ShellRoot {
         next[tier] = m.id
         tierModel = next
         saveSetting(tier, m.id)
-        notify((tier === "smart" ? "Smart · " : "Fast · ") + m.label)
         input.forceActiveFocus()
     }
 
@@ -361,70 +351,51 @@ ShellRoot {
     Timer { id: flashTimer; interval: 1400; onTriggered: root.flash = "" }
 
     // --- Small pieces ------------------------------------------------------
-    component Meta: Text {
-        color: root.cMuted
-        font.family: root.mono
-        font.pixelSize: 10
-        font.letterSpacing: 1.2
-        font.capitalization: Font.AllUppercase
-    }
-
-    // An uppercase mono word that acts as a button ("COPY")
-    component MetaLink: Text {
+    // A quiet word that acts as a button
+    component TextLink: Text {
         id: link
         signal clicked()
-        color: linkMa.containsMouse ? "#ffffff" : root.cSubtle
-        font.family: root.mono
-        font.pixelSize: 10
-        font.letterSpacing: 1.2
-        font.capitalization: Font.AllUppercase
+        color: linkMa.containsMouse ? "#ffffff" : root.cMuted
+        font.family: root.sans
+        font.pixelSize: 13
         MouseArea {
             id: linkMa
             anchors.fill: parent
-            anchors.margins: -6
+            anchors.margins: -8
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: link.clicked()
+            onClicked: { link.clicked(); input.forceActiveFocus() }
         }
     }
 
-    // A leaning image thumbnail (attachments)
+    // An attached image
     component Thumb: Item {
         id: thumb
         required property string path
         property bool removable: false
         signal removed()
-        readonly property int coreW: 52
-        readonly property real slant: height * root.lean
-        width: coreW + slant
-        height: 32
+        width: 78
+        height: 46
 
-        Item {
-            width: thumb.coreW
-            height: thumb.height
-            clip: true
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(1, -root.lean, 0, thumb.slant,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
-            }
-            Item {
-                width: thumb.width
-                height: thumb.height
-                transform: Matrix4x4 {
-                    matrix: Qt.matrix4x4(1, root.lean, 0, -thumb.slant,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
-                }
-                Image {
-                    anchors.fill: parent
-                    source: "file://" + thumb.path
-                    fillMode: Image.PreserveAspectCrop
-                    sourceSize.width: 128
-                    asynchronous: true
-                }
-            }
+        Image {
+            anchors.fill: parent
+            source: "file://" + thumb.path
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: 256
+            asynchronous: true
         }
 
-        SlantFrame { skew: root.lean;
-            fill: "transparent"
-            stroke: thumbMa.containsMouse ? "#fafafa" : "#44ffffff"
+        PlateFill {
+            fill: thumbMa.containsMouse ? "#b0000000" : "transparent"
+            stroke: thumbMa.containsMouse ? "#fafafa" : "#50ffffff"
+        }
+        Text {
+            visible: thumbMa.containsMouse
+            anchors.centerIn: parent
+            text: "Remove"
+            color: "#ffffff"
+            font.family: root.sans
+            font.pixelSize: 12
         }
 
         MouseArea {
@@ -437,6 +408,18 @@ ShellRoot {
         }
     }
 
+    // Read-only text that can be selected
+    component Prose: TextEdit {
+        readOnly: true
+        selectByMouse: true
+        color: "#dcdce2"
+        selectionColor: "#fafafa"
+        selectedTextColor: "#09090b"
+        font.family: root.sans
+        font.pixelSize: 13
+        wrapMode: TextEdit.Wrap
+    }
+
     component BlockView: Item {
         id: blk
         required property var blockData
@@ -444,165 +427,382 @@ ShellRoot {
         implicitHeight: blockData.code ? codeBox.height : proseEdit.implicitHeight
         height: implicitHeight
 
-        TextEdit {
+        Prose {
             id: proseEdit
             visible: !blk.blockData.code
             width: parent.width
-            readOnly: true
-            selectByMouse: true
             textFormat: TextEdit.MarkdownText
             text: blk.blockData.code ? "" : blk.blockData.text
-            color: root.cFg
-            selectionColor: "#fafafa"
-            selectedTextColor: "#09090b"
-            font.family: root.sans
-            font.pixelSize: 14
-            wrapMode: TextEdit.Wrap
         }
 
         Rectangle {
             id: codeBox
+            radius: Look.radius(7)
             visible: blk.blockData.code
             width: parent.width
-            height: visible ? codeEdit.implicitHeight + 50 : 0
-            color: "#b0000000"
-            border.width: 1
-            border.color: root.cLine
+            height: visible ? codeEdit.implicitHeight + 18 : 0
+            color: "#18181e"
 
-            Meta {
-                x: 14
-                y: 11
-                text: blk.blockData.lang || "code"
-                color: root.cSubtle
-            }
+            HoverHandler { id: codeHover }
 
-            MetaLink {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                y: 11
-                text: "Copy"
-                onClicked: root.copyText(blk.blockData.text, "Code copied")
-            }
-
-            TextEdit {
+            Prose {
                 id: codeEdit
-                x: 14
-                y: 34
-                width: parent.width - 28
-                readOnly: true
-                selectByMouse: true
+                x: 11
+                y: 9
+                width: parent.width - 32
+                textFormat: TextEdit.PlainText
                 text: blk.blockData.code ? blk.blockData.text : ""
                 color: root.cFg
-                selectionColor: "#fafafa"
-                selectedTextColor: "#09090b"
                 font.family: root.mono
                 font.pixelSize: 13
                 wrapMode: TextEdit.WrapAnywhere
+            }
+
+            Rectangle {
+                visible: codeHover.hovered
+                radius: Look.radius(7)
+                anchors.right: parent.right
+                width: codeCopy.implicitWidth + 32
+                height: Math.min(40, parent.height)
+                color: parent.color
+                TextLink {
+                    id: codeCopy
+                    anchors.centerIn: parent
+                    text: "Copy"
+                    onClicked: root.copyText(blk.blockData.text, "Code copied")
+                }
             }
         }
     }
 
     // --- Window ------------------------------------------------------------
+    // The panel sits above the bar and grows upwards, as far as the
+    // conversation (or the model list) needs. The rest of the screen is left
+    // alone, so you can read what you are asking about.
     PanelWindow {
         id: win
         visible: !root.capturing
         anchors { top: true; bottom: true; left: true; right: true }
-        exclusionMode: ExclusionMode.Ignore
+        // Ends at the bar, whichever one is in use
+        exclusionMode: ExclusionMode.Normal
+        exclusiveZone: 0
         color: "transparent"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "sencium-ai"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-        readonly property real alpha: root.openProgress
-        readonly property int blockW: Math.min(width - 160, 860)
-        readonly property int edge: Math.max(44, Math.round(height * 0.07))
-        readonly property real slideIn: (1.0 - alpha) * 18
+        readonly property int pad: 16
+        // Panel width
+        readonly property real topW: Math.min(660, width * 0.5)
+        readonly property real textW: topW - pad * 2
 
-        // Scrim
-        Rectangle {
-            anchors.fill: parent
-            color: "#9a050508"
-            opacity: win.alpha
-            MouseArea { anchors.fill: parent; onClicked: root.close() }
-        }
+        readonly property real panelX: Math.round((width - topW) / 2)
+        readonly property real textX: panelX + pad
 
-        // ── Prompt bar ────────────────────────────────────────────────────
+        readonly property real bodyMax: height * 0.8 - composer.tall
+        readonly property real bodyWanted: root.picking ? root.models.length * pickList.rowH + 16
+                                         : root.hasConversation ? chatCol.implicitHeight : 0
+        property real body: Math.min(bodyMax, bodyWanted)
+        Behavior on body { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        readonly property real panelBottom: composer.tall + body
+
+        MouseArea { anchors.fill: parent; onClicked: root.close() }
+
         Item {
-            id: promptBar
+            id: panel
+            width: win.width
+            height: win.height
+            y: Math.round(win.height - win.panelBottom - 8 + (1.0 - root.openProgress) * 12)
+            opacity: root.openProgress
 
-            // Before the first question: centred like a launcher. In a
-            // conversation: at the bottom, under the answers, like any chat.
-            readonly property real restY: root.hasConversation
-                                          ? win.height - win.edge - height
-                                          : Math.round(win.height * 0.30)
-            readonly property real slant: height * root.lean
-            property real animY: restY
-            Behavior on animY { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
-
-            width: win.blockW
-            height: Math.max(58, Math.min(170, Math.ceil(input.contentHeight) + 30))
-            x: Math.round((win.width - width) / 2)
-            y: animY - win.slideIn
-            opacity: win.alpha
-            z: 20
-            transform: Scale {
-                origin.x: promptBar.width * 0.5
-                origin.y: promptBar.height * 0.5
-                yScale: 0.88 + 0.12 * win.alpha
+            Popup {
+                x: win.panelX
+                width: win.topW
+                height: win.panelBottom
             }
-
-            SlantFrame { skew: root.lean;
-                fill: "#f00a0a0f"
-                stroke: root.busy ? root.cRed : "#9cffffff"
-                strokeWidth: 1.4
-            }
-
             MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.IBeamCursor
+                x: win.panelX
+                width: win.topW
+                height: win.panelBottom
                 onClicked: input.forceActiveFocus()
             }
+            Rectangle {
+                x: win.panelX
+                y: composer.topY
+                width: win.topW
+                height: 1
+                visible: win.body > 1
+                color: "#2a2a2e"
+            }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: promptBar.slant + 18
-                anchors.rightMargin: promptBar.slant + 10
-                spacing: 12
+            // On the lower edge: a light running along it while the model works
+            Rectangle {
+                id: glint
+                property real run: 0
+                visible: root.busy
+                x: win.panelX + 16 + run * (win.topW - 32 - width)
+                y: win.panelBottom - 2
+                width: 130
+                height: 2
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "#00ffffff" }
+                    GradientStop { position: 0.5; color: "#ffffff" }
+                    GradientStop { position: 1; color: "#00ffffff" }
+                }
+                NumberAnimation on run {
+                    running: root.busy
+                    from: 0; to: 1
+                    duration: 1300
+                    loops: Animation.Infinite
+                    easing.type: Easing.InOutSine
+                }
+            }
+            // The scroll position of a long conversation
+            Rectangle {
+                readonly property real range: chatFlick.contentHeight - chatFlick.height
+                visible: chat.visible && range > 2
+                x: win.panelX + win.topW - 8
+                width: 3
+                height: 44
+                radius: 1.5
+                y: 8 + (composer.topY - height - 16) * Math.max(0, Math.min(1, chatFlick.contentY / Math.max(1, range)))
+                color: "#5c5c62"
+            }
 
-                // Leading mark: red while working
-                SlantMarker { skew: root.lean;
-                    id: leadMark
-                    Layout.alignment: Qt.AlignVCenter
-                    width: 7
-                    height: 14
-                    color: root.busy ? root.cRed : "#fafafa"
+            // ── Conversation ──────────────────────────────────────────────
+            Item {
+                id: chat
+                visible: root.hasConversation && !root.picking
+                width: win.width
+                height: composer.topY
 
-                    SequentialAnimation on opacity {
-                        running: root.busy
-                        loops: Animation.Infinite
-                        onRunningChanged: if (!running) leadMark.opacity = 1
-                        NumberAnimation { to: 0.25; duration: 420; easing.type: Easing.InOutSine }
-                        NumberAnimation { to: 1.0; duration: 420; easing.type: Easing.InOutSine }
+                Flickable {
+                    id: chatFlick
+                    anchors.fill: parent
+                    contentWidth: width
+                    contentHeight: chatCol.implicitHeight
+                    clip: true
+                    interactive: false
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    function follow() {
+                        if (root.pinToBottom) chatScroller.jumpTo(Math.max(0, contentHeight - height))
+                    }
+                    onContentHeightChanged: follow()
+                    onHeightChanged: follow()
+                    onContentYChanged: {
+                        const maxY = Math.max(0, contentHeight - height)
+                        if (chatScroller.scrolling && contentY < maxY - 24) root.pinToBottom = false
+                        else if (contentY >= maxY - 8) root.pinToBottom = true
+                    }
+
+                    Column {
+                        id: chatCol
+                        width: chatFlick.width
+                        topPadding: 14
+                        bottomPadding: 14
+                        spacing: 9
+
+
+                        Repeater {
+                            model: root.history
+
+                            delegate: Column {
+                                id: turn
+                                required property var modelData
+                                required property int index
+                                readonly property bool isUser: modelData.role === "user"
+                                width: chatCol.width
+                                topPadding: isUser && index > 0 ? 14 : 0
+                                spacing: 8
+
+                                Row {
+                                    visible: Boolean(turn.modelData.images && turn.modelData.images.length)
+                                    x: win.textX
+                                    spacing: 6
+                                    Repeater {
+                                        model: turn.modelData.images || []
+                                        delegate: Thumb {
+                                            required property string modelData
+                                            path: modelData
+                                        }
+                                    }
+                                }
+
+                                Prose {
+                                    visible: turn.isUser
+                                    x: win.textX
+                                    width: win.textW
+                                    textFormat: TextEdit.PlainText
+                                    text: turn.isUser ? turn.modelData.text : ""
+                                    color: "#ffffff"
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Repeater {
+                                    model: turn.isUser ? [] : root.toBlocks(turn.modelData.text || "")
+                                    delegate: BlockView {
+                                        required property var modelData
+                                        x: win.textX
+                                        width: win.textW
+                                        blockData: modelData
+                                    }
+                                }
+
+                                Text {
+                                    visible: Boolean(turn.modelData.error)
+                                    x: win.textX
+                                    width: win.textW
+                                    text: turn.modelData.error || ""
+                                    textFormat: Text.PlainText
+                                    color: root.cMuted
+                                    font.family: root.sans
+                                    font.pixelSize: 13
+                                    wrapMode: Text.Wrap
+                                }
+
+                                TextLink {
+                                    visible: !turn.isUser && Boolean(turn.modelData.text)
+                                    x: win.textX
+                                    text: "Copy"
+                                    onClicked: root.copyText(turn.modelData.text, "Answer copied")
+                                }
+                            }
+                        }
+
+                        // Streaming answer
+                        Column {
+                            id: live
+                            visible: root.busy
+                            width: chatCol.width
+                            spacing: 8
+
+                            Repeater {
+                                model: root.activeAnswer.length > 0 ? root.activeBlocks : []
+                                delegate: BlockView {
+                                    required property var modelData
+                                    x: win.textX
+                                    width: win.textW
+                                    blockData: modelData
+                                }
+                            }
+
+                            Text {
+                                visible: root.step.length > 0 || root.activeAnswer.length === 0
+                                x: win.textX
+                                width: win.textW
+                                text: root.step || "Thinking"
+                                textFormat: Text.PlainText
+                                color: root.cMuted
+                                font.family: root.sans
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+                        }
                     }
                 }
 
-                Repeater {
-                    model: root.images
-                    delegate: Thumb {
-                        required property string modelData
-                        required property int index
-                        Layout.alignment: Qt.AlignVCenter
-                        path: modelData
-                        removable: true
-                        onRemoved: root.removeImage(index)
+                SmoothScroller {
+                    id: chatScroller
+                    anchors.fill: chatFlick
+                    flickable: chatFlick
+                    orientation: Qt.Vertical
+                }
+            }
+
+            // ── Models, in place of the conversation ──────────────────────
+            ListView {
+                id: pickList
+                readonly property int rowH: 28
+                visible: root.picking
+                y: 8
+                width: win.width
+                height: Math.max(0, composer.topY - 8 - y)
+                clip: true
+                model: root.models
+                boundsBehavior: Flickable.StopAtBounds
+                currentIndex: root.pickIdx
+                highlightFollowsCurrentItem: false
+                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                onVisibleChanged: if (visible) positionViewAtIndex(currentIndex, ListView.Contain)
+
+                delegate: Item {
+                    id: pickRow
+                    required property var modelData
+                    required property int index
+                    readonly property bool isSet: modelData.id === root.model
+                    readonly property bool lit: index === root.pickIdx
+                    width: pickList.width
+                    height: pickList.rowH
+
+                    // ListView owns the row's x, so the offset is in here
+                    Item {
+                        x: win.textX - 8
+                        width: win.textW + 16
+                        height: parent.height
+
+                        PlateFill {
+                            visible: pickRow.isSet || pickRow.lit
+                            fill: pickRow.isSet ? "#fafafa" : "#1cffffff"
+                            stroke: "transparent"
+                        }
+                        Text {
+                            x: 8
+                            width: parent.width - 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: pickRow.modelData.label
+                            color: pickRow.isSet ? "#09090b" : pickRow.lit ? "#ffffff" : root.cSoft
+                            font.family: root.sans
+                            font.pixelSize: 13
+                            font.weight: pickRow.isSet ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPositionChanged: root.pickIdx = pickRow.index
+                            onClicked: root.pick(pickRow.index)
+                        }
+                    }
+                }
+            }
+
+            // ── Composer: attachments, the question, one row of controls ──
+            Item {
+                id: composer
+                // Height from the line above the input to the panel's lower edge
+                readonly property real tall: Math.round(10 + tools.height + 10 + inputFlick.height + 13 + (root.images.length ? 9 + 46 : 0))
+                readonly property real toolsY: win.panelBottom - 10 - tools.height
+                readonly property real inputY: toolsY - 10 - inputFlick.height
+                readonly property real thumbsY: inputY - 9 - 46
+                readonly property real topY: win.panelBottom - tall
+                anchors.fill: parent
+
+                Row {
+                    x: win.textX
+                    y: composer.thumbsY
+                    spacing: 6
+                    Repeater {
+                        model: root.images
+                        delegate: Thumb {
+                            required property string modelData
+                            required property int index
+                            path: modelData
+                            removable: true
+                            onRemoved: root.removeImage(index)
+                        }
                     }
                 }
 
                 Flickable {
                     id: inputFlick
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.preferredHeight: Math.min(140, Math.max(28, Math.ceil(input.contentHeight)))
+                    x: win.textX
+                    y: composer.inputY
+                    width: win.textW
+                    height: Math.min(170, Math.max(20, Math.ceil(input.contentHeight)))
                     contentWidth: width
                     contentHeight: input.contentHeight
                     clip: true
@@ -610,13 +810,14 @@ ShellRoot {
 
                     TextEdit {
                         id: input
-                        width: inputFlick.width
-                        topPadding: 4
-                        bottomPadding: 4
+                        // Not bound to the flickable: its x depends on the
+                        // text height, which would loop
+                        width: win.topW - win.pad * 2
                         focus: true
-                        color: root.cFg
+                        textFormat: TextEdit.PlainText
+                        color: "#ffffff"
                         font.family: root.sans
-                        font.pixelSize: 17
+                        font.pixelSize: 14
                         wrapMode: TextEdit.Wrap
                         selectionColor: "#fafafa"
                         selectedTextColor: "#09090b"
@@ -630,9 +831,8 @@ ShellRoot {
                         }
 
                         Text {
-                            y: input.topPadding
                             visible: !input.text
-                            text: root.hasConversation ? "Follow up" : "Ask"
+                            text: root.hasConversation ? "Follow up" : "Ask anything"
                             color: root.cSubtle
                             font: input.font
                         }
@@ -641,395 +841,60 @@ ShellRoot {
                     }
                 }
 
-                // Busy step / current tier, right-aligned
-                Meta {
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.maximumWidth: 220
-                    elide: Text.ElideRight
-                    text: root.busy ? (root.step || "Working") : (root.tier + " · " + root.modelLabel)
-                    color: root.busy ? "#e4e4ea" : root.cSubtle
-                }
+                Row {
+                    id: tools
+                    x: win.textX - 8
+                    y: composer.toolsY
+                    height: 24
+                    spacing: 2
 
-                SlantButton { skew: root.lean;
-                    Layout.alignment: Qt.AlignVCenter
-                    readonly property bool canSend: input.text.trim().length > 0 || root.images.length > 0
-                    text: root.busy ? "Stop" : "Ask"
-                    active: !root.busy && canSend
-                    danger: root.busy
-                    enabled: root.busy || canSend
-                    fontFamily: root.sans
-                    onClicked: root.busy ? root.stop() : root.ask()
-                }
-            }
-        }
-
-        // Hairline under the prompt: sweeps while the model works
-        SweepLine {
-            x: promptBar.x + 14
-            y: promptBar.y + promptBar.height + 7
-            width: promptBar.width - promptBar.slant - 28
-            visible: root.busy
-            running: root.busy
-            color: root.cRed
-            trackColor: "transparent"
-            segment: 42
-            opacity: win.alpha
-        }
-
-        // ── Conversation / model plate ────────────────────────────────────
-        Item {
-            id: plate
-
-            // In a conversation the plate fills the space between the tool bar
-            // (top) and the prompt (bottom); before that it only opens under
-            // the prompt for the model picker.
-            x: root.hasConversation ? promptBar.x + promptBar.slant : promptBar.x
-            y: root.hasConversation ? toolBar.y + toolBar.height + 16
-                                    : promptBar.y + promptBar.height + 16
-            width: promptBar.width - promptBar.slant
-            height: root.hasConversation ? Math.max(0, promptBar.y - 16 - y)
-                                         : (root.picking ? pickerCol.implicitHeight + 28 : 0)
-            visible: height > 1
-            opacity: win.alpha
-            clip: true
-
-            ChamferFrame { cut: 22 * root.lean / root.skew; fill: "#fa08080c" }
-
-            // Model picker
-            Column {
-                id: pickerCol
-                visible: root.picking
-                x: 22
-                y: 16
-                width: parent.width - 44
-                spacing: 6
-
-                Meta {
-                    text: "Model for " + root.tier
-                    bottomPadding: 6
-                }
-
-                Repeater {
-                    model: root.models
-                    delegate: Item {
-                        id: pickRow
-                        required property var modelData
-                        required property int index
-                        readonly property bool isSel: index === root.pickIdx
-                        readonly property bool isSet: modelData.id === root.model
-                        width: pickerCol.width
-                        height: 34
-
-                        SlantFrame { skew: root.lean;
-                            fill: pickRow.isSel ? "#1fffffff" : "transparent"
-                            stroke: pickRow.isSel ? "#b0ffffff" : "transparent"
-                        }
-
-                        SlantMarker { skew: root.lean;
-                            visible: pickRow.isSet
-                            x: 18
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: root.cRed
-                        }
-
-                        Text {
-                            x: 36
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 36 - pickId.implicitWidth - 36
-                            text: pickRow.modelData.label
-                            color: pickRow.isSel || pickRow.isSet ? "#ffffff" : root.cSoft
-                            font.family: root.sans
-                            font.pixelSize: 14
-                            font.weight: pickRow.isSel || pickRow.isSet ? Font.DemiBold : Font.Medium
-                            elide: Text.ElideRight
-                        }
-
-                        Meta {
-                            id: pickId
-                            anchors.right: parent.right
-                            anchors.rightMargin: 22
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: pickRow.modelData.id
-                            font.capitalization: Font.MixedCase
-                            color: root.cSubtle
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onEntered: root.pickIdx = pickRow.index
-                            onClicked: root.pick(pickRow.index)
-                        }
+                    TextButton {
+                        text: "Fast"
+                        active: root.tier === "fast"
+                        fontFamily: root.sans
+                        onClicked: { root.setTier("fast"); input.forceActiveFocus() }
                     }
-                }
-            }
-
-            // Conversation
-            Item {
-                visible: !root.picking && root.hasConversation
-                anchors.fill: parent
-
-                Flickable {
-                    id: chatFlick
-                    anchors.fill: parent
-                    anchors.topMargin: 22
-                    anchors.bottomMargin: 22
-                    anchors.leftMargin: 26
-                    anchors.rightMargin: 26
-                    contentWidth: width
-                    contentHeight: chatCol.implicitHeight
-                    clip: true
-                    interactive: false
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    function follow() {
-                        if (root.busy && root.pinToBottom) chatScroller.jumpTo(Math.max(0, contentHeight - height))
+                    TextButton {
+                        text: "Smart"
+                        active: root.tier === "smart"
+                        fontFamily: root.sans
+                        onClicked: { root.setTier("smart"); input.forceActiveFocus() }
                     }
-                    onContentHeightChanged: follow()
-                    onHeightChanged: follow()
-                    onContentYChanged: {
-                        if (!root.busy) return
-                        const maxY = Math.max(0, contentHeight - height)
-                        if (chatScroller.scrolling && contentY < maxY - 24) root.pinToBottom = false
-                        else if (contentY >= maxY - 8) root.pinToBottom = true
-                    }
-
-                    Column {
-                        id: chatCol
-                        width: chatFlick.width
-                        spacing: 22
-
-                        Repeater {
-                            model: root.history
-
-                            delegate: Item {
-                                id: turn
-                                required property var modelData
-                                required property int index
-                                readonly property bool isUser: modelData.role === "user"
-                                width: chatCol.width
-                                height: isUser ? userCol.implicitHeight : answerCol.implicitHeight
-
-                                // Prompt: muted, behind a leaning mark
-                                Column {
-                                    id: userCol
-                                    visible: turn.isUser
-                                    width: parent.width
-                                    spacing: 8
-
-                                    Item {
-                                        // hairline between exchanges
-                                        visible: turn.index > 0
-                                        width: parent.width
-                                        height: 9
-                                        Rectangle { width: parent.width; height: 1; color: root.cLine }
-                                    }
-
-                                    Row {
-                                        visible: Boolean(turn.modelData.images && turn.modelData.images.length)
-                                        leftPadding: 20
-                                        spacing: 8
-                                        Repeater {
-                                            model: turn.modelData.images || []
-                                            delegate: Thumb {
-                                                required property string modelData
-                                                path: modelData
-                                            }
-                                        }
-                                    }
-
-                                    Item {
-                                        width: parent.width
-                                        height: promptTxt.implicitHeight
-
-                                        SlantMarker { skew: root.lean; x: 1; y: 5; color: root.cRed }
-
-                                        TextEdit {
-                                            id: promptTxt
-                                            x: 20
-                                            width: parent.width - 20
-                                            readOnly: true
-                                            selectByMouse: true
-                                            text: turn.modelData.text || ""
-                                            color: "#ffffff"
-                                            selectionColor: "#fafafa"
-                                            selectedTextColor: "#09090b"
-                                            font.family: root.sans
-                                            font.pixelSize: 15
-                                            font.weight: Font.DemiBold
-                                            wrapMode: TextEdit.Wrap
-                                        }
-                                    }
-                                }
-
-                                // Answer
-                                Column {
-                                    id: answerCol
-                                    visible: !turn.isUser
-                                    width: parent.width
-                                    spacing: 12
-
-                                    Item {
-                                        width: parent.width
-                                        height: 14
-                                        Meta {
-                                            text: turn.modelData.model || "Answer"
-                                            color: root.cSubtle
-                                        }
-                                        MetaLink {
-                                            visible: Boolean(turn.modelData.text)
-                                            anchors.right: parent.right
-                                            text: "Copy"
-                                            onClicked: root.copyText(turn.modelData.text, "Answer copied")
-                                        }
-                                    }
-
-                                    Repeater {
-                                        model: turn.isUser ? [] : root.toBlocks(turn.modelData.text || "")
-                                        delegate: BlockView {
-                                            required property var modelData
-                                            width: answerCol.width
-                                            blockData: modelData
-                                        }
-                                    }
-
-                                    Item {
-                                        visible: Boolean(turn.modelData.error)
-                                        width: parent.width
-                                        height: errTxt.implicitHeight
-                                        SlantMarker { skew: root.lean; x: 1; y: 4; color: root.cRed }
-                                        Text {
-                                            id: errTxt
-                                            x: 20
-                                            width: parent.width - 20
-                                            text: turn.modelData.error || ""
-                                            color: "#c8c8d0"
-                                            font.family: root.sans
-                                            font.pixelSize: 13
-                                            wrapMode: Text.Wrap
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Streaming answer
-                        Column {
-                            visible: root.busy
-                            width: chatCol.width
-                            spacing: 12
-
-                            Item {
-                                width: parent.width
-                                height: 14
-                                Meta {
-                                    text: root.activeModelLabel || "Answer"
-                                    color: root.cSubtle
-                                }
-                                Meta {
-                                    anchors.right: parent.right
-                                    text: root.step || (root.activeAnswer.length ? "Writing" : "Thinking")
-                                    color: "#e4e4ea"
-                                }
-                            }
-
-                            Repeater {
-                                model: root.activeAnswer.length > 0 ? root.activeBlocks : []
-                                delegate: BlockView {
-                                    required property var modelData
-                                    width: chatCol.width
-                                    blockData: modelData
-                                }
-                            }
-                        }
+                    Item { width: 8; height: 1 }
+                    // The model behind the tier; short confirmations take its place
+                    TextLink {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.flash || root.modelLabel
+                        color: root.flash || root.picking ? "#ffffff" : root.cMuted
+                        onClicked: root.openPicker()
                     }
                 }
 
-                SmoothScroller {
-                    id: chatScroller
-                    anchors.fill: chatFlick
-                    flickable: chatFlick
-                    orientation: Qt.Vertical
+                Row {
+                    x: win.panelX + win.topW - win.pad + 8 - width
+                    y: composer.toolsY
+                    spacing: 2
+
+                    TextButton {
+                        visible: root.hasConversation && !root.busy
+                        text: "New"
+                        fontFamily: root.sans
+                        onClicked: root.reset()
+                    }
+                    TextButton {
+                        visible: !root.busy
+                        text: "Select area"
+                        fontFamily: root.sans
+                        onClicked: root.captureRegion()
+                    }
+                    TextButton {
+                        visible: root.busy
+                        text: "Stop"
+                        fontFamily: root.sans
+                        onClicked: root.stop()
+                    }
                 }
-
-                // Scroll position, hairline on the right edge
-                Rectangle {
-                    visible: chatFlick.contentHeight > chatFlick.height + 2
-                    x: parent.width - 9
-                    y: 22 + (chatFlick.contentY / Math.max(1, chatFlick.contentHeight - chatFlick.height))
-                           * Math.max(0, chatFlick.height - height)
-                    width: 1
-                    height: 18
-                    color: "#fafafa"
-                }
             }
-        }
-
-        // ── Tool bar ──────────────────────────────────────────────────────
-        SlantBar { skew: root.lean;
-            id: toolBar
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: root.hasConversation
-               ? win.edge - win.slideIn
-               : (plate.visible ? plate.y + plate.height : promptBar.y + promptBar.height) + 18 + win.slideIn
-            opacity: win.alpha
-            Behavior on y { enabled: win.alpha > 0.99; NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
-
-            SlantButton { skew: root.lean;
-                text: "Fast"
-                active: root.tier === "fast"
-                fontFamily: root.sans
-                onClicked: { root.setTier("fast"); input.forceActiveFocus() }
-            }
-            SlantButton { skew: root.lean;
-                text: "Smart"
-                active: root.tier === "smart"
-                fontFamily: root.sans
-                onClicked: { root.setTier("smart"); input.forceActiveFocus() }
-            }
-
-            SlantDivider { skew: root.lean;}
-
-            SlantButton { skew: root.lean;
-                text: root.modelLabel
-                focused: root.picking
-                fontFamily: root.sans
-                onClicked: { root.openPicker(); input.forceActiveFocus() }
-            }
-
-            SlantDivider { skew: root.lean;}
-
-            SlantButton { skew: root.lean;
-                text: "Screen"
-                fontFamily: root.sans
-                onClicked: root.captureRegion()
-            }
-            SlantButton { skew: root.lean;
-                text: "Paste"
-                fontFamily: root.sans
-                onClicked: { root.pasteClipboard(); input.forceActiveFocus() }
-            }
-            SlantButton { skew: root.lean;
-                text: "Copy"
-                enabled: root.latestAnswer.length > 0
-                fontFamily: root.sans
-                onClicked: { root.copyAnswer(); input.forceActiveFocus() }
-            }
-            SlantButton { skew: root.lean;
-                text: "New"
-                enabled: root.hasConversation
-                fontFamily: root.sans
-                onClicked: root.reset()
-            }
-        }
-
-        SlantToast { skew: root.lean;
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: root.hasConversation ? promptBar.y + promptBar.height + 14 : toolBar.y + toolBar.height + 16
-            text: root.flash
-            fontFamily: root.sans
-            opacity: win.alpha
         }
     }
 

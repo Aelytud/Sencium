@@ -80,7 +80,12 @@ while IFS= read -r p; do
         pids+=("$p")
         alive=1
     fi
-done < <(pgrep -f "quickshell.*/config/quickshell/(wallpaper|theme|ai|workshop)/shell\.qml" 2>/dev/null || true)
+done < <(pgrep -f "quickshell.*/config/quickshell/(wallpaper|theme|ai)/shell\.qml" 2>/dev/null || true)
+
+# Let the Workshop release its window and finish downloads in its own queue.
+if [[ "$MODE" != "workshop" ]] && pgrep -f 'quickshell.*/config/quickshell/workshop/shell\.qml' >/dev/null; then
+    quickshell ipc -p "$REPO/config/quickshell/workshop/shell.qml" call workshop hide >/dev/null 2>&1 || true
+fi
 
 if (( alive )); then
     # Wallpaper switcher stays open on repeat shortcut press (do nothing if already open).

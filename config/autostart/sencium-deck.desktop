@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=sencium Stream Deck
+Comment=Runs OpenDeck in the background
+Exec=opendeck --hide
+Icon=opendeck
+X-KDE-autostart-phase=2

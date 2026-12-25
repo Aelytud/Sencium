@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""sencium-record: record a screen with KDE's own recorder, without a dialog.
+
+  sencium-record 1|2|3|NAME    start or stop recording that screen; numbered
+                               from left to right, or by name (DP-2)
+  sencium-record stop          stop every recording
+  sencium-record status        running recordings as JSON
+
+Several screens can record at once, each into its own file in the folder that
+Spectacle uses (Videos/Screencasts). Sound and microphone follow Spectacle's
+settings too.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+QML = REPO / "config/quickshell/record/shell.qml"
+STATE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "sencium-record"
+
+
+def run(*command):
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+
+def screens():
+    try:
+        outputs = json.loads(run("kscreen-doctor", "-j"))["outputs"]
+    except (ValueError, KeyError):
+        return []
+    on = [o for o in outputs if o.get("enabled") and o.get("connected", True)]
+    return [o["name"] for o in sorted(on, key=lambda o: (o["pos"]["x"], o["pos"]["y"]))]
+
+
+def recordings():
+    """Running recordings by screen; forgets those whose recorder is gone."""
+    found = {}
+    for file in STATE.glob("*.json"):
+        try:
+            entry = json.loads(file.read_text())
+            alive = b"sencium-record" in Path(f"/proc/{entry['watcher']}/cmdline").read_bytes()
+        except (OSError, ValueError, KeyError):
+            alive = False
+        if alive:
+            found[file.stem] = entry
+        else:
+            file.unlink(missing_ok=True)
+    return found
+
+
+def spectacle(key, default):
+    return run("kreadconfig6", "--file", "spectaclerc", "--group", "GuiConfig", "--key", key, "--default", default)
+
+
+def notify(title, text, icon="media-record"):
+    subprocess.run(["notify-send", "-a", "Screen recording", "-i", icon, title, text], stderr=subprocess.DEVNULL)
+
+
+def record(screen):
+    """Runs in the background for as long as the recording takes."""
+    folder = Path(run("xdg-user-dir", "VIDEOS") or Path.home() / "Videos") / "Screencasts"
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"Screencast_{time.strftime('%Y%m%d_%H%M%S')}_{screen}.mp4"
+    env = dict(os.environ, SENCIUM_RECORD_OUTPUT=screen, SENCIUM_RECORD_FILE=str(file),
+               SENCIUM_RECORD_SOUND="1" if spectacle("videoRecordSystemAudio", "true") == "true" else "0",
+               SENCIUM_RECORD_MIC="1" if spectacle("videoRecordMicrophone", "false") == "true" else "0")
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    state = STATE / f"{screen}.json"
+    with open(STATE / f"{screen}.log", "w") as log:
+        recorder = subprocess.Popen(["quickshell", "-p", str(QML)], env=env, stdout=log, stderr=log)
+        state.write_text(json.dumps({"watcher": os.getpid(), "recorder": recorder.pid, "since": time.time(), "file": str(file)}))
+        code = recorder.wait()
+    state.unlink(missing_ok=True)
+    if code == 0 and file.exists() and file.stat().st_size:
+        notify("Recording saved", str(file))
+        return 0
+    notify("Recording failed", f"{screen}: see {STATE / f'{screen}.log'}", "dialog-error")
+    return 1
+
+
+def stop(entry):
+    subprocess.run(["quickshell", "ipc", "--pid", str(entry["recorder"]), "call", "record", "stop"], capture_output=True)
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--run":
+        return record(args[1])
+    if len(args) != 1 or args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0 if args else 2
+    running = recordings()
+    if args[0] == "status":
+        print(json.dumps({"screens": screens(), "recordings": running}))
+        return 0
+    if args[0] == "stop":
+        for entry in running.values():
+            stop(entry)
+        return 0
+    names = screens()
+    screen = names[int(args[0]) - 1] if args[0].isdigit() and 1 <= int(args[0]) <= len(names) else args[0]
+    if screen in running:
+        stop(running[screen])
+    elif screen in names:
+        subprocess.Popen([sys.executable, __file__, "--run", screen], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        notify("Recording failed", f"There is no screen {args[0]}", "dialog-error")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

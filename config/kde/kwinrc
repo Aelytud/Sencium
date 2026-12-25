@@ -19,6 +19,10 @@ blurEnabled=true
 BottomLeft=None
 BottomRight=None
 
+[TabBox]
+HighlightWindows=false
+LayoutName=sencium-switcher
+
 [Tiling][0688095b-26c9-42d1-885f-cff4fe46d0c2][7a24d998-2895-4505-b968-749282756c93]
 padding=4
 tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}

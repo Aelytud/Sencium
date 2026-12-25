@@ -1,17 +1,22 @@
-// Sencium Noir — logout / power dialog, styled like the lock screen.
+// Sencium Noir: logout / power screen.
+//
+// A ribbon with one slice per action, on the
+// monitor in use. When Plasma asks for one specific action it shows only that
+// one with Cancel and counts down.
+//
+// Keys:  ←/→ or A/D  select     Enter/Space  run     Esc  cancel
+//        S sleep  H hibernate  R restart  P shut down  L log out
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as QQC2
-import QtQuick.Layouts
 import QtQuick.Window
 
-import org.kde.kirigami as Kirigami
+import org.kde.plasma.private.sessions
+
+import "session.js" as Session
 
 Item {
     id: root
-    Kirigami.Theme.inherit: false
-    Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
 
     signal logoutRequested()
     signal haltRequested()
@@ -24,189 +29,301 @@ Item {
     signal lockScreenRequested()
     signal cancelSoftwareUpdateRequested()
 
-    function sleepRequested() { root.suspendRequested(2) }
-    function hibernateRequested() { root.suspendRequested(4) }
-
     readonly property var fontList: Qt.fontFamilies()
     readonly property string fontSans: fontList.indexOf("Geist") >= 0
                                        ? "Geist"
                                        : (fontList.indexOf("IBM Plex Sans") >= 0 ? "IBM Plex Sans" : "Sans")
-    readonly property string fontMono: fontList.indexOf("MesloLGS Nerd Font") >= 0
-                                       ? "MesloLGS Nerd Font"
-                                       : (fontList.indexOf("Noto Sans Mono") >= 0 ? "Noto Sans Mono" : "Monospace")
 
-    property real timeout: 30
-    property real remainingTime: root.timeout
-    property real introProgress: 0.0
-    property int focusedIdx: 0
+    readonly property bool showAllOptions: sdtype === ShutdownType.ShutdownTypeDefault
 
-    readonly property bool showAllOptions: typeof sdtype === "undefined" || sdtype === ShutdownType.ShutdownTypeDefault
+    // --- Actions -----------------------------------------------------------
+    readonly property var glyphs: ({
+        sleep: [
+            "    ###    ",
+            "  ###      ",
+            " ###       ",
+            " ##        ",
+            "###        ",
+            "###        ",
+            "###       #",
+            " ###     ##",
+            " ######### ",
+            "  #######  ",
+            "    ###    "],
+        hibernate: [
+            "     #     ",
+            "   # # #   ",
+            " #  ###  # ",
+            "  #  #  #  ",
+            " ### # ### ",
+            "    ###    ",
+            " ### # ### ",
+            "  #  #  #  ",
+            " #  ###  # ",
+            "   # # #   ",
+            "     #     "],
+        restart: [
+            "   ####   #",
+            "  #    #  #",
+            " #      # #",
+            "#        ##",
+            "#     #####",
+            "#          ",
+            "#          ",
+            "#         #",
+            " #       # ",
+            "  #     #  ",
+            "   #####   "],
+        halt: [
+            "     #     ",
+            "     #     ",
+            "  #  #  #  ",
+            " #   #   # ",
+            "#    #    #",
+            "#    #    #",
+            "#         #",
+            "#         #",
+            " #       # ",
+            "  #     #  ",
+            "   #####   "],
+        logout: [
+            "#####      ",
+            "#          ",
+            "#       #  ",
+            "#        # ",
+            "#         #",
+            "#   #######",
+            "#         #",
+            "#        # ",
+            "#       #  ",
+            "#          ",
+            "#####      "],
+        cancel: [
+            "           ",
+            " #       # ",
+            "  #     #  ",
+            "   #   #   ",
+            "    # #    ",
+            "     #     ",
+            "    # #    ",
+            "   #   #   ",
+            "  #     #  ",
+            " #       # ",
+            "           "]
+    })
 
     readonly property var actions: {
         const list = []
-        if (typeof canSuspend === "undefined" || canSuspend)
-            list.push({ id: "sleep",    label: "Sleep",     key: "S", danger: false, run: () => root.sleepRequested() })
-        if (typeof canReboot === "undefined" || canReboot)
-            list.push({ id: "reboot",   label: "Reboot",    key: "R", danger: false, run: () => root.rebootRequested() })
-        if (typeof canShutdown === "undefined" || canShutdown)
-            list.push({ id: "halt",     label: "Shut Down", key: "P", danger: true,  run: () => root.haltRequested() })
-        if (typeof canLogout === "undefined" || canLogout)
-            list.push({ id: "logout",   label: "Log Out",   key: "L", danger: false, run: () => root.logoutRequested() })
+        if (showAllOptions) {
+            if (spdMethods.SuspendState) list.push({ id: "sleep", label: "Sleep", key: Qt.Key_S })
+            if (spdMethods.HibernateState) list.push({ id: "hibernate", label: "Hibernate", key: Qt.Key_H })
+        }
+        if (maysd && (showAllOptions || sdtype === ShutdownType.ShutdownTypeReboot))
+            list.push({ id: "restart", label: "Restart", key: Qt.Key_R })
+        if (maysd && (showAllOptions || sdtype === ShutdownType.ShutdownTypeHalt))
+            list.push({ id: "halt", label: "Shut Down", key: Qt.Key_P })
+        if (canLogout && (showAllOptions || sdtype === ShutdownType.ShutdownTypeNone))
+            list.push({ id: "logout", label: "Log Out", key: Qt.Key_L })
+        if (!showAllOptions)
+            list.push({ id: "cancel", label: "Cancel", key: Qt.Key_C })
         return list
     }
 
-    NumberAnimation {
-        running: true
-        target: root
-        property: "introProgress"
-        from: 0.0; to: 1.0
-        duration: 220
-        easing.type: Easing.OutQuint
+    function run(id) {
+        // A specific request (Discover's "restart and update") installs pending
+        // updates; picking from the full menu never does.
+        const update = softwareUpdatePending && !showAllOptions
+        if (id === "sleep") suspendRequested(2)
+        else if (id === "hibernate") suspendRequested(4)
+        else if (id === "restart") update ? rebootUpdateRequested() : rebootRequested()
+        else if (id === "halt") update ? haltUpdateRequested() : haltRequested()
+        else if (id === "logout") logoutRequested()
+        else cancelRequested()
+    }
+
+    // --- Shared between monitors --------------------------------------------
+    Component {
+        id: stateComponent
+        QtObject {
+            property Item host: null
+            property int selected: 0
+            property int remaining: 30
+        }
+    }
+
+    property QtObject session: null
+    readonly property bool isHost: session !== null && session.host === root
+    readonly property int selected: session ? session.selected : 0
+
+    function select(idx) {
+        if (session && actions.length) session.selected = (idx + actions.length) % actions.length
+    }
+
+    Component.onCompleted: {
+        if (!Session.state) {
+            Session.state = stateComponent.createObject(null)
+            Session.state.selected = Math.max(0, actions.findIndex(a => a.id === "halt"))
+        }
+        session = Session.state
+        if (!session.host) session.host = root
+        forceActiveFocus()
+    }
+    Component.onDestruction: if (session && session.host === root) session.host = null
+
+    // The ribbon follows the pointer to another monitor
+    HoverHandler {
+        onHoveredChanged: {
+            if (!hovered || !root.session) return
+            root.session.host = root
+            if (root.Window.window) root.Window.window.requestActivate()
+        }
     }
 
     Timer {
-        id: countDownTimer
-        running: !root.showAllOptions
+        running: root.isHost && !root.showAllOptions
         repeat: true
         interval: 1000
         onTriggered: {
-            root.remainingTime--
-            if (root.remainingTime <= 0) {
-                if (typeof sdtype !== "undefined" && sdtype === ShutdownType.ShutdownTypeReboot) root.rebootRequested()
-                else if (typeof sdtype !== "undefined" && sdtype === ShutdownType.ShutdownTypeHalt) root.haltRequested()
-                else root.logoutRequested()
+            root.session.remaining--
+            if (root.session.remaining <= 0) {
+                stop()
+                root.run(root.actions[0].id)
             }
         }
     }
 
-    // Scrim
+    // --- Keyboard ------------------------------------------------------------
+    focus: true
+    Keys.onPressed: event => {
+        const k = event.key
+        if (k === Qt.Key_Escape) root.cancelRequested()
+        else if (k === Qt.Key_Left || k === Qt.Key_A || k === Qt.Key_Backtab) root.select(root.selected - 1)
+        else if (k === Qt.Key_Right || k === Qt.Key_D || k === Qt.Key_Tab) root.select(root.selected + 1)
+        else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) {
+            if (!event.isAutoRepeat && root.actions.length) root.run(root.actions[root.selected].id)
+        } else {
+            const hit = root.actions.find(a => a.key === k)
+            if (!hit || event.isAutoRepeat) return
+            root.run(hit.id)
+        }
+        event.accepted = true
+    }
+
+    // --- View ------------------------------------------------------------------
+    property real intro: 0
+    NumberAnimation on intro { from: 0; to: 1; duration: 260; easing.type: Easing.OutQuint }
+
     Rectangle {
         anchors.fill: parent
-        color: "#b8040407"
-        opacity: root.introProgress
+        color: "#c4050508"
+        opacity: root.intro
         MouseArea { anchors.fill: parent; onClicked: root.cancelRequested() }
     }
 
-    // Dialog
-    Rectangle {
-        id: dialogCard
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 64, 520)
-        height: cardCol.implicitHeight + 48
-        radius: 10
-        color: "#e60a0a0f"
-        border.width: 1
-        border.color: "#2effffff"
-        opacity: root.introProgress
-        focus: true
+    Row {
+        id: ribbon
+        readonly property int sliceH: Math.max(200, Math.min(280, Math.round(root.height * 0.25)))
 
-        Component.onCompleted: forceActiveFocus()
+        visible: root.isHost
+        opacity: root.intro
+        x: Math.round((root.width - width) / 2)
+        y: Math.round((root.height - sliceH) / 2 + (1 - root.intro) * 14)
+        spacing: 10
 
-        Keys.onPressed: event => {
-            const cnt = root.actions.length
-            if (event.key === Qt.Key_Escape) { root.cancelRequested(); event.accepted = true }
-            else if (event.key === Qt.Key_Left || event.key === Qt.Key_A) {
-                if (cnt > 0) root.focusedIdx = (root.focusedIdx - 1 + cnt) % cnt
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_D) {
-                if (cnt > 0) root.focusedIdx = (root.focusedIdx + 1) % cnt
-                event.accepted = true
-            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                if (cnt > 0 && root.focusedIdx >= 0 && root.focusedIdx < cnt) root.actions[root.focusedIdx].run()
-                event.accepted = true
+        Repeater {
+            model: root.actions
+
+            Item {
+                id: slice
+                required property var modelData
+                required property int index
+                readonly property bool sel: index === root.selected
+
+                width: sel ? 212 : 120
+                height: ribbon.sliceH
+                Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutQuint } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: slice.sel ? "#f0121217" : "#d808080c"
+                    border.color: slice.sel ? "#ffffff" : "#34ffffff"
+                    border.width: slice.sel ? 2 : 1
+                }
+
+                DotGlyph {
+                    id: icon
+                    x: (slice.width - width) / 2
+                    y: Math.round(slice.height * 0.42 - height / 2)
+                    rows: root.glyphs[slice.modelData.id]
+                    color: slice.sel ? "#ffffff" : "#8a8a96"
+                }
+
+                Text {
+                    x: (slice.width - width) / 2
+                    y: slice.height - height - 30
+                    text: slice.modelData.label
+                    color: slice.sel ? "#ffffff" : "#8a8a96"
+                    font.family: root.fontSans
+                    font.pixelSize: 14
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    width: parent.width
+                    height: parent.height
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onPositionChanged: root.select(slice.index)
+                    onClicked: root.run(slice.modelData.id)
+                }
             }
         }
+    }
 
+    // Only when there is something to say: countdown, other users, boot target
+    SessionsModel {
+        id: otherSessions
+        includeUnusedSessions: false
+        includeOwnSession: false
+    }
 
-        MouseArea { anchors.fill: parent }
+    Column {
+        visible: root.isHost
+        opacity: root.intro
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: ribbon.y + ribbon.sliceH + 28
+        spacing: 8
 
-        ColumnLayout {
-            id: cardCol
-            anchors.left: parent.left; anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 28; anchors.rightMargin: 28
-            spacing: 20
+        component Note: Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: "#b8b8c4"
+            textFormat: Text.PlainText
+            font.family: root.fontSans
+            font.pixelSize: 14
+        }
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Rectangle {
-                    implicitWidth: 9; implicitHeight: 16; color: "#fafafa"
-                    transform: Matrix4x4 {
-                        matrix: Qt.matrix4x4(1, -0.34, 0, 2,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
-                    }
-                }
-                Text {
-                    text: "Session"
-                    color: "#fafafa"
-                    font.family: root.fontSans; font.pixelSize: 19; font.weight: Font.Bold
-                }
-                Item { Layout.fillWidth: true }
-                Text {
-                    visible: !root.showAllOptions
-                    text: Math.max(0, Math.round(root.remainingTime)) + "s"
-                    color: "#9a9aa8"
-                    font.family: root.fontMono; font.pixelSize: 12
-                }
-            }
-
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#18ffffff" }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Repeater {
-                    model: root.actions
-                    Rectangle {
-                        id: aTile
-                        required property var modelData
-                        required property int index
-                        readonly property bool sel: index === root.focusedIdx
-                        Layout.fillWidth: true
-                        implicitHeight: 68
-                        radius: 6
-                        color: (sel || aMa.containsMouse)
-                               ? (modelData.danger ? "#44ef4444" : "#22ffffff")
-                               : "#14ffffff"
-                        border.width: 1
-                        border.color: (sel || aMa.containsMouse)
-                                      ? (modelData.danger ? "#aaef4444" : "#66ffffff")
-                                      : "#20ffffff"
-                        Behavior on color { ColorAnimation { duration: 110 } }
-
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 4
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: aTile.modelData.label
-                                color: aTile.modelData.danger && (aTile.sel || aMa.containsMouse) ? "#fecaca" : "#fafafa"
-                                font.family: root.fontSans; font.pixelSize: 14; font.weight: Font.DemiBold
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: aTile.modelData.key
-                                color: "#888898"
-                                font.family: root.fontMono; font.pixelSize: 10
-                            }
-                        }
-
-                        MouseArea {
-                            id: aMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onEntered: root.focusedIdx = aTile.index
-                            onClicked: aTile.modelData.run()
-                        }
-                    }
-                }
-            }
-
-            Text {
-                Layout.alignment: Qt.AlignHCenter
-                text: "←/→ select  ·  enter confirm  ·  esc cancel"
-                color: "#6e6e7c"
-                font.family: root.fontMono; font.pixelSize: 10
-            }
+        Note {
+            visible: !root.showAllOptions
+            readonly property string verb: sdtype === ShutdownType.ShutdownTypeReboot ? "Restarting"
+                                           : sdtype === ShutdownType.ShutdownTypeHalt ? "Shutting down" : "Logging out"
+            text: (softwareUpdatePending && sdtype !== ShutdownType.ShutdownTypeNone ? "Installing updates and " + verb.toLowerCase() : verb)
+                  + " in " + (root.session ? root.session.remaining : 30)
+        }
+        Note {
+            visible: otherSessions.count > 0 && (root.showAllOptions || sdtype !== ShutdownType.ShutdownTypeNone)
+            text: otherSessions.count === 1 ? "Another user is still logged in" : otherSessions.count + " other users are still logged in"
+        }
+        Note {
+            visible: rebootToFirmwareSetup
+            text: "Restart opens the firmware setup"
+        }
+        Note {
+            visible: rebootToBootLoaderMenu
+            text: "Restart opens the boot menu"
+        }
+        Note {
+            visible: rebootToBootLoaderEntry !== ""
+            text: "Restart boots " + rebootToBootLoaderEntry
         }
     }
 }

@@ -1,2 +1,2 @@
 .pragma library
-var style = "silent";
+var style = "winter";

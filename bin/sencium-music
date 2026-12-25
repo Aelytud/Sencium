@@ -2,7 +2,7 @@
 # sencium music bar + desktop lyrics (config/quickshell/music).
 #
 #   sencium-music            start it (once; a second start is a no-op)
-#   sencium-music settings   open / close the settings (Super+Shift+L)
+#   sencium-music settings   open / close its page in the settings
 #   sencium-music lyrics     lyrics on / off
 set -euo pipefail
 
@@ -22,7 +22,7 @@ start() {
 
 case "${1:-start}" in
     start)    start ;;
-    settings) start; quickshell ipc -p "$QML" call music settings >/dev/null ;;
+    settings) exec "$REPO/bin/sencium-shell" settings music ;;
     lyrics)   start; quickshell ipc -p "$QML" call music lyrics >/dev/null ;;
     *) echo "usage: sencium-music [start|settings|lyrics]" >&2; exit 2 ;;
 esac
