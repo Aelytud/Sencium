@@ -1,11 +1,17 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import ".."
 import "../common"
 
 FocusScope {
     id: panel
-    property int panelWidth: 560
+    FontMetrics { id: versionFont; font.family: Theme.mono; font.pixelSize: 11 }
+    readonly property int versionStep: Math.min(172, Updates.packages.reduce((step, pkg) =>
+        Math.max(step, 14 + Math.ceil(versionFont.advanceWidth(pkg.old || "")),
+                       14 + Math.ceil(versionFont.advanceWidth(pkg.new || ""))), 115))
+    readonly property int panelWidth: 190 + 2 * versionStep + 208
+    readonly property var stops: [12, 190, 190 + versionStep, panelWidth - 208, panelWidth - 132, panelWidth]
     property var shell
     property bool asking: false
     readonly property string phase: Updates.phase
@@ -42,20 +48,31 @@ FocusScope {
             Rectangle { height: parent.height; width: parent.width * (panel.s.percent || 0) / 100; color: panel.phase === "error" ? Theme.bad : Theme.live; visible: !panel.ready }
         }
 
-        component Cell: Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
+        // Both rows use the same stops, with a gutter before every column.
+        component Cell: Label {
+            required property int col
+            x: panel.stops[col]
+            width: panel.stops[col + 1] - x - 12
+            horizontalAlignment: col >= 3 ? Text.AlignRight : Text.AlignLeft
+            anchors.verticalCenter: parent.verticalCenter
+            font.pixelSize: 12
+            HoverHandler { id: hover }
+            Controls.ToolTip.visible: truncated && hover.hovered
+            Controls.ToolTip.text: text
+        }
         Item {
             width: parent.width; height: 23; visible: Updates.count > 0
-            Cell { x: 12; text: "Package"; color: Theme.subtle }
-            Cell { x: 190; text: "Installed"; color: Theme.subtle }
-            Cell { x: 305; text: "New"; color: Theme.subtle }
-            Cell { anchors.right: parent.right; anchors.rightMargin: 92; text: "Size"; color: Theme.subtle }
-            Cell { anchors.right: parent.right; anchors.rightMargin: 12; text: panel.ready ? "Source" : "State"; color: Theme.subtle }
+            Cell { col: 0; text: "Package"; color: Theme.subtle }
+            Cell { col: 1; text: "Installed"; color: Theme.subtle }
+            Cell { col: 2; text: "New"; color: Theme.subtle }
+            Cell { col: 3; text: "Size"; color: Theme.subtle }
+            Cell { col: 4; text: panel.ready ? "Source" : "State"; color: Theme.subtle }
             Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: Theme.line }
         }
         ListView {
             id: list
             width: parent.width
-            height: Math.min(contentHeight, 16 * 23)
+            height: Math.min(Updates.count, 16) * 23
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: Updates.packages
@@ -68,12 +85,12 @@ FocusScope {
                 readonly property bool busy: Updates.running && (modelData.status === "installing" || modelData.status === "downloading")
                 width: ListView.view.width; height: 23
                 color: busy ? Theme.hover : "transparent"
-                Cell { x: 12; width: 170; text: line.modelData.name; font.weight: line.done ? Font.Normal : Font.Medium; color: line.done ? Theme.subtle : Theme.ink; font.pixelSize: 13 }
-                Cell { x: 190; width: 108; text: line.modelData.old; font.family: Theme.mono; color: line.done ? Theme.subtle : Theme.muted; font.pixelSize: 11 }
-                Cell { x: 305; width: 108; text: line.modelData.new; font.family: Theme.mono; color: line.done ? Theme.subtle : Theme.ink; font.pixelSize: 11 }
-                Cell { anchors.right: parent.right; anchors.rightMargin: 92; text: Updates.sizeText(line.modelData.size); color: line.done ? Theme.subtle : Theme.ink }
+                Cell { col: 0; text: line.modelData.name; font.weight: line.done ? Font.Normal : Font.Medium; color: line.done ? Theme.subtle : Theme.ink; font.pixelSize: 13 }
+                Cell { col: 1; text: line.modelData.old; font: versionFont.font; color: line.done ? Theme.subtle : Theme.muted }
+                Cell { col: 2; text: line.modelData.new; font: versionFont.font; color: line.done ? Theme.subtle : Theme.ink }
+                Cell { col: 3; text: Updates.sizeText(line.modelData.size); color: line.done ? Theme.subtle : Theme.ink }
                 Cell {
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    col: 4
                     text: panel.ready ? line.modelData.source : ({ done: "Installed", installing: "Installing", downloading: "Loading" })[line.modelData.status] || (Updates.running ? "Waiting" : "Skipped")
                     color: line.busy ? Theme.live : line.done ? Theme.subtle : Theme.muted
                 }

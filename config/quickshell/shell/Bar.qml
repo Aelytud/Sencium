@@ -116,16 +116,34 @@ Item {
                 text: Updates.running ? `Updating ${Updates.state.percent}%` : Updates.phase === "error" ? "Update stopped" : Updates.phase === "done" ? "Restart needed" : Updates.count === 1 ? "1 update" : `${Updates.count} updates`
             }
         }
+        // Click: devices, middle click: mute, wheel: volume
         Slot {
-            label: "Quick settings"
+            label: "Sound"
             square: false
-            lit: bar.shell.panel === "quick"
-            onPressed: event => event.button === Qt.MiddleButton ? Quick.toggleMute() : bar.shell.toggle("quick")
+            lit: bar.shell.panel === "sound"
+            onPressed: event => event.button === Qt.MiddleButton ? Quick.toggleMute() : bar.shell.toggle("sound")
             onWheel: step => Quick.setVolume(Quick.volume + 5 * step)
-            Glyph { visible: Notifications.quiet; name: "moon"; width: 22; height: 22; color: Theme.muted }
-            Glyph { name: Quick.wired ? "wired" : "wifi"; width: 22; height: 22; color: Quick.wired || Quick.wifiName ? Theme.ink : Theme.subtle }
             Glyph { name: Quick.muted ? "muted" : "volume"; width: 22; height: 22 }
             BarText { anchors.verticalCenter: parent.verticalCenter; text: Quick.volume; width: 29 }
+        }
+        Slot {
+            label: "Network"
+            lit: bar.shell.panel === "network"
+            onPressed: bar.shell.toggle("network")
+            Glyph { name: Quick.wired ? "wired" : "wifi"; width: 22; height: 22; color: Quick.wired || Quick.wifiName ? Theme.ink : Theme.subtle }
+        }
+        Slot {
+            visible: !!Quick.bluetooth
+            label: "Bluetooth"
+            lit: bar.shell.panel === "bluetooth"
+            onPressed: bar.shell.toggle("bluetooth")
+            Glyph { name: "bluetooth"; width: 22; height: 22; color: Quick.bluetoothName ? Theme.live : Quick.bluetooth?.enabled ? Theme.ink : Theme.subtle }
+        }
+        Slot {
+            label: "Quick settings"
+            lit: bar.shell.panel === "quick"
+            onPressed: bar.shell.toggle("quick")
+            Glyph { name: Notifications.quiet ? "moon" : "sliders"; width: 22; height: 22 }
         }
         Slot {
             label: "Calendar and notifications"

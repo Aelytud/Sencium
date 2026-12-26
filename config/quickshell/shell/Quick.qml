@@ -14,10 +14,55 @@ Singleton {
     readonly property int volume: Math.round((sink?.audio?.volume ?? 0) * 100)
     readonly property bool muted: sink?.audio?.muted ?? false
     readonly property var sinks: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio)
-    PwObjectTracker { objects: root.sinks }
+    PwObjectTracker { objects: [...root.sinks, ...root.sources] }
     function setVolume(percent) { if (sink?.audio) { sink.audio.muted = false; sink.audio.volume = Math.max(0, Math.min(100, percent)) / 100 } }
     function toggleMute() { if (sink?.audio) sink.audio.muted = !sink.audio.muted }
-    function nextSink() { if (sinks.length > 1) Pipewire.preferredDefaultAudioSink = sinks[(sinks.indexOf(sink) + 1) % sinks.length] }
+    function useSink(node) { Pipewire.preferredDefaultAudioSink = node }
+
+    readonly property var source: Pipewire.defaultAudioSource
+    readonly property int micVolume: Math.round((source?.audio?.volume ?? 0) * 100)
+    readonly property bool micMuted: source?.audio?.muted ?? false
+    readonly property var sources: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio)
+    function setMicVolume(percent) { if (source?.audio) { source.audio.muted = false; source.audio.volume = Math.max(0, Math.min(100, percent)) / 100 } }
+    function toggleMic() { if (source?.audio) source.audio.muted = !source.audio.muted }
+    function useSource(node) { Pipewire.preferredDefaultAudioSource = node }
+
+    // PipeWire's own descriptions say little ("Built-in Audio Analog Stereo"),
+    // so the device and its socket come from the sound server as well
+    property var hardware: ({})
+    onSinksChanged: hardwareReader.running = true
+    onSourcesChanged: hardwareReader.running = true
+    Process {
+        id: hardwareReader
+        command: ["sh", "-c", "LC_ALL=C pactl -f json list sinks; echo; LC_ALL=C pactl -f json list sources"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const found = {}
+                for (const line of text.split("\n")) {
+                    let list = []
+                    try { list = JSON.parse(line) } catch (error) { continue }
+                    for (const d of list) found[d.name] = {
+                        product: d.properties?.["device.product.name"] ?? "",
+                        port: (d.ports ?? []).find(port => port.name === d.active_port)?.description ?? ""
+                    }
+                }
+                root.hardware = found
+            }
+        }
+    }
+    function nameOf(node) {
+        const full = node.description || node.nickname || node.name, { product, port } = hardware[node.name] ?? { product: "", port: "" }
+        const glyph = !node.isSink ? "mic" : /hdmi|displayport/i.test(node.name) ? "screen" : /headphone|headset|^bluez/i.test(full + " " + port + " " + node.name) ? "headphones" : "speaker"
+        // The monitor's name instead of the graphics card's
+        if (glyph === "screen") return { title: node.nickname || full, detail: "HDMI / DisplayPort", glyph }
+        for (const name of [product, node.nickname]) {
+            if (name && full.startsWith(name + " ")) return { title: name, detail: full.slice(name.length + 1), glyph }
+        }
+        const title = product.replace(/ (HD )?Audio Controller$| Controller$/i, "")
+        const parts = /^(.+?) ((?:Analog|Digital|Pro) .+|Mono)$/.exec(full)
+        const detail = [title && parts ? parts[1] : "", port || parts?.[2] || ""].filter(Boolean).join(", ")
+        return { title: title || (parts ? parts[1] : full), detail, glyph }
+    }
 
     readonly property var devices: Networking.devices.values
     readonly property bool wired: devices.some(d => d.type === DeviceType.Wired && d.connected)

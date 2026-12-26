@@ -10,6 +10,13 @@ Column {
     property var shell
     readonly property var target: shell.menuTarget
     property var path: []
+    // What the app itself offers, such as a private window. "New window" has its own row.
+    readonly property var actions: {
+        DesktopEntries.applications.values   // read in the background, so look again once it is there
+        const id = /^applications:(.+)\.desktop$/.exec(target.url || "")?.[1]
+        const entry = id ? DesktopEntries.byId(id) : null
+        return entry ? entry.actions.filter(a => !/^(open )?(a )?new window$/i.test(a.name)) : []
+    }
     topPadding: 5
     bottomPadding: 5
 
@@ -57,6 +64,16 @@ Column {
     }
     Line { visible: !!panel.target.task && panel.target.windows.length > 0 }
     Row1 { visible: !!panel.target.task; width: panel.width; height: 26; text: panel.target.windows?.length ? "New window" : "Open"; onClicked: { panel.shell.tasks.requestNewInstance(panel.target.task); panel.shell.close() } }
+    Repeater {
+        model: panel.actions
+        Row1 {
+            required property var modelData
+            width: panel.width; height: 26
+            text: modelData.name
+            onClicked: { modelData.execute(); panel.shell.close() }
+        }
+    }
+    Line { visible: panel.actions.length > 0 }
     Row1 { visible: !!panel.target.url; width: panel.width; height: 26; text: panel.target.pinned ? "Remove from bar" : "Keep in bar"; onClicked: { panel.shell.pin(panel.target.url, !panel.target.pinned); panel.shell.close() } }
     Row1 { visible: !!panel.target.task && panel.target.windows.length > 0; width: panel.width; height: 26; text: panel.target.windows?.length > 1 ? "Close all windows" : "Close window"; onClicked: { panel.shell.tasks.requestClose(panel.target.task); panel.shell.close() } }
 }

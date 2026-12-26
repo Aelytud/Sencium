@@ -3,7 +3,7 @@
 #
 #   sencium-shell on            use it instead of the Plasma panel
 #   sencium-shell off           back to the Plasma panel, exactly as it was
-#   sencium-shell toggle NAME   launcher, clipboard, update, quick or calendar
+#   sencium-shell toggle NAME   launcher, clipboard, update, sound, network, bluetooth, quick or calendar
 #   sencium-shell settings [PAGE]   look, themes, music, updates, system or shortcuts;
 #                               also works without the shell
 #   sencium-shell open APP      show the window of an app, or start it (discord)

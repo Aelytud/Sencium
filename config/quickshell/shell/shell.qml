@@ -1,7 +1,7 @@
 // sencium shell: a bar and its panels, arranged like in KDE
 //
 // What belongs to a place on the bar opens above it: launcher (Meta), update,
-// quick, calendar, toast and menu. What only a shortcut opens comes from the top
+// sound, network, Bluetooth, quick, calendar, toast and menu. What only a shortcut opens comes from the top
 // edge: settings (Meta+Shift+D) and the password prompt.
 //
 // Corners and bar size: common/Look.qml, set in the settings.
@@ -230,7 +230,7 @@ ShellRoot {
                 Keys.onEscapePressed: root.close()
                 Loader {
                     id: loader
-                    readonly property var panels: ({ launcher: launcher, clipboard: clipboardPanel, update: update, quick: quick, calendar: calendar, toast: toast, menu: menu, settings: settings })
+                    readonly property var panels: ({ launcher: launcher, clipboard: clipboardPanel, update: update, quick: quick, network: network, bluetooth: bluetooth, sound: sound, calendar: calendar, toast: toast, menu: menu, settings: settings })
                     property string name: ""
                     focus: true
                     anchors.fill: parent
@@ -242,6 +242,9 @@ ShellRoot {
         Component { id: clipboardPanel; ClipboardPanel { focus: true; shell: root } }
         Component { id: update; UpdatePanel { focus: true; shell: root } }
         Component { id: quick; QuickPanel { shell: root } }
+        Component { id: network; ConnectionsPanel { shell: root; focus: true } }
+        Component { id: bluetooth; ConnectionsPanel { shell: root; focus: true; bluetooth: true } }
+        Component { id: sound; SoundPanel { shell: root } }
         Component { id: calendar; CalendarPanel { shell: root } }
         Component { id: toast; ToastPanel { shell: root } }
         Component { id: menu; MenuPanel { shell: root } }
