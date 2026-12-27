@@ -151,7 +151,7 @@ All Quickshell overlays share one OLED component library (`config/quickshell/com
 
 **Network and Bluetooth** Open either taskbar icon or its Quick settings tile to manage connections. The Network panel lists wired connections and nearby Wi-Fi networks. Choose Connect to join a network. In Bluetooth, choose Scan to look for nearby devices for 30 seconds, then Pair or Connect. Use the settings buttons for advanced options.
 
-**Auto lock and sleep** Turn them off in the Quick settings or on the System page of the settings. Locking by hand still works, and a restart turns them back on too.
+**Auto lock and sleep** Turn them off in the Quick settings or on the System page of the settings. A cup stays in the taskbar while they are off; click it to turn them back on. Locking by hand still works, and a restart turns them back on too.
 
 **Settings** (`Meta+Shift+D`, a right click on an empty spot of the bar, or `bin/sencium-shell settings [PAGE]`): One menu for the look (corners round, square or cut, bar size and wallpaper), themes, music, updates, KDE's system settings and the shortcuts, including which `Meta+Shift` letters are still free. The corner setting applies to every sencium menu (`config/quickshell/common/Look.qml`); the window switcher and the Plasma style are always round. The menu also works without the shell.
 

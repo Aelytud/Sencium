@@ -152,6 +152,13 @@ Item {
             Glyph { name: "bluetooth"; width: 22; height: 22; color: Quick.bluetoothName ? Theme.live : Quick.bluetooth?.enabled ? Theme.ink : Theme.subtle }
         }
         Slot {
+            // Only a reminder while it is on; the switch is in the quick settings
+            visible: Quick.awake
+            label: "Auto lock and sleep are off. Click to turn them back on"
+            onPressed: Quick.awake = false
+            Glyph { name: "cup"; width: 22; height: 22; color: Theme.live }
+        }
+        Slot {
             label: "Quick settings"
             lit: bar.shell.panel === "quick"
             onPressed: bar.shell.toggle("quick")
