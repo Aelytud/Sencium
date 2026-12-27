@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sencium Mixer
+Comment=Keeps the Pulsemeeter audio channels connected
+Exec=__SENCIUM_DIR__/bin/sencium-mixer run
+Icon=audio-card
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=1

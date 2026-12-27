@@ -57,14 +57,7 @@ Column {
     }
     Tile { x: 12; width: panel.width - 24; glyph: "cup"; text: Quick.awake ? "Auto lock and sleep are off" : "Turn off auto lock and sleep"; on: Quick.awake; settings: "kcm_powerdevilprofilesconfig"; onToggled: Quick.awake = !Quick.awake }
     Item { width: 1; height: 6 }
-    Slide { x: 12; width: panel.width - 24; iconLabel: "Mute"; glyph: Quick.muted ? "muted" : "volume"; value: Quick.volume; onMoved: v => Quick.setVolume(v); onPressedIcon: Quick.toggleMute() }
     Slide { x: 12; width: panel.width - 24; visible: Quick.brightness >= 0; glyph: "sun"; value: Quick.brightness; onMoved: v => Quick.setBrightness(v) }
-    Row1 {
-        width: parent.width; height: 28; inset: 12
-        text: Quick.sink ? Quick.nameOf(Quick.sink).title : "No sound output"
-        hint: "Choose  ›"
-        onClicked: panel.shell.toggle("sound")
-    }
     Item {
         visible: !!Quick.player
         width: parent.width; height: 50

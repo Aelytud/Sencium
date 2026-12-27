@@ -13,19 +13,50 @@ Singleton {
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property int volume: Math.round((sink?.audio?.volume ?? 0) * 100)
     readonly property bool muted: sink?.audio?.muted ?? false
-    readonly property var sinks: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio)
-    PwObjectTracker { objects: [...root.sinks, ...root.sources] }
+    readonly property var sinks: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio && n.name !== "ToMic")
+    PwObjectTracker { objects: [...root.sinks, ...root.sources, ...root.streams, root.toMic, root.micMix].filter(Boolean) }
     function setVolume(percent) { if (sink?.audio) { sink.audio.muted = false; sink.audio.volume = Math.max(0, Math.min(100, percent)) / 100 } }
     function toggleMute() { if (sink?.audio) sink.audio.muted = !sink.audio.muted }
-    function useSink(node) { Pipewire.preferredDefaultAudioSink = node }
+    function useSink(node) { if (mixing) mixer("output", node.name); else Pipewire.preferredDefaultAudioSink = node }
 
     readonly property var source: Pipewire.defaultAudioSource
-    readonly property int micVolume: Math.round((source?.audio?.volume ?? 0) * 100)
-    readonly property bool micMuted: source?.audio?.muted ?? false
-    readonly property var sources: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio)
-    function setMicVolume(percent) { if (source?.audio) { source.audio.muted = false; source.audio.volume = Math.max(0, Math.min(100, percent)) / 100 } }
-    function toggleMic() { if (source?.audio) source.audio.muted = !source.audio.muted }
-    function useSource(node) { Pipewire.preferredDefaultAudioSource = node }
+    readonly property var sources: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio && n.name !== "MicMix")
+    function useSource(node) { if (mixing) mixer("mic", node.name); else Pipewire.preferredDefaultAudioSource = node }
+
+    // Apps in the microphone (bin/sencium-mixer): others hear MicMix, which is
+    // the real microphone plus whatever plays on ToMic
+    readonly property var toMic: Pipewire.nodes.values.find(n => n.name === "ToMic" && n.audio) ?? null
+    readonly property var micMix: Pipewire.nodes.values.find(n => n.name === "MicMix") ?? null
+    readonly property bool mixing: !!toMic && !!micMix
+    readonly property var mic: mixing ? Pipewire.linkGroups.values.find(l => l.target === micMix && sources.includes(l.source))?.source ?? null : source
+    readonly property var streams: Pipewire.nodes.values.filter(n => n.isStream && n.isSink && n.audio)
+    // One entry per app. The voice chat is missing on purpose: it would echo.
+    readonly property var apps: {
+        const found = new Map()
+        for (const stream of streams) {
+            const p = stream.properties, name = p["application.name"] || stream.description || stream.name
+            if (!p["object.serial"] || name === "WEBRTC VoiceEngine") continue
+            const app = found.get(name) ?? { name: name, icon: p["application.icon-name"] || p["application.process.binary"] || name.toLowerCase(), serials: [], inMic: false }
+            app.serials.push(p["object.serial"])
+            if (Pipewire.linkGroups.values.some(l => l.source === stream && l.target === toMic)) app.inMic = true
+            found.set(name, app)
+        }
+        return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
+    }
+    // Quickshell does not read the volume of virtual microphones
+    property bool micMixMuted: false
+    function readMicMix() { micMixReader.running = true }
+    function toggleMicMix() { micMixMuted = !micMixMuted; Quickshell.execDetached(["pactl", "set-source-mute", "MicMix", micMixMuted ? "1" : "0"]) }
+    Process {
+        id: micMixReader
+        command: ["pactl", "get-source-mute", "MicMix"]
+        environment: ({ LC_ALL: "C" })
+        stdout: StdioCollector { onStreamFinished: if (text.trim()) root.micMixMuted = /yes/.test(text) }
+    }
+    function mixer(...args) { Quickshell.execDetached([Quickshell.shellDir + "/../../../bin/sencium-mixer", ...args]) }
+    function putInMic(app, on) {
+        for (const serial of app.serials) Quickshell.execDetached(["pactl", "move-sink-input", String(serial), on ? "ToMic" : sink?.name ?? "@DEFAULT_SINK@"])
+    }
 
     // PipeWire's own descriptions say little ("Built-in Audio Analog Stereo"),
     // so the device and its socket come from the sound server as well

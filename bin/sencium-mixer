@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""sencium-mixer: puts apps into the microphone, with Pulsemeeter.
+
+  sencium-mixer setup           write the channels and start them
+  sencium-mixer setup --reset   replace an existing Pulsemeeter setup (it is backed up)
+  sencium-mixer start           create and connect the channels, make MicMix the default
+  sencium-mixer run             start, then stay and reconnect whatever gets lost
+  sencium-mixer output NAME     play on another device, ToMic included
+  sencium-mixer mic NAME        use another microphone behind MicMix
+  sencium-mixer status          channels, volume and connections
+
+MicMix is the default microphone: the real one plus every app that plays on
+ToMic, which is heard on the output device as well. The default output stays the
+real device.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "pulsemeeter/config.json"
+CHANNELS = ["ToMic"]
+MICROPHONE = "MicMix"
+WAIT = 30    # seconds for the sound card to show up after login
+
+
+def pactl(*args):
+    return subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5,
+                          env={**os.environ, "LC_ALL": "C"}, check=True).stdout
+
+
+def listed(kind):
+    return json.loads(pactl("-f", "json", "list", kind))
+
+
+def device(name, nick, kind, group, channels, connections=None):
+    return {"name": name, "nick": nick, "description": nick, "device_type": kind, "device_class": group,
+            "channels": len(channels), "channel_list": channels, "selected_channels": [True] * len(channels),
+            "volume": [100] * len(channels), "primary": None if group == "hardware" else name == MICROPHONE,
+            "connections": connections or {"a": {}, "b": {}}}
+
+
+def connection(nick, state, inputs):
+    return {"nick": nick, "state": state, "input_sel_channels": [True] * inputs, "output_sel_channels": [True, True]}
+
+
+def config(old):
+    sinks, sources = listed("sinks"), listed("sources")
+    output, microphone = pactl("get-default-sink").strip(), pactl("get-default-source").strip()
+    # Once a channel is the default, the real device is in the old setup
+    virtual = {d["name"] for group in ("vi", "b") for d in old.get(group, {}).values()}
+    if output in virtual:
+        output = old.get("a", {}).get("1", {}).get("name", output)
+    if microphone in virtual:
+        microphone = old.get("hi", {}).get("1", {}).get("name", microphone)
+    sink = next((s for s in sinks if s["name"] == output), None)
+    source = next((s for s in sources if s["name"] == microphone), None)
+    if not sink or output in CHANNELS:
+        sys.exit("sencium-mixer: select a real output device first")
+    stereo = ["front-left", "front-right"]
+    outputs = sink["channel_map"].split(",")
+    devices = {
+        "a": {"1": device(output, sink["description"], "sink", "hardware", outputs)},
+        "b": {"1": device(MICROPHONE, MICROPHONE, "source", "virtual", stereo)},
+        "vi": {str(number): device(name, name, "sink", "virtual", stereo, {
+            "a": {"1": connection(sink["description"], True, 2)}, "b": {"1": connection(MICROPHONE, True, 2)},
+        }) for number, name in enumerate(CHANNELS, 1)},
+        "hi": {},
+    }
+    if source and not microphone.endswith(".monitor") and microphone != MICROPHONE:
+        inputs = source["channel_map"].split(",")
+        devices["hi"]["1"] = device(microphone, source["description"], "source", "hardware", inputs, {
+            "a": {"1": connection(sink["description"], False, len(inputs))},
+            "b": {"1": connection(MICROPHONE, True, len(inputs))},
+        })
+    return {"devices": devices, "vumeters": True, "cleanup": False, "tray": False}
+
+
+def setup(reset):
+    if CONFIG.exists() and not reset:
+        print("Channels: kept")
+    else:
+        old = json.loads(CONFIG.read_text())["devices"] if CONFIG.exists() else {}
+        new = config(old)
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        if CONFIG.exists():
+            shutil.copy2(CONFIG, CONFIG.with_name(f"config-{time.strftime('%Y%m%d-%H%M%S')}.bak"))
+        CONFIG.write_text(json.dumps(new, indent="\t"))
+        print("Channels: written")
+        clear(old, new["devices"])
+    return start()
+
+
+def use(group, name):
+    """Swaps the real device of the setup; everything else in it stays."""
+    if not CONFIG.exists():
+        sys.exit("sencium-mixer: no channels yet, run: bin/sencium-mixer setup")
+    kind = "sinks" if group == "a" else "sources"
+    found = next((d for d in listed(kind) if d["name"] == name), None)
+    if not found or name in (*CHANNELS, MICROPHONE) or name.endswith(".monitor"):
+        sys.exit(f"sencium-mixer: no such device: {name}")
+    setup = json.loads(CONFIG.read_text())
+    old = json.loads(CONFIG.read_text())["devices"]
+    devices, channels = setup["devices"], found["channel_map"].split(",")
+    before = devices[group].get("1", {})
+    if group == "a":
+        devices["a"]["1"] = device(name, found["description"], "sink", "hardware", channels)
+        for source in [*devices["vi"].values(), *devices["hi"].values()]:
+            link = source["connections"]["a"].get("1", {})
+            source["connections"]["a"]["1"] = connection(found["description"], link.get("state", False), source["channels"])
+    else:
+        states = {side: before.get("connections", {}).get(side, {}).get("1", {}).get("state", side == "b") for side in "ab"}
+        devices["hi"]["1"] = device(name, found["description"], "source", "hardware", channels, {
+            "a": {"1": connection(devices["a"]["1"]["nick"], states["a"], len(channels))},
+            "b": {"1": connection(MICROPHONE, states["b"], len(channels))},
+        })
+    new = CONFIG.with_suffix(".new")
+    new.write_text(json.dumps(setup, indent="\t"))
+    new.replace(CONFIG)
+    if group == "a":
+        pactl("set-default-sink", name)
+    clear(old, devices)
+    return start()
+
+
+def clear(old, new):
+    """Removes what is no longer used; apps on a removed channel go to the real output."""
+    names = lambda devices: {d["name"] for group in ("vi", "b") for d in devices.get(group, {}).values()}
+    # A device that was replaced must not stay connected
+    real = lambda devices, group: {d["name"] for d in devices.get(group, {}).values()}
+    left = {(name, MICROPHONE) for name in real(old, "hi") - real(new, "hi")}
+    left |= {(channel, name) for channel in CHANNELS for name in real(old, "a") - real(new, "a")}
+    for pair in left & links():
+        subprocess.run(["pw-link", "-d", *pair], check=True)
+    gone = names(old) - names(new)
+    if not gone:
+        return
+    output = new["a"]["1"]["name"]
+    if pactl("get-default-sink").strip() in gone:
+        pactl("set-default-sink", output)
+    sinks = {s["index"] for s in listed("sinks") if s["name"] in gone}
+    for stream in listed("sink-inputs"):
+        if stream["sink"] in sinks:
+            pactl("move-sink-input", str(stream["index"]), output)
+    for name in sorted(gone & {d["name"] for kind in ("sinks", "sources") for d in listed(kind)}):
+        subprocess.run(["pw-cli", "destroy", name], check=True, stdout=subprocess.DEVNULL)
+        print(f"  {name}: removed")
+
+
+def start():
+    if not CONFIG.exists():
+        sys.exit("sencium-mixer: no channels yet, run: bin/sencium-mixer setup")
+    devices = json.loads(CONFIG.read_text())["devices"]
+    wanted = {d["name"] for group in ("a", "hi") for d in devices[group].values()}
+    # Pulsemeeter skips connections to devices that are not there yet
+    end = time.monotonic() + WAIT
+    while time.monotonic() < end:
+        try:
+            missing = wanted - {d["name"] for kind in ("sinks", "sources") for d in listed(kind)}
+        except (subprocess.SubprocessError, ValueError):
+            missing = wanted
+        if not missing:
+            break
+        time.sleep(0.5)
+    else:
+        print(f"sencium-mixer: not connected: {', '.join(sorted(missing))}", file=sys.stderr)
+    code = subprocess.run(["pulsemeeter", "init"]).returncode
+    if code == 0:
+        pactl("set-default-source", MICROPHONE)
+    return code
+
+
+def links():
+    """Which device feeds which, as pairs of names."""
+    out = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, timeout=5).stdout
+    found, port = set(), ""
+    for line in out.splitlines():
+        if not line.startswith(" "):
+            port = line.rpartition(":")[0]
+        elif "|->" in line:
+            found.add((port, line.split("|->")[1].strip().rpartition(":")[0]))
+    return found
+
+
+def broken():
+    """A channel is gone, or a connection between two present devices."""
+    devices = json.loads(CONFIG.read_text())["devices"]
+    there = {d["name"] for kind in ("sinks", "sources") for d in listed(kind)}
+    if any(d["name"] not in there for group in ("vi", "b") for d in devices[group].values()):
+        return True
+    have = links()
+    for source in [*devices["vi"].values(), *devices["hi"].values()]:
+        for group, targets in source["connections"].items():
+            for number, wanted in targets.items():
+                pair = (source["name"], devices[group][number]["name"])
+                if wanted["state"] and there.issuperset(pair) and pair not in have:
+                    return True
+    return False
+
+
+def window_open():
+    # Its window reconnects by itself and saves changes only when it closes
+    return "true" in subprocess.run(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                     "org.freedesktop.DBus", "NameHasOwner", "s", "org.pulsemeeter.pulsemeeter"],
+                                    capture_output=True, text=True, timeout=5).stdout
+
+
+def run():
+    while True:
+        try:
+            start()
+            # Ends together with the sound server; then everything starts over
+            with subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "LC_ALL": "C"}) as events:
+                for line in events.stdout:
+                    if not ("'new'" in line or "'remove'" in line) or not (" sink #" in line or " source #" in line):
+                        continue
+                    time.sleep(1)    # its ports follow a moment later
+                    if broken() and not window_open():
+                        print("sencium-mixer: reconnecting", flush=True)
+                        subprocess.run(["pulsemeeter", "init"])
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            print(f"sencium-mixer: {error}", file=sys.stderr, flush=True)
+        time.sleep(3)
+
+
+def status():
+    pairs = links()
+    there = {d["name"]: d for kind in ("sinks", "sources") for d in listed(kind)}
+    for name in [*CHANNELS, MICROPHONE]:
+        found = there.get(name)
+        volume = next(iter(found["volume"].values()))["value_percent"] if found else "missing"
+        print(f"{name}: {volume}{', muted' if found and found['mute'] else ''}")
+        for source, target in sorted(pairs):
+            if name == source and name != MICROPHONE:
+                print(f"  -> {target}")
+            elif name == target and name == MICROPHONE:
+                print(f"  <- {source}")
+    return 0 if all(name in there for name in [*CHANNELS, MICROPHONE]) else 1
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("setup", "start", "run", "output", "mic") and not shutil.which("pulsemeeter"):
+        sys.exit("sencium-mixer: pulsemeeter is not installed")
+    if args and args[0] == "setup" and set(args[1:]) <= {"--reset"}:
+        return setup("--reset" in args)
+    if args == ["start"]:
+        return start()
+    if args == ["run"]:
+        return run()
+    if len(args) == 2 and args[0] in ("output", "mic"):
+        return use("a" if args[0] == "output" else "hi", args[1])
+    if args == ["status"]:
+        return status()
+    print(__doc__.strip())
+    return 0 if args in ([], ["help"], ["-h"], ["--help"]) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

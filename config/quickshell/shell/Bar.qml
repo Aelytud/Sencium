@@ -130,13 +130,11 @@ Item {
         }
         // Click: devices, middle click: mute, wheel: volume
         Slot {
-            label: "Sound"
-            square: false
+            label: Quick.muted ? "Sound is muted" : `Sound ${Quick.volume}%`
             lit: bar.shell.panel === "sound"
             onPressed: event => event.button === Qt.MiddleButton ? Quick.toggleMute() : bar.shell.toggle("sound")
             onWheel: step => Quick.setVolume(Quick.volume + 5 * step)
             Glyph { name: Quick.muted ? "muted" : "volume"; width: 22; height: 22 }
-            BarText { anchors.verticalCenter: parent.verticalCenter; text: Quick.volume; width: 29 }
         }
         Slot {
             label: "Network"
@@ -169,7 +167,6 @@ Item {
             square: false
             lit: bar.shell.panel === "calendar"
             onPressed: bar.shell.toggle("calendar")
-            Rectangle { visible: Notifications.history.length > 0; width: 6; height: 6; radius: Look.radius(3); color: Theme.live; anchors.verticalCenter: parent.verticalCenter }
             BarText { anchors.verticalCenter: parent.verticalCenter; text: Qt.formatDate(bar.shell.now, "dd.MM.yyyy"); color: Theme.muted }
             BarText { anchors.verticalCenter: parent.verticalCenter; text: Qt.formatTime(bar.shell.now, "HH:mm"); font.weight: Font.DemiBold }
         }
