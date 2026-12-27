@@ -9,12 +9,27 @@ Item {
     required property var shell
     required property var previews
 
+    property Item tipOf: null
+    property bool tipReady: false
+    onTipOfChanged: { tipReady = false; if (tipOf) tipDelay.restart(); else tipDelay.stop() }
+    Timer { id: tipDelay; interval: 400; onTriggered: bar.tipReady = true }
+    Item {
+        visible: bar.tipReady && bar.tipOf !== null && !bar.shell.panel
+        width: tipText.implicitWidth + 20
+        height: 28
+        x: visible ? Math.round(Math.max(Theme.gap, Math.min(bar.width - width - Theme.gap, bar.tipOf.mapToItem(bar, bar.tipOf.width / 2, 0).x - width / 2))) : 0
+        y: -height - Theme.gap
+        Popup { anchors.fill: parent }
+        Label { id: tipText; anchors.centerIn: parent; text: bar.tipOf?.tip ?? "" }
+    }
+
     component BarText: Label { font.pixelSize: Theme.bar < 48 ? 14 : 16 }
     component Slot: Item {
         id: slot
         property bool lit: false
         property alias hovered: mouse.containsMouse
         property string label: ""
+        property string tip: label      // shown above the bar while the pointer rests here
         default property alias content: row.data
         signal pressed(var mouse)
         signal wheel(int step)
@@ -35,6 +50,7 @@ Item {
             cursorShape: Qt.PointingHandCursor
             onClicked: event => slot.pressed(event)
             onWheel: event => slot.wheel(event.angleDelta.y > 0 ? 1 : -1)
+            onContainsMouseChanged: if (containsMouse && slot.tip) bar.tipOf = slot; else if (bar.tipOf === slot) bar.tipOf = null
         }
     }
 
@@ -56,6 +72,7 @@ Item {
                 required property int index
                 readonly property bool open: !model.IsLauncher
                 label: model.display || ""
+                tip: ""
                 lit: open && model.IsActive
                 visible: !model.SkipTaskbar
                 onHoveredChanged: hovered ? bar.previews.enter(task) : bar.previews.leave(task)
@@ -106,15 +123,10 @@ Item {
         }
         Slot {
             visible: Updates.shown
-            square: false
-            label: "Updates"
+            label: Updates.running ? `Updating ${Updates.state.percent}%` : Updates.phase === "error" ? "Update stopped" : Updates.phase === "done" ? "Restart needed" : Updates.count === 1 ? "1 update" : `${Updates.count} updates`
             lit: bar.shell.panel === "update"
             onPressed: bar.shell.toggle("update")
             Glyph { name: "up"; width: 22; height: 22; color: Updates.running ? Theme.live : Updates.phase === "error" ? Theme.bad : Theme.ink }
-            BarText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: Updates.running ? `Updating ${Updates.state.percent}%` : Updates.phase === "error" ? "Update stopped" : Updates.phase === "done" ? "Restart needed" : Updates.count === 1 ? "1 update" : `${Updates.count} updates`
-            }
         }
         // Click: devices, middle click: mute, wheel: volume
         Slot {
@@ -140,9 +152,11 @@ Item {
             Glyph { name: "bluetooth"; width: 22; height: 22; color: Quick.bluetoothName ? Theme.live : Quick.bluetooth?.enabled ? Theme.ink : Theme.subtle }
         }
         Slot {
-            label: Quick.awake ? "Stay awake: on" : "Stay awake: off"
-            onPressed: Quick.awake = !Quick.awake
-            Glyph { name: "cup"; width: 22; height: 22; color: Quick.awake ? Theme.live : Theme.subtle }
+            // Only a reminder while it is on; the switch is in the quick settings
+            visible: Quick.awake
+            label: "Auto lock and sleep are off. Click to turn them back on"
+            onPressed: Quick.awake = false
+            Glyph { name: "cup"; width: 22; height: 22; color: Theme.live }
         }
         Slot {
             label: "Quick settings"

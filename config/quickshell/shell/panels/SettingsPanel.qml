@@ -313,6 +313,13 @@ FocusScope {
     Component {
         id: system
         Column {
+            Choice {
+                visible: panel.shell.hasBar     // the inhibitor belongs to the shell
+                text: "Lock and sleep automatically"
+                value: Quick.awake ? "off" : "on"
+                options: [["on", "On"], ["off", "Off until restart"]]
+                onPicked: v => Quick.awake = v === "off"
+            }
             Repeater {
                 model: [["Displays", "kcm_kscreen"], ["Sound", "kcm_pulseaudio"], ["Network", "kcm_networkmanagement"], ["Bluetooth", "kcm_bluetooth"], ["Energy", "kcm_powerdevilprofilesconfig"],
                         ["Keyboard", "kcm_keyboard"], ["Mouse", "kcm_mouse"], ["Notifications", "kcm_notifications"], ["Default apps", "kcm_componentchooser"], ["All system settings", ""]]

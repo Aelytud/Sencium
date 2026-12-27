@@ -40,7 +40,7 @@ Column {
         }
     }
     Grid {
-        x: 12; topPadding: 12; bottomPadding: 6; columns: 2; spacing: 4
+        x: 12; topPadding: 12; bottomPadding: 4; columns: 2; spacing: 4
         Tile {
             glyph: Quick.wired ? "wired" : "wifi"
             text: Quick.wired ? "Wired" : Quick.wifiName || "Wi-Fi"
@@ -55,6 +55,8 @@ Column {
         Tile { glyph: "moon"; text: "Night light"; on: Quick.night; settings: "kcm_nightlight"; onToggled: Quick.toggleNight() }
         Tile { glyph: "bell"; text: "Do not disturb"; on: Notifications.quiet; settings: "kcm_notifications"; onToggled: Notifications.quiet = !Notifications.quiet }
     }
+    Tile { x: 12; width: panel.width - 24; glyph: "cup"; text: Quick.awake ? "Auto lock and sleep are off" : "Turn off auto lock and sleep"; on: Quick.awake; settings: "kcm_powerdevilprofilesconfig"; onToggled: Quick.awake = !Quick.awake }
+    Item { width: 1; height: 6 }
     Slide { x: 12; width: panel.width - 24; iconLabel: "Mute"; glyph: Quick.muted ? "muted" : "volume"; value: Quick.volume; onMoved: v => Quick.setVolume(v); onPressedIcon: Quick.toggleMute() }
     Slide { x: 12; width: panel.width - 24; visible: Quick.brightness >= 0; glyph: "sun"; value: Quick.brightness; onMoved: v => Quick.setBrightness(v) }
     Row1 {
