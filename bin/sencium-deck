@@ -6,7 +6,7 @@
   sencium-deck start           run OpenDeck in the background
   sencium-deck status          what is installed
 
-Pages: Desktop, Media, System, Live. The bottom corners switch between them.
+Pages: Main, Record. The bottom corners switch between them.
 Setup leaves pages that already exist alone, so changes made in OpenDeck stay.
 """
 
@@ -32,11 +32,12 @@ OWN = "dev.sencium.deck.sdPlugin"
 STARTER = "com.amansprojects.starterpack.sdPlugin"
 BUNDLED = Path("/usr/lib/opendeck/plugins")
 SENCIUM, AUDIO = "dev.sencium.deck", "fr.jourdois.pipewire"
-VOICE = "WEBRTC VoiceEngine"    # what Discord calls its sound
+DISCORD = "me.amankhanna.oadiscord"    # optional, needs a Discord login
 # Elgato models with 5 × 3 keys: original, original V2, MK.2, scissor keys
 MODELS = {"0060", "006D", "0080", "00A5"}
-PAGES = ["Desktop", "Media", "System", "Live"]
-INK, MUTED = "#f5f5f5", "#a9a9ae"
+PAGES = ["Main", "Record"]
+FORMER = ["Desktop", "Media", "System", "Live"]    # moved to the backups by --reset
+INK, MUTED, ORANGE = "#f5f5f5", "#a9a9ae", "#ff5a00"
 
 # Line icons on a 24 px grid, as in config/quickshell/shell/Glyph.qml
 GLYPHS = {
@@ -46,17 +47,10 @@ GLYPHS = {
     "plus": "M3 9.500h3.500L11 6v12l-4.500-3.500H3z M15 12h6 M18 9v6",
     "lyrics": "M4 6h16 M4 10.500h11 M4 15h16 M4 19.500h8",
     "tune": "M4 7h9 M17 7h3 M15 5v4 M4 12h3 M11 12h9 M9 10v4 M4 17h11 M19 17h1 M17 15v4",
-    "ask": "M4 5h16v11h-9l-4.500 4V16H4z",
-    "clipboard": "M8 5H5.500v15h13V5H16 M8.500 3.500h7v3.500h-7z M8.500 11.500h7 M8.500 15.500h5",
-    "crop": "M7 3v14h14 M3 7h14v14",
+    "stream": "M3.500 5h17v11.500h-17z M9 20h6 M12 13.500V8 M9.500 10.500L12 8l2.500 2.500",
     "folder": "M3 6h6.500l2 2.500H21V19H3z",
     "window": "M3.500 5h17v14h-17z M3.500 9.500h17",
     "region": "M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M12 9.500a2.500 2.500 0 1 1 0 5a2.500 2.500 0 1 1 0-5z",
-    "picture": "M4 5h16v14H4z M4 16l5-5 4 4 2.500-2.500L20 17 M15 8.500h1",
-    "palette": "M12 4a8 8 0 1 0 0 16c1.500 0 1.500-1.500 1-2.500s0-2.500 1.500-2.500H17c2 0 3-1.500 3-3.500C20 7 16.500 4 12 4z M8 11h.1 M11 8h.1 M15 8.500h.1",
-    "lock": "M5.500 11h13v9h-13z M8 11V8a4 4 0 0 1 8 0v3",
-    "bulb": "M9 17.500c0-2.500-3-3.500-3-7.500a6 6 0 0 1 12 0c0 4-3 5-3 7.500z M9.500 20.500h5",
-    "speaker": "M7 3.500h10v17H7z M12 11.500a2.500 2.500 0 1 1 0 5a2.500 2.500 0 1 1 0-5z M12 7h.1",
 }
 
 
@@ -72,23 +66,6 @@ def glyph_svg(name, label="", color=INK):
 def draw(svg, target):
     subprocess.run(["rsvg-convert", "-w", "144", "-h", "144", "-o", str(target)],
                    input=svg.encode(), check=True)
-
-
-def app_icon(names, target):
-    """Draws an app's icon from the icon theme onto a key."""
-    for name in names:
-        found = subprocess.run(["kiconfinder6", name], capture_output=True, text=True).stdout.strip()
-        if found and Path(found).is_file():
-            path = Path(found).resolve()
-            kind = "svg+xml" if path.suffix in (".svg", ".svgz") else "png"
-            if path.suffix == ".svgz":
-                continue
-            import base64
-            data = base64.b64encode(path.read_bytes()).decode()
-            draw(f'<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><image x="20" y="20" width="104" '
-                 f'height="104" href="data:image/{kind};base64,{data}"/></svg>', target)
-            return True
-    return False
 
 
 # ── Plugins ──────────────────────────────────────────────────────────
@@ -196,62 +173,33 @@ class Builder:
         return self.key("com.amansprojects.starterpack", "runcommand",
                         {"down": None, "up": f"setsid -f {command} >/dev/null 2>&1", "rotate": None, "file": None, "show": False}, [image])
 
-    def app(self, *desktop_ids, icons=()):
-        data = [Path.home() / ".local/share"] + [Path(p) for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
-        for app in desktop_ids:
-            entry = next((d / "applications" / f"{app}.desktop" for d in data if (d / "applications" / f"{app}.desktop").is_file()), None)
-            if not entry:
-                continue
-            named = [line[5:].strip() for line in entry.read_text(errors="replace").splitlines() if line.startswith("Icon=")][:1]
-            if app_icon([*named, app, *icons], self.icons / f"app-{app}.png"):
-                return self.run(f"'{REPO}/bin/sencium-shell' open {app}", f"plugins/{OWN}/keys/app-{app}.png")
-        return None
-
     def tool(self, command, glyph, label):
         return self.run(f"'{REPO}/bin/{command.split()[0]}' {' '.join(command.split()[1:])}",
                         self.image(f"tool-{glyph}", glyph_svg(glyph, label)))
 
-    def volume(self, mode, glyph, label):
-        return self.key(AUDIO, "volume", {"mode": mode, "step": 5, "limit_100": True}, [self.image(glyph, glyph_svg(glyph, label))], False)
-
-    def voice(self, mode, glyph, label):
-        """Volume of the voice chat; needs no Discord login, unlike a Discord plugin."""
-        return self.key(AUDIO, "appvolume", {"app": VOICE, "mode": mode, "step": 5, "limit_100": True, "name": "Discord"},
-                        [self.image(f"voice-{glyph}", glyph_svg(glyph, label))], False)
+    def app_volume(self, stream, name, mode):
+        """Volume of one app only."""
+        return self.key(AUDIO, "appvolume", {"app": stream, "mode": mode, "step": 5, "limit_100": True, "name": name},
+                        [self.image(f"{name}-{mode}", glyph_svg("minus" if mode == "down" else "plus", name))], False)
 
     def pages(self):
         rgb = Path("/run/sencium-rgb/control").exists()
         return {
-            "Desktop": [
-                self.app("helium", "firefox", icons=["helium-browser"]), self.app("org.kde.dolphin"),
-                self.app("Alacritty", "org.kde.konsole"), self.app("dev.zed.Zed", "visual-studio-code-electron"), self.app("discord"),
-                self.app("steam"), self.app("bitwarden"),
-                self.tool("sencium-switcher ai", "ask", "Ask AI"),
-                self.tool("sencium-shell toggle clipboard", "clipboard", "Clipboard"),
-                self.run("spectacle -r", self.image("tool-crop", glyph_svg("crop", "Screenshot"))),
+            "Main": [
+                *(self.key(SENCIUM, name) for name in ("previous", "next", "shuffle")),
+                self.app_volume("Spotify", "Spotify", "down"), self.app_volume("Spotify", "Spotify", "up"),
+                self.tool("sencium-music lyrics", "lyrics", "Lyrics"), self.tool("sencium-shell settings", "tune", "Settings"),
+                self.key(SENCIUM, "rgb") if rgb else None, self.key(SENCIUM, "clip"),
+                # Only there if the Discord plugin is installed in OpenDeck
+                self.key(DISCORD, "togglescreenshare", images=[self.image("stream-off", glyph_svg("stream", "Stream")),
+                                                               self.image("stream-on", glyph_svg("stream", "Live", ORANGE))], title=False),
             ],
-            "Media": [
-                *(self.key(SENCIUM, name) for name in ("previous", "next", "shuffle", "repeat")), self.app("spotify"),
-                self.volume("down", "minus", "Volume"), self.volume("up", "plus", "Volume"),
-                self.key(AUDIO, "output", {"sinks": sinks()}, [self.image("speaker", glyph_svg("speaker", "Output"))], False),
-                self.tool("sencium-music lyrics", "lyrics", "Lyrics"), self.tool("sencium-shell settings music", "tune", "Music"),
-            ],
-            "System": [
-                self.key(SENCIUM, "cpu"), self.key(SENCIUM, "gpu"), self.key(SENCIUM, "ram"),
-                self.key(SENCIUM, "updates"),
-                self.run(f"sh -c \"'{REPO}/bin/sencium-rgb' status | grep -q off && p=magma || p=off; '{REPO}/bin/sencium-rgb' \\$p\"",
-                         self.image("tool-bulb", glyph_svg("bulb", "RGB"))) if rgb else None,
-                self.tool("sencium-switcher wallpaper", "picture", "Wallpaper"), self.tool("sencium-switcher theme", "palette", "Theme"),
-                self.tool("sencium-shell settings", "tune", "Settings"), self.app("systemsettings"),
-                self.run("loginctl lock-session", self.image("tool-lock", glyph_svg("lock", "Lock"))),
-            ],
-            "Live": [
-                self.app("discord"), self.voice("down", "minus", "Discord"), self.voice("up", "plus", "Discord"),
-                self.key(SENCIUM, "voice"),
-                self.run("spectacle -R w", self.image("tool-window", glyph_svg("window", "Window"))),
+            "Record": [
                 *(self.key(SENCIUM, f"screen{n}") for n in (1, 2, 3)),
+                self.run("spectacle -R w", self.image("tool-window", glyph_svg("window", "Window"))),
                 self.run("spectacle -R r", self.image("tool-region", glyph_svg("region", "Region"))),
-                self.run("sh -c 'd=$(xdg-user-dir VIDEOS)/Screencasts; mkdir -p \"$d\"; xdg-open \"$d\"'", self.image("tool-folder", glyph_svg("folder", "Videos"))),
+                *(self.key(SENCIUM, name) for name in ("cpu", "gpu", "ram", "updates")),
+                self.run("sh -c 'xdg-open \"$(xdg-user-dir VIDEOS)\"'", self.image("tool-folder", glyph_svg("folder", "Videos"))),
             ],
         }
 
@@ -269,14 +217,6 @@ class Builder:
             if key:
                 key["context"] = f"Keypad.{position}.0"
         return {"keys": slots, "sliders": [], "infobars": []}
-
-
-def sinks():
-    try:
-        out = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    return [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
 
 
 # ── Devices, OpenDeck ────────────────────────────────────────────────
@@ -347,6 +287,12 @@ def setup(reset):
                 shutil.copy2(target, backup)
             write_json(target, builder.profile(page, keys))
             print(f"  {page}: written")
+        for page in FORMER if reset else []:
+            if (folder / f"{page}.json").exists():
+                backup = CONFIG / "sencium-backup" / f"{device}-{page}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(folder / f"{page}.json", backup)
+                print(f"  {page}: moved to the backups")
         # Open on the first page, unless another page with keys was selected
         chosen = CONFIG / "profiles" / f"{device}.json"
         try:

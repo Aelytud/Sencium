@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""sencium-clip: keep the last minute of the main screen and save it on demand.
+
+  sencium-clip save      save the last minute; the first time it starts instead
+  sencium-clip start     keep the last minute in memory from now on
+  sencium-clip stop      stop that
+  sencium-clip resume    start again if it was on (used at login)
+  sencium-clip status    on or off, as JSON
+
+Uses gpu-screen-recorder: the graphics card encodes, about 120 MB of memory
+hold the last minute, and nothing is written until a clip is saved. Clips go
+to Videos/Clips. The microphone is in them if Spectacle records it too.
+"""
+
+import json
+import os
+import signal
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SECONDS, KBITS, FPS = 60, 15000, 60
+RECORDER = "gpu-screen-recorder"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PID, LOG = RUNTIME / "sencium-clip.pid", RUNTIME / "sencium-clip.log"
+WANTED = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium/clip"
+
+
+def output(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def notify(title, text="", icon="media-record"):
+    subprocess.run(["notify-send", "-a", "Clips", "-i", icon, title, text], stderr=subprocess.DEVNULL)
+
+
+def running():
+    try:
+        pid = int(PID.read_text())
+        if RECORDER.encode() in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0]:
+            return pid
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def main_screen():
+    try:
+        screens = [o for o in json.loads(output("kscreen-doctor", "-j"))["outputs"] if o.get("enabled")]
+        return min(screens, key=lambda o: o.get("priority") or 99)["name"]
+    except (ValueError, KeyError):
+        return "screen"
+
+
+def start(quiet=False):
+    if running():
+        return 0
+    if not shutil.which(RECORDER):
+        if not quiet:
+            notify("Clips need gpu-screen-recorder", f"sudo pacman -S {RECORDER}", "dialog-information")
+        return 1
+    folder = Path(output("xdg-user-dir", "VIDEOS") or Path.home() / "Videos") / "Clips"
+    folder.mkdir(parents=True, exist_ok=True)
+    microphone = output("kreadconfig6", "--file", "spectaclerc", "--group", "GuiConfig", "--key", "videoRecordMicrophone") == "true"
+    with open(LOG, "w") as log:
+        recorder = subprocess.Popen(
+            [RECORDER, "-w", main_screen(), "-c", "mp4", "-f", str(FPS), "-r", str(SECONDS), "-replay-storage", "ram",
+             "-bm", "cbr", "-q", str(KBITS), "-a", "default_output|default_input" if microphone else "default_output",
+             "-sc", str(Path(__file__).resolve()), "-o", str(folder)],
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    PID.write_text(str(recorder.pid))
+    time.sleep(1.5)
+    if recorder.poll() is not None:
+        PID.unlink(missing_ok=True)
+        notify("Clips could not start", f"See {LOG}", "dialog-error")
+        return 1
+    WANTED.parent.mkdir(parents=True, exist_ok=True)
+    WANTED.touch()
+    if not quiet:
+        notify("Clips are on", "Press again to save the last minute")
+    return 0
+
+
+def stop():
+    WANTED.unlink(missing_ok=True)
+    if pid := running():
+        os.kill(pid, signal.SIGINT)
+        notify("Clips are off")
+    PID.unlink(missing_ok=True)
+    return 0
+
+
+def save():
+    pid = running()
+    if not pid:
+        return start()
+    os.kill(pid, signal.SIGUSR1)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 2 and args[1] == "replay":    # called by the recorder
+        notify("Clip saved", args[0])
+        return 0
+    if args == ["status"]:
+        print(json.dumps({"on": running() is not None, "installed": shutil.which(RECORDER) is not None}))
+        return 0
+    if args == ["resume"]:
+        return start(quiet=True) if WANTED.exists() else 0
+    if len(args) == 1 and args[0] in ("save", "start", "stop"):
+        return {"save": save, "start": start, "stop": stop}[args[0]]()
+    print(__doc__.strip())
+    return 0 if args in ([], ["help"], ["-h"], ["--help"]) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 {
   "Name": "sencium",
-  "Description": "Live system values, media keys and screen recording for the sencium desktop",
+  "Description": "Live system values, media keys, RGB, clips and screen recording for the sencium desktop",
   "Author": "sencium",
   "Version": "1.0.0",
   "Category": "sencium",
@@ -226,6 +226,36 @@
       "UUID": "dev.sencium.deck.voice",
       "Name": "Mute Discord",
       "Tooltip": "Mutes the sound of the Discord voice chat",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.rgb",
+      "Name": "RGB",
+      "Tooltip": "Turns the lighting on or off; orange while it is on",
+      "Icon": "icons/plugin",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "dev.sencium.deck.clip",
+      "Name": "Clip",
+      "Tooltip": "Saves the last minute; the first press turns clips on, a long press off",
       "Icon": "icons/plugin",
       "Controllers": [
         "Keypad"

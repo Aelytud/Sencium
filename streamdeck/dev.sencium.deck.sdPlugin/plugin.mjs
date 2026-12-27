@@ -1,12 +1,15 @@
 // Live keys for OpenDeck: CPU, GPU, RAM, waiting updates, media,
-// mute and screen recording.
+// mute, RGB, clips and screen recording.
 // Only polls while one of its keys is on the page that is showing.
 import { execFile, spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
+import { connect } from "node:net"
 import { totalmem } from "node:os"
 
 const arg = name => process.argv[process.argv.indexOf(name) + 1]
 const read = path => { try { return readFileSync(path, "utf8").trim() } catch { return null } }
+// As close as this display gets to the orange of the keyboard (rgb/sencium-rgbd)
+const ORANGE = "#ff5a00"
 // Written by bin/sencium-deck: where the sencium repository is
 const repo = JSON.parse(read(new URL("config.json", import.meta.url)) || "{}").repo || ""
 
@@ -65,6 +68,39 @@ const screen = number => () => {
     return { screen: number, there: !!name, place, time: since ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "" }
 }
 
+// RGB lighting (rgb/sencium-rgbd) and clips (bin/sencium-clip)
+let light = null, clip = {}
+function rgb(word) {
+    const socket = connect("/run/sencium-rgb/control", () => socket.write(word))
+    socket.setTimeout(2000, () => socket.destroy())
+    socket.on("data", reply => { light = String(reply).trim(); socket.destroy(); draw() })
+    socket.on("error", () => { light = null; draw() })
+}
+function readClip() {
+    execFile(`${repo}/bin/sencium-clip`, ["status"], { timeout: 5000 }, (error, out) => {
+        try { clip = JSON.parse(out) } catch { clip = {} }
+        draw()
+    })
+}
+const isSwitch = kind => kind === "rgb" || kind === "clip"
+const readSwitch = kind => kind === "rgb" ? rgb("status") : readClip()
+let flash = 0    // a clip was just saved
+function press(kind, long) {
+    if (kind === "rgb") return rgb(light === "off" ? "magma" : "off")
+    if (clip.on && !long) { flash = Date.now(); draw(); setTimeout(draw, 1600) }
+    execFile(`${repo}/bin/sencium-clip`, [long ? "stop" : "save"], { timeout: 15000 }, readClip)
+}
+function switchPicture({ kind, on, label }) {
+    const tone = on ? ORANGE : "#a9a9ae"
+    const path = {
+        rgb: "M9 17.500c0-2.500-3-3.500-3-7.500a6 6 0 0 1 12 0c0 4-3 5-3 7.500z M9.500 20.500h5",
+        clip: "M4 12a8 8 0 1 0 2.500-5.800 M6.500 2.500v4h4 M12 7.500V12l3 2"
+    }[kind]
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" font-family="IBM Plex Sans, Geist, sans-serif">
+        <g transform="translate(32 16) scale(3.333)" fill="none" stroke="${tone}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></g>
+        <text x="72" y="130" font-size="21" fill="#a9a9ae" text-anchor="middle">${label}</text></svg>`
+}
+
 // Media: the player that is playing, otherwise the last one, otherwise Spotify.
 // Browsers offer a player too, often before the music app.
 const BUS = "org.mpris.MediaPlayer2", PLAYER = `${BUS}.Player`
@@ -121,7 +157,7 @@ function mediaPicture(m) {
     const label = { shuffle: "Shuffle", repeat: { Playlist: "All", Track: "One" }[m.loop] ?? "Repeat" }[m.media]
     const path = { previous: "M18 5v14L8 12z M6 5v14", next: "M6 5v14l10-7z M18 5v14", play: m.playing ? "M8 5v14 M16 5v14" : "M7 4.500v15L19 12z",
         shuffle: "M3 7h4l10 10h4 M18 14l3 3-3 3 M3 17h4l3-3 M14 10l3-3h4 M18 4l3 3-3 3", repeat: "M4 11V7h15 M16 4l3 3-3 3 M20 13v4H5 M8 14l-3 3 3 3" }[m.media]
-    const tone = !m.there ? "#5c5c62" : lit ? "#f6821f" : label ? "#a9a9ae" : "#f5f5f5"
+    const tone = !m.there ? "#5c5c62" : lit ? ORANGE : label ? "#a9a9ae" : "#f5f5f5"
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="144" height="144" font-family="IBM Plex Sans, Geist, sans-serif">
         ${m.cover ? `<image width="144" height="144" preserveAspectRatio="xMidYMid slice" opacity="0.5" href="${m.cover}" xlink:href="${m.cover}"/>` : ""}
         <g transform="translate(32 ${label ? 16 : 32}) scale(3.333)" fill="none" stroke="${tone}" stroke-width="${m.media === "play" ? 2 : 1.6}" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></g>
@@ -183,7 +219,9 @@ function mutePicture({ mute, muted, level, off }) {
         <text x="72" y="130" font-size="21" fill="${muted ? tone : "#a9a9ae"}" text-anchor="middle">${label}</text></svg>`
 }
 
-const values = { ...Object.fromEntries(MUTES.map(kind => [kind, muteKey(kind)])), ...Object.fromEntries(MEDIA.map(kind => [kind, mediaKey(kind)])), cpu, gpu, ram, updates, screen1: screen(1), screen2: screen(2), screen3: screen(3) }
+const values = { ...Object.fromEntries(MUTES.map(kind => [kind, muteKey(kind)])), ...Object.fromEntries(MEDIA.map(kind => [kind, mediaKey(kind)])), rgb: () => ({ kind: "rgb", on: light && light !== "off", label: light ? "RGB" : "No RGB" }),
+    clip: () => ({ kind: "clip", on: clip.on, label: Date.now() - flash < 1500 ? "Saved" : clip.on ? "Clip" : "Clip off" }),
+    cpu, gpu, ram, updates, screen1: screen(1), screen2: screen(2), screen3: screen(3) }
 function screenPicture({ screen, there, time, place }) {
     const tone = time ? "#ff7b7e" : there ? "#f5f5f5" : "#5c5c62"
     return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" font-family="IBM Plex Sans, Geist, sans-serif" text-anchor="middle">
@@ -193,7 +231,7 @@ function screenPicture({ screen, there, time, place }) {
             : `<text x="72" y="130" font-size="21" fill="#a9a9ae">${there ? place : "No screen"}</text>`}</svg>`
 }
 function picture({ name, share, value, extra, live }) {
-    const tone = live || share >= 90 ? "#f6821f" : "#f5f5f5"
+    const tone = live || share >= 90 ? ORANGE : "#f5f5f5"
     const bar = share === null ? "" : `<rect x="16" y="116" width="112" height="8" rx="4" fill="#313136"/>
         <rect x="16" y="116" width="${Math.max(8, 1.12 * Math.min(100, share)).toFixed(1)}" height="8" rx="4" fill="${tone}"/>`
     return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" font-family="IBM Plex Sans, Geist, sans-serif">
@@ -202,13 +240,14 @@ function picture({ name, share, value, extra, live }) {
         <text x="16" y="94" font-size="46" font-weight="600" fill="${tone}">${value}</text>${bar}</svg>`
 }
 
+const held = new Map()    // context → when it was pressed
 const keys = new Map(), shown = new Map()    // context → kind, context → last picture
 const socket = new WebSocket(`ws://127.0.0.1:${arg("-port")}`)
 const send = message => socket.send(JSON.stringify(message))
 function draw() {
     const now = {}
     for (const [context, kind] of keys) {
-        const image = "data:image/svg+xml," + encodeURIComponent((isMute(kind) ? mutePicture : isMedia(kind) ? mediaPicture : kind.startsWith("screen") ? screenPicture : picture)(now[kind] ??= values[kind]()))
+        const image = "data:image/svg+xml," + encodeURIComponent((isSwitch(kind) ? switchPicture : isMute(kind) ? mutePicture : isMedia(kind) ? mediaPicture : kind.startsWith("screen") ? screenPicture : picture)(now[kind] ??= values[kind]()))
         if (shown.get(context) === image) continue
         shown.set(context, image)
         send({ event: "setImage", context, payload: { image } })
@@ -228,8 +267,11 @@ socket.onmessage = ({ data }) => {
         if (kind.startsWith("screen")) readRecordings()
         if (isMedia(kind)) readMedia()
         if (isMute(kind)) readLevels()
+        if (isSwitch(kind)) readSwitch(kind)
         draw()
     } else if (event === "willDisappear") keys.delete(context)
+    else if (event === "keyDown") held.set(context, Date.now())
+    else if (event === "keyUp" && isSwitch(kind)) press(kind, Date.now() - (held.get(context) ?? Date.now()) > 700)
     else if (event === "keyUp" && isMedia(kind)) control(kind)
     else if (event === "keyUp" && isMute(kind)) mute(kind)
     else if (event === "keyUp" && kind === "updates") start(`${repo}/bin/sencium-shell`, ["toggle", "update"])
@@ -238,7 +280,9 @@ socket.onmessage = ({ data }) => {
         setTimeout(readRecordings, 700)
     } else if (event === "keyUp" && values[kind]) start("plasma-systemmonitor", [])
 }
+start(`${repo}/bin/sencium-clip`, ["resume"])
 watchLevels()
+setInterval(() => { for (const kind of new Set(keys.values())) if (isSwitch(kind)) readSwitch(kind) }, 3000)
 setInterval(() => { if (keys.size) draw() }, 2000)
 setInterval(() => { if ([...keys.values()].some(kind => kind.startsWith("screen"))) readRecordings() }, 1500)
 setInterval(() => { if ([...keys.values()].some(isMedia)) readMedia() }, 2000)

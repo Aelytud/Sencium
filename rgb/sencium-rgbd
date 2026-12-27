@@ -54,6 +54,9 @@ STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/sencium-rgb"))
 CONTROL = RUNTIME / "control"
 PRESET_FILE = STATE / "preset"
 
+# OpenRGB would paint over the pictures on its keys
+LEAVE_ALONE = ("Stream Deck",)
+
 # OpenRGB device types (RGBController.h): 0 motherboard, 1 DRAM, 2 GPU,
 # 3 cooler, 4 LED strip, 5 keyboard, 6 mouse, ...
 TYPE_MOTHERBOARD, TYPE_DRAM, TYPE_GPU, TYPE_COOLER = 0, 1, 2, 3
@@ -225,7 +228,7 @@ def connect():
         raise OSError("OpenRGB has no devices yet")
     devices = []
     for c in ctrls:
-        if not c.leds:
+        if not c.leds or any(name in c.name for name in LEAVE_ALONE):
             continue
         client.set_custom_mode(c.index)
         devices.append(Device(c))

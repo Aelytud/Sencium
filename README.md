@@ -54,13 +54,14 @@ Per-machine answers are asked once and saved outside the repo in `~/.config/senc
 panel=oled                    # normal = always visible, oled = auto-hide
 rgb=no                        # OpenRGB + Magma effects
 streamdeck=no                 # OpenDeck + pages for a Stream Deck
+lyrics_align=no               # experimental, never asked: speech recognition for exact lyrics (2 GB)
 apps=yes                      # install desktop applications
 ai_shortcut=Meta+A            # optional: key for the AI overlay (Copilot/F23 if unset)
 mouse_scroll_factor=1.0       # scroll speed multiplier for mice
 touchpad_scroll_factor=0.35   # scroll speed multiplier for touchpads
 ```
 
-Common flags: `-y` / `--yes` (accept defaults without prompting: RGB and Stream Deck off, reboot off, normal panel), `-n` / `--dry-run`, `--panel normal|oled`, `--rgb` / `--no-rgb`, `--streamdeck` / `--no-streamdeck`, `--reconfigure`, `--sys-update` / `--no-sys-update`, `--login-shell` / `--no-login-shell`, `--restart-plasma` / `--no-restart-plasma`, `--reboot` / `--no-reboot`, `--update-widgets` / `--no-update-widgets`, `--skip-apps`, `--skip-packages` (runs without `sudo`, skips login screen), `--skip-widgets`, `--skip-configs`.
+Common flags: `-y` / `--yes` (accept defaults without prompting: RGB and Stream Deck off, reboot off, normal panel), `-n` / `--dry-run`, `--panel normal|oled`, `--rgb` / `--no-rgb`, `--streamdeck` / `--no-streamdeck`, `--lyrics-align` / `--no-lyrics-align`, `--reconfigure`, `--sys-update` / `--no-sys-update`, `--login-shell` / `--no-login-shell`, `--restart-plasma` / `--no-restart-plasma`, `--reboot` / `--no-reboot`, `--update-widgets` / `--no-update-widgets`, `--skip-apps`, `--skip-packages` (runs without `sudo`, skips login screen), `--skip-widgets`, `--skip-configs`.
 
 > [!NOTE]
 > After the first run: log out and back in (or reboot after switching to SDDM or changing the login shell) so the colour scheme, cursor, window decoration, and group changes apply everywhere; sign in to Bitwarden (and enable its **SSH agent** in Settings), NordVPN, and Spotify; and optionally sign in to Steam in Wallpaper Workshop (`bin/sencium-workshop`) to sync tracked Workshop wallpapers (`wallpapers/workshop.json`).
@@ -296,10 +297,33 @@ Implementation notes and machine-specific behavior for anyone reviewing or adapt
 </details>
 
 <details>
+<summary>Experimental: exact lyrics timing and remixes</summary>
+
+- LRCLIB only knows when a line starts, so the words in between are estimated. `bin/sencium-align` learns the real times: it listens along to a new song, recognises the words after the song (Whisper on the CPU, lowest priority) and stores them with the cached lyrics. From the second time on the words light up as they are sung. No sound is stored or sent anywhere.
+- Slowed, sped up and remixed versions that LRCLIB does not know get the text of the original. With a plain change of speed the times follow from the length, even without the speech recognition. If the song was cut differently, the lines are put in the order in which they are sung.
+- If the original artist is unknown, several songs with the same title are candidates, songs played before first. The text that is really sung wins. Such a version shows no lyrics the first time.
+- Instrumentals stay without lyrics: by their title, by LRCLIB, or because hardly any words are sung.
+- What was learned is also written to `lyrics/`. Commit it with your next change, and machines without the speech recognition use it too. The files hold only times, line numbers and the LRCLIB id; the text itself comes from LRCLIB.
+- Off by default, and the installer neither installs nor asks for it. **Settings → Experimental** switches all of this on or off. Learning new songs also needs the speech recognition, for fast machines: `./install.sh --lyrics-align` adds it (2 GB in `~/.local/share/sencium/align`) and switches the feature on, `--no-lyrics-align` removes it.
+- The speech recognition is only in memory for a moment after a new song. It does not start with less than 5.5 GB of free memory and stops below 1.5 GB; the song is then learned another time. `bin/sencium-align status` shows what it is doing.
+
+</details>
+
+<details>
+<summary>Apps in the microphone (Pulsemeeter)</summary>
+
+- `bin/sencium-mixer setup` creates two devices in [Pulsemeeter](https://github.com/theRealCarneiro/pulsemeeter): **MicMix**, a virtual microphone that becomes the default input, and **ToMic**, an output whose sound goes into MicMix and to the real output device. MicMix always carries the real microphone.
+- To let others hear an app, click it in the sound panel of the taskbar, or set its output to ToMic. The panel also swaps the real microphone behind MicMix and the output device. Never do that with the voice chat itself, or everyone hears an echo. The default output stays the real device.
+- Run setup once per machine; `setup --reset` starts over and keeps a backup. `sencium-mixer run` starts at login, waits for the sound card, connects everything without a window and stays to reconnect devices that were unplugged. `sencium-mixer status` shows the connections.
+
+</details>
+
+<details>
 <summary>Optional Stream Deck pages</summary>
 
 - Off by default; enable with `--streamdeck`. `--no-streamdeck` removes the autostart entry and the sencium plugin; OpenDeck and its pages stay.
-- `bin/sencium-deck setup` installs the plugins listed in `streamdeck/plugins.json` (fixed versions, checked by SHA-256) into [OpenDeck](https://github.com/nekename/OpenDeck) and adds four pages for models with 5 × 3 keys: **Desktop** (apps, Ask AI, clipboard, screenshot), **Media** (player, volume, output, lyrics), **System** (CPU, GPU, RAM, updates, RGB, wallpaper, theme, settings, lock) and **Live** (Discord with volume and mute, recording screen 1–3 from left to right, a window or a region, the recordings folder). No key needs a login or setup.
+- `bin/sencium-deck setup` installs the plugins listed in `streamdeck/plugins.json` (fixed versions, checked by SHA-256) into [OpenDeck](https://github.com/nekename/OpenDeck) and adds two pages for models with 5 × 3 keys: **Main** (previous and next song, shuffle, volume of Spotify alone, lyrics, settings, RGB, clip, Discord stream) and **Record** (screen 1–3 from left to right, a window or a region, CPU, GPU, RAM, updates, the videos folder). Only the Discord stream key needs a login; it appears if the OpenDeck plugin `me.amankhanna.oadiscord` is installed.
+- **Clip** saves the last minute of the main screen to `Videos/Clips` (`bin/sencium-clip`, with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/)). The first press turns it on, a long press off; while it is on, about 120 MB of memory hold the last minute.
 - The bottom corners switch pages; play/pause, microphone and sound mute sit between them on every page. Existing pages are never overwritten; `setup --reset` rebuilds them and keeps a backup in `~/.config/opendeck/sencium-backup/`.
 - `streamdeck/dev.sencium.deck.sdPlugin` draws the live keys (Node.js, no dependencies; GPU load needs `amdgpu`). Its media keys control the player that is playing, otherwise the last one or Spotify.
 - App keys act like the taskbar: they start an app, bring its open window to the front, or minimize it.

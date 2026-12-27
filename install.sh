@@ -29,6 +29,7 @@ RESTART_PLASMA=-1     # allowed to stop and restart plasmashell?
 DO_REBOOT=-1          # reboot at the end?
 RGB=-1                # RGB setup (OpenRGB + effects)? -1 = ask (default: no)
 DECK=-1               # Stream Deck pages (OpenDeck)? -1 = ask (default: no)
+ALIGN=-1              # experimental speech recognition for lyrics? -1 = as remembered (default: no)
 DECK_EXPLICIT=0       # came from --streamdeck/--no-streamdeck or interactive prompt
 RGB_EXPLICIT=0        # RGB came from --rgb/--no-rgb or interactive prompt
 SKIP_APPS=-1          # -1 = ask (default: install apps)
@@ -110,6 +111,7 @@ explain() {
 #                         with bin/sencium-shell on|off
 #   rgb=yes|no            OpenRGB + effects
 #   streamdeck=yes|no     OpenDeck + the sencium pages for a Stream Deck
+#   lyrics_align=yes|no   experimental, never asked: speech recognition that learns word times (2 GB)
 #   apps=yes|no           install the desktop applications
 #   ai_shortcut=Meta+A    key for the AI overlay instead of Copilot/F23;
 #                         taken away from any other action that holds it
@@ -220,7 +222,7 @@ PKGS_LOGIN=(
 # Stream Deck: OpenDeck, plus what bin/sencium-deck draws the keys with and
 # what the live keys run on. Only with DECK=1.
 PKGS_DECK=(
-    opendeck librsvg nodejs
+    opendeck librsvg nodejs gpu-screen-recorder
 )
 
 # RGB: OpenRGB server + key presses for sencium-rgbd. Only with RGB=1 —
@@ -236,7 +238,7 @@ PKGS_APPS=(
     antigravity-ide antigravity-cli
     obsidian onlyoffice-bin bitwarden
     discord element zapzap
-    spotify audacity obs-studio krita
+    spotify audacity obs-studio krita pulsemeeter
     steam modrinth-app
     nuvio-desktop-bin filezilla
     nordvpn-bin nordvpn-gui-bin
@@ -301,6 +303,8 @@ COPIES=(
     # Music island + floating lyrics (Quickshell), started with the session.
     "config/autostart/sencium-music.desktop|.config/autostart/sencium-music.desktop"
     "config/autostart/sencium-wallpaper-audio.desktop|.config/autostart/sencium-wallpaper-audio.desktop"
+    # Audio channels for Pulsemeeter (bin/sencium-mixer)
+    "config/autostart/sencium-mixer.desktop|.config/autostart/sencium-mixer.desktop"
     # Helium's own icon fills the whole 256 px, the Tela icons around it in the
     # panel only about 208 — this copy has the same margin. Tela has no Helium
     # icon, so the lookup falls through to hicolor, and ~/.local comes first.
@@ -337,6 +341,7 @@ TEMPLATED=(
     ".local/share/applications/sencium-ai-ask.desktop"
     ".config/autostart/sencium-music.desktop"
     ".config/autostart/sencium-wallpaper-audio.desktop"
+    ".config/autostart/sencium-mixer.desktop"
     ".local/share/applications/sencium-settings.desktop"
     ".local/share/applications/sencium-rgb-magma.desktop"
     ".local/share/applications/sencium-rgb-off.desktop"
@@ -1517,6 +1522,29 @@ install_deck() {
 }
 
 # ======================================================================
+# Step 5b''' — Exact lyrics timing (bin/sencium-align)
+# ======================================================================
+install_align() {
+    step "Exact lyrics timing (experimental)"
+    if (( ALIGN == 0 )); then
+        if (( ${ALIGN_REMOVE:-0} && ! DRY_RUN )); then
+            "$SENCIUM_DIR/bin/sencium-align" remove && ok "speech recognition removed"
+        else
+            skip "not installed (add it with --lyrics-align)"
+        fi
+        return
+    fi
+    if (( DRY_RUN )); then
+        info "dry-run: bin/sencium-align install"; return
+    fi
+    if "$SENCIUM_DIR/bin/sencium-align" install; then
+        ok "speech recognition in place"
+    else
+        err "speech recognition incomplete — run bin/sencium-align install again"
+    fi
+}
+
+# ======================================================================
 # Step 5b' — RGB (OpenRGB + sencium-rgbd)
 # ======================================================================
 # OpenRGB's own system service runs the SDK server as root and owns the
@@ -2553,6 +2581,13 @@ collect_answers() {
     (( DECK == 1 )) && save_setting streamdeck yes || save_setting streamdeck no
     (( DECK == 1 )) && COPIES+=("${DECK_COPIES[@]}")
 
+    # Experimental: never asked, only with --lyrics-align
+    case "$ALIGN" in
+        1) save_setting lyrics_align yes ;;
+        0) save_setting lyrics_align no ;;
+        *) [[ "$(setting lyrics_align)" == yes ]] && ALIGN=1 || ALIGN=0 ;;
+    esac
+
     if [[ -z "$PANEL_MODE" ]]; then
         PANEL_MODE="$(setting panel)"
         if [[ "$PANEL_MODE" != normal && "$PANEL_MODE" != oled ]]; then
@@ -2645,6 +2680,7 @@ mode_setup() {
         (( SKIP_PACKAGES )) || install_login_screen
         install_rgb
         install_deck
+        install_align
         apply_wallpaper
         setup_ssh_agent
         setup_helium_profile
@@ -2680,6 +2716,8 @@ All prompts are asked once up front and can be pre-answered with flags:
       --streamdeck            Set up OpenDeck + the Stream Deck pages
       --no-streamdeck         No Stream Deck (default); removes the autostart and
                               the sencium plugin again
+      --lyrics-align          Experimental: exact lyrics with speech recognition (2 GB)
+      --no-lyrics-align       No speech recognition (default); removes it if installed
       --panel normal|oled     Taskbar always visible, or auto-hiding (OLED)
       --reconfigure           Ask the remembered machine settings again
 
@@ -2726,6 +2764,8 @@ while (( $# )); do
         --no-rgb)             RGB=0; RGB_EXPLICIT=1 ;;
         --streamdeck)         DECK=1; DECK_EXPLICIT=1 ;;
         --no-streamdeck)      DECK=0; DECK_EXPLICIT=1 ;;
+        --lyrics-align)       ALIGN=1 ;;
+        --no-lyrics-align)    ALIGN=0; ALIGN_REMOVE=1 ;;
         --panel)              PANEL_MODE="${2:-}"; shift ;;
         --panel=*)            PANEL_MODE="${1#--panel=}" ;;
         --reconfigure)        RECONFIGURE=1 ;;
