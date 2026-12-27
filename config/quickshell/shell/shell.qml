@@ -269,15 +269,18 @@ ShellRoot {
         }
     }
 
+    IdleInhibitor { window: win; enabled: Quick.awake }
+
     IpcHandler {
         target: "shell"
         function toggle(name: string): void { root.toggle(name) }
         function settings(page: string): void { root.openSettings(page) }
         function close(): void { root.close() }
         function raise(app: string): bool { return root.raiseApp(app) }
+        function awake(on: bool): void { Quick.awake = on }
         function check(): void { Updates.check() }
         function status(): string {
-            return JSON.stringify({ panel: root.shown, tasks: tasks.count, clipboard: history.count, favorites: Apps.favorites.count, updates: Updates.count, phase: Updates.phase,
+            return JSON.stringify({ panel: root.shown, tasks: tasks.count, clipboard: history.count, favorites: Apps.favorites.count, updates: Updates.count, phase: Updates.phase, awake: Quick.awake,
                                     polkit: agent.item?.isRegistered ?? false, asking: root.authFlow !== null, tray: SystemTray.items.values.length, screen: primary.screen?.name ?? "", height: win.spot.h })
         }
     }

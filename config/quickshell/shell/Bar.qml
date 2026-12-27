@@ -140,6 +140,11 @@ Item {
             Glyph { name: "bluetooth"; width: 22; height: 22; color: Quick.bluetoothName ? Theme.live : Quick.bluetooth?.enabled ? Theme.ink : Theme.subtle }
         }
         Slot {
+            label: Quick.awake ? "Stay awake: on" : "Stay awake: off"
+            onPressed: Quick.awake = !Quick.awake
+            Glyph { name: "cup"; width: 22; height: 22; color: Quick.awake ? Theme.live : Theme.subtle }
+        }
+        Slot {
             label: "Quick settings"
             lit: bar.shell.panel === "quick"
             onPressed: bar.shell.toggle("quick")

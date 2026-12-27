@@ -64,6 +64,10 @@ Singleton {
         return { title: title || (parts ? parts[1] : full), detail, glyph }
     }
 
+    // Keeps the session from dimming, locking and sleeping by itself; off again
+    // after a restart of the shell. shell.qml holds the inhibitor.
+    property bool awake: false
+
     readonly property var devices: Networking.devices.values
     readonly property bool wired: devices.some(d => d.type === DeviceType.Wired && d.connected)
     readonly property bool hasWifi: devices.some(d => d.type === DeviceType.Wifi)
