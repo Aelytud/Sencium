@@ -12,8 +12,13 @@ Prints one JSON object on stdout:
 Lyrics come from LRCLIB (lrclib.net, free, no account) and are cached in
 ~/.cache/sencium/lyrics, misses included (for a day), so a song is looked
 up at most once.
+
+Songs that bin/sencium-align has learned are in lyrics/ of the repository, so
+that they reach machines without speech recognition: only times and line
+numbers, never the text. That comes from LRCLIB here as well.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -28,8 +33,71 @@ UA = "sencium-lyrics/1.0 (https://github.com/sencium)"
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
                      "sencium", "lyrics")
 MISS_TTL = 24 * 3600
+LEARNED = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lyrics")
 
 LRC_LINE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
+
+
+def song_key(artist, title, duration):
+    return hashlib.sha1(f"v6\0{artist}\0{title}\0{round(duration)}".lower().encode()).hexdigest()
+
+
+def aligned_path(artist, title, duration):
+    """Where bin/sencium-align keeps the word times it learned."""
+    return os.path.join(CACHE, f"aligned-{song_key(artist, title, duration)}.json")
+
+
+def bare(text):
+    return " ".join(re.sub(r"<[^>]*>", "", str(text)).split())
+
+
+def text_mark(lines):
+    """Tells whether line numbers still mean the same lines."""
+    return hashlib.sha1("\n".join(bare(text) for _, text in lines).encode()).hexdigest()[:12]
+
+
+def pack(source, lines, learned):
+    """Learned lines without their text: [line number, times of its words and its end]."""
+    numbers = {}
+    for number, (_, text) in enumerate(lines):
+        numbers.setdefault(bare(text), number)
+    rows = []
+    for start, text in learned:
+        times = [round(int(m) * 60 + float(s), 2) for m, s in re.findall(r"<(\d+):([\d.]+)>", text)]
+        rows.append([numbers[bare(text)], *(times or [start])])
+    return {"id": source, "text": text_mark(lines), "lines": rows}
+
+
+def unpack(packed, lines):
+    """The learned lines again, or None if the text has changed."""
+    if text_mark(lines) != packed["text"]:
+        return None
+    result = []
+    for number, *times in packed["lines"]:
+        text = bare(lines[number][1])
+        if len(times) > 1:
+            stamp = [f"<{int(t // 60):02d}:{t % 60:05.2f}>" for t in times]
+            text = " ".join(s + w for s, w in zip(stamp, text.split())) + stamp[-1]
+        result.append([times[0], text])
+    return result
+
+
+def learned(artist, title, album, duration):
+    """What another machine learned about this song, with the text from LRCLIB."""
+    try:
+        with open(os.path.join(LEARNED, song_key(artist, title, duration) + ".json")) as f:
+            packed = json.load(f)
+    except (OSError, ValueError):
+        return None
+    source = get(f"get/{int(packed['id'])}", {}) if packed.get("id") else None
+    lines = parse_synced((source or {}).get("syncedLyrics") or "")
+    lines = unpack(packed, lines) if lines else None
+    if not lines:    # the entry is gone, but another one may have the same text
+        other = lookup(artist, title, album, duration)
+        if not other or not other.get("synced"):
+            other = variant(artist, title, duration)
+        lines = unpack(packed, other["lines"]) if other and other.get("lines") else None
+    return {"ok": True, "synced": True, "aligned": True, "analysed": True, "lines": lines} if lines else None
 
 
 def out(obj):
@@ -70,7 +138,7 @@ def to_result(rec):
     if rec.get("syncedLyrics"):
         lines = parse_synced(rec["syncedLyrics"])
         if lines:
-            return {"ok": True, "synced": True, "lines": lines}
+            return {"ok": True, "synced": True, "id": rec.get("id"), "lines": lines}
     if rec.get("plainLyrics"):
         lines = [[0, l.strip()] for l in rec["plainLyrics"].splitlines()]
         return {"ok": True, "synced": False, "lines": lines}
@@ -84,13 +152,149 @@ def clean_title(t):
     return t.strip()
 
 
+SLOWER = r"slowed|slow(?:ed)? ?(?:\+|and|&|n) ?reverb|daycore"
+FASTER = r"sped[ -]?up|speed[ -]?up|nightcore"
+VERSION = rf"{SLOWER}|{FASTER}|reverb|remix|edit|mix|version|bootleg|flip|rework|mashup|extended|bass ?boosted|8d audio|tik ?tok|distorted|loop(?:ed)?|best part|hardstyle|phonk|techno|cover"
+
+
+def original_title(title):
+    """The title without what makes it a slowed, sped up or remixed version."""
+    title = re.sub(rf"\s*[\(\[][^\)\]]*\b(?:{VERSION})\b[^\)\]]*[\)\]]", "", title, flags=re.I)
+    title = re.sub(rf"\s+[-–|~]\s+[^-–|~]*\b(?:{VERSION})\b.*$", "", title, flags=re.I)
+    title = re.sub(rf"\s+(?:{SLOWER}|{FASTER})\b.*$", "", title, flags=re.I)
+    return clean_title(title)
+
+
+def played(base):
+    """Lyrics of songs with this title that were played here before."""
+    found = []
+    for path in glob.glob(os.path.join(CACHE, "[0-9a-f]" * 40 + ".json")):
+        try:
+            with open(path) as f:
+                known = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if known.get("synced") and not known.get("draft") and same_title(known.get("title") or "", base):
+            found.append(known)
+    return found
+
+
+def guesses(artist, base):
+    """Texts that may belong to a version whose original artist is unknown.
+
+    bin/sencium-align compares them with what is sung and takes the right one.
+    """
+    texts = {}
+    for known in played(base):
+        texts.setdefault(text_mark(known["lines"]), {"id": known.get("id"), "lines": known["lines"]})
+    for query in ({"q": f"{artist} {base}"}, {"track_name": base}, {"q": base}):
+        for hit in get("search", query) or []:
+            lines = parse_synced(hit.get("syncedLyrics") or "")
+            if lines and same_title(hit.get("trackName") or "", base):
+                texts.setdefault(text_mark(lines), {"id": hit.get("id"), "lines": lines})
+    return [{"id": t["id"], "lines": [[start, bare(text)] for start, text in t["lines"]]} for t in list(texts.values())[:12]]
+
+
+def variant(artist, title, duration):
+    """Lyrics of the original for a version that LRCLIB does not know.
+
+    The text is the same, the times are not. For a plain change of speed they
+    follow from the length; otherwise only bin/sencium-align can find them.
+    """
+    base = original_title(title)
+    if not base or not duration:
+        return None
+    hits = get("search", {"track_name": base, "artist_name": artist}) or []
+    hits = [h for h in hits if h.get("syncedLyrics") and h.get("duration") and compatible(h, base, 0)]
+    if not hits:
+        # Uploads often name the original as "Artist - Title"
+        if " - " in base:
+            hits = [h for h in get("search", {"q": base}) or [] if h.get("syncedLyrics") and h.get("duration")
+                    and same_title(f"{h.get('artistName')} - {h.get('trackName')}", base)]
+    if not hits:
+        found = guesses(artist, base)
+        return {"ok": True, "synced": False, "draft": True, **found[0], "speed": 1, "candidates": found} if found else None
+    # The usual length of the song, not that of another odd version
+    lengths = sorted(h["duration"] for h in hits)
+    usual = lengths[len(lengths) // 2]
+    pick = min(hits, key=lambda h: abs(h["duration"] - usual))
+    speed = pick["duration"] / duration
+    slower, faster = re.search(SLOWER, title, re.I), re.search(FASTER, title, re.I)
+    plain_speed = (slower and 0.6 <= speed <= 0.97) or (faster and 1.03 <= speed <= 1.6)
+    lines = parse_synced(pick["syncedLyrics"])
+    if not lines:
+        return None
+    result = {"ok": True, "synced": bool(plain_speed), "draft": True, "id": pick.get("id"), "speed": round(speed, 4) if plain_speed else 1,
+              "lines": [[start, bare(text)] for start, text in lines]}
+    if plain_speed:
+        result["lines"] = [[round(start / speed, 3), text] for start, text in result["lines"]]
+    return result
+
+
+def same_title(one, other):
+    def normalized(value):
+        return re.sub(r"[\W_]+", "", clean_title(value).casefold())
+    return bool(normalized(one)) and normalized(one) == normalized(other)
+
+
 def compatible(hit, title, duration):
     """Reject unrelated titles and recordings with incompatible timing."""
     if duration and abs((hit.get("duration") or 0) - duration) >= 6:
         return False
-    def normalized(value):
-        return re.sub(r"[\W_]+", "", clean_title(value).casefold())
-    return normalized(hit.get("trackName") or hit.get("name") or "") == normalized(title)
+    return same_title(hit.get("trackName") or hit.get("name") or "", title)
+
+
+def line_times(rec):
+    """Start of every line, keyed by its text and how often it was sung before."""
+    times, seen = {}, {}
+    for start, raw in parse_synced(rec.get("syncedLyrics") or ""):
+        text = re.sub(r"<[^>]*>|[\W_]+", "", raw).casefold()
+        if text:
+            seen[text] = seen.get(text, 0) + 1
+            times[text, seen[text]] = start
+    return times
+
+
+def distance(a, b):
+    """Typical seconds between the same lines; None if the text differs."""
+    common = a.keys() & b.keys()
+    if len(common) < 4 or len(common) < 0.4 * min(len(a), len(b)):
+        return None
+    return sorted(abs(a[key] - b[key]) for key in common)[len(common) // 2]
+
+
+def best_timing(pick, hits, title, duration):
+    """Replace a pick whose timing was copied from another cut of the song.
+
+    LRCLIB often files the same time stamps under every length of a song.
+    Stamps that belong to this recording appear mostly with its length.
+    """
+    if not duration or not pick.get("syncedLyrics"):
+        return pick
+    records = {h.get("id"): h for h in [pick, *hits]
+               if h.get("syncedLyrics") and h.get("duration") and compatible(h, title, 0)}
+    wanted = line_times(pick)
+    groups = []
+    for rec in records.values():
+        times = line_times(rec)
+        if distance(wanted, times) is None:
+            continue
+        for group in groups:
+            gap = distance(group[0][1], times)
+            if gap is not None and gap < 1.5:
+                group.append((rec, times))
+                break
+        else:
+            groups.append([(rec, times)])
+    best, best_score = pick, 0
+    for group in groups:    # the group of the pick comes first and wins a tie
+        fitting = [rec for rec, _ in group if compatible(rec, title, duration)]
+        score = (len(fitting) + 1) / (len(group) + 2)
+        if fitting and score > best_score:
+            best_score = score
+            best = pick if any(rec is pick for rec in fitting) else min(
+                fitting, key=lambda rec: abs(rec["duration"] - duration))
+    return best
 
 
 def lookup(artist, title, album, duration):
@@ -100,21 +304,47 @@ def lookup(artist, title, album, duration):
     if duration:
         params["duration"] = int(round(duration))
     exact = get("get", params)
-    res = to_result(exact) if exact and compatible(exact, title, duration) else None
-    if res:
-        return res
+    if exact and compatible(exact, title, duration) and to_result(exact):
+        if exact.get("syncedLyrics") and duration:
+            try:
+                hits = get("search", {"track_name": clean_title(title), "artist_name": artist}) or []
+                exact = best_timing(exact, hits, title, duration)
+            except (OSError, ValueError):
+                pass    # the exact match alone still works
+        return to_result(exact)
     # Fuzzy fallback: search and take the hit closest in length that has
     # synced lyrics, else any with text.
     hits = get("search", {"track_name": clean_title(title), "artist_name": artist}) or []
     if not hits:
         hits = get("search", {"q": f"{artist} {clean_title(title)}"}) or []
+    every = hits
     hits = [h for h in hits if compatible(h, title, duration)]
     hits.sort(key=lambda h: (not h.get("syncedLyrics"), abs((h.get("duration") or 0) - (duration or 0))))
     for h in hits:
-        res = to_result(h)
-        if res:
-            return res
+        if to_result(h):
+            return to_result(best_timing(h, every, title, duration))
     return None
+
+
+def save(path, res):
+    os.makedirs(CACHE, exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(res, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
+def remembered(path, find, a):
+    """The cached answer, or a new one; misses are kept for a day."""
+    try:
+        with open(path) as f:
+            cached = json.load(f)
+        if cached.get("ok") or time.time() - os.path.getmtime(path) < MISS_TTL:
+            return cached
+    except (OSError, ValueError):
+        pass
+    res = dict(find() or {"ok": False, "error": "no lyrics"}, artist=a.artist, title=a.title)
+    save(path, res)
+    return res
 
 
 def main():
@@ -123,6 +353,7 @@ def main():
     ap.add_argument("--title", required=True)
     ap.add_argument("--album", default="")
     ap.add_argument("--duration", type=float, default=0)
+    ap.add_argument("--experimental", action="store_true", help="learned word times and texts for remixes")
     a = ap.parse_args()
 
     if not a.title.strip():
@@ -133,26 +364,28 @@ def main():
     if re.search(r"\b(instrumental|karaoke|off[ -]?vocal|backing track)\b|\(inst\.?\)", a.title, re.I):
         out({"ok": True, "instrumental": True, "synced": False, "lines": []})
 
-    key = hashlib.sha1(f"v2\0{a.artist}\0{a.title}\0{round(a.duration)}".lower().encode()).hexdigest()
-    path = os.path.join(CACHE, key + ".json")
-    try:
-        with open(path) as f:
-            cached = json.load(f)
-        if cached.get("ok") or time.time() - os.path.getmtime(path) < MISS_TTL:
-            out(cached)
-    except (OSError, ValueError):
-        pass
+    if a.experimental:
+        try:
+            with open(aligned_path(a.artist, a.title, a.duration)) as f:
+                out(json.load(f))
+        except (OSError, ValueError):
+            pass
+        try:
+            known = learned(a.artist, a.title, a.album, a.duration)
+        except (OSError, ValueError, LookupError, TypeError):
+            known = None
+        if known:
+            save(aligned_path(a.artist, a.title, a.duration), known)
+            out(known)
 
+    key = song_key(a.artist, a.title, a.duration) + ".json"
     try:
-        res = lookup(a.artist, a.title, a.album, a.duration) or {"ok": False, "error": "no lyrics"}
+        res = remembered(os.path.join(CACHE, key), lambda: lookup(a.artist, a.title, a.album, a.duration), a)
+        if a.experimental and not res.get("synced") and not res.get("instrumental"):
+            version = remembered(os.path.join(CACHE, "version-" + key), lambda: variant(a.artist, a.title, a.duration), a)
+            res = version if version.get("ok") else res
     except Exception as e:  # network down etc.: don't cache
         out({"ok": False, "error": str(e)})
-
-    os.makedirs(CACHE, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(res, f, ensure_ascii=False)
-    os.replace(tmp, path)
     out(res)
 
 

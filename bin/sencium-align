@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""sencium-align: learns when each word of a song is really sung.
+
+  sencium-align install   speech recognition for this user, about 2 GB
+  sencium-align remove    delete it again; learned songs stay
+  sencium-align status    installed or not, learned songs, memory
+  sencium-align listen    used by the music overlay for a song it does not know
+
+LRCLIB only knows when a line starts. While a new song plays, this keeps its
+sound in memory (2 MB a minute). After the song it loads the speech
+recognition once, matches the sung words to the lyrics, saves the times for
+bin/sencium-lyrics and quits. Slowed, sped up and remixed versions get the
+text of the original, in whatever order it is sung. The sound is never stored and never leaves the machine.
+The times, without the text, also go to lyrics/ in the repository.
+
+Experimental. It does not run when it is off in the settings (Experimental), when a game runs (if set
+so) or when little memory is free, and it stops when that changes.
+"""
+
+import argparse
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from difflib import SequenceMatcher
+from pathlib import Path
+
+DATA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sencium/align"
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sencium"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PYTHON, MODEL, READY = DATA / "venv/bin/python", DATA / "model", DATA / "ready"
+PACKAGE = "faster-whisper==1.2.1"
+REPO, REVISION = "mobiuslabsgmbh/faster-whisper-large-v3-turbo", "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+
+RATE = 16000
+CHUNK = RATE // 50
+NEEDED, SPARE = 2500, 3000     # MB: what the recognition takes, what stays free for others
+CRITICAL = 1500                # MB: below this a running recognition stops
+FEW = 10                       # fewer sung words than this mean an instrumental
+HEARD = 0.7                    # share of the lines that must have been playing
+
+_loader = importlib.machinery.SourceFileLoader("sencium_lyrics", str(Path(__file__).resolve().with_name("sencium-lyrics")))
+lyrics = importlib.util.module_from_spec(importlib.util.spec_from_loader("sencium_lyrics", _loader))
+sys.dont_write_bytecode = True
+_loader.exec_module(lyrics)
+
+
+# ── May it run? ──────────────────────────────────────────────────────
+def available():
+    """MB that programs can still get."""
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
+def is_game(command, environ):
+    program, *arguments = command.rstrip("\0").split("\0")
+    if "SteamLaunch" in arguments or program.rsplit("/", 1)[-1] == "gamescope":
+        return True
+    if any(a.startswith(("net.minecraft.", "net.fabricmc.loader.")) for a in arguments):
+        return True
+    # Programs in Wine, but not its own helpers
+    if program.lower().endswith(".exe") and "\\windows\\" not in program.lower():
+        return True
+    return re.search(r"(^|\0)(SteamAppId=[1-9]|LUTRIS_GAME_UUID=.|HEROIC_APP_NAME=.)", environ) is not None
+
+
+def gaming():
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            command = (process / "cmdline").read_text(errors="replace")
+            if command and is_game(command, (process / "environ").read_text(errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def settings():
+    try:
+        return json.loads((STATE / "music.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def blocked(least):
+    """Why it must not run now, or an empty string."""
+    chosen = settings()
+    if not READY.exists():
+        return "not installed"
+    if chosen.get("align", "off") != "on" or chosen.get("lyrics", "on") != "on":
+        return "off in the settings"
+    if available() < least:
+        return "little memory free"
+    if chosen.get("alignGames", "on") != "on" and gaming():
+        return "a game is running"
+    return ""
+
+
+# ── Listening ────────────────────────────────────────────────────────
+def properties(player):
+    out = subprocess.run(["busctl", "--user", "--json=short", "call", player, "/org/mpris/MediaPlayer2",
+                          "org.freedesktop.DBus.Properties", "GetAll", "s", "org.mpris.MediaPlayer2.Player"],
+                         capture_output=True, text=True, timeout=3)
+    data = json.loads(out.stdout)["data"][0]
+    meta = data["Metadata"]["data"]
+    return {"title": meta.get("xesam:title", {}).get("data", ""), "playing": data["PlaybackStatus"]["data"] == "Playing",
+            "position": data["Position"]["data"] / 1e6, "rate": data.get("Rate", {}).get("data", 1) or 1}
+
+
+def stream_of(names):
+    """The one playing stream of the player, as in sencium_spectrum.py."""
+    names = {name.casefold() for name in names if name}
+    out = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True, text=True, timeout=5).stdout
+    found = [s["index"] for s in json.loads(out) if not s.get("corked") and names & {
+        str(s["properties"].get(key, "")).casefold() for key in ("application.name", "application.id", "application.process.binary")}]
+    return found[0] if len(found) == 1 else None
+
+
+def place(song, heard, chunks, times, readings, cut):
+    """Puts a stretch of sound where it belongs in the song."""
+    if cut:    # a jump is noticed late, so the end may belong elsewhere
+        chunks, times = chunks[:-50], times[:-50]
+    if len(chunks) < 100 or not readings:
+        return
+    step = CHUNK / RATE
+    began = sorted(t - (i + 1) * step for i, t in enumerate(times))[len(times) // 2]
+    zero = sorted(t - position for t, position in readings)[len(readings) // 2]
+    at = round((began - zero) * RATE)
+    data = b"".join(chunks)
+    skip = max(0, -at)
+    at += skip
+    size = min(len(data) // 2 - skip, len(song) // 2 - at)
+    if size > 0:
+        song[2 * at:2 * (at + size)] = data[2 * skip:2 * (skip + size)]
+        heard.append((at / RATE, (at + size) / RATE))
+
+
+def covered(heard):
+    """Seconds of the song that were heard, parts played twice only once."""
+    total = end = 0
+    for a, b in sorted(heard):
+        total += max(0, b - max(a, end))
+        end = max(end, b)
+    return total
+
+
+def record(player, names, title, duration):
+    song, heard = bytearray(int(duration + 1) * RATE * 2), []
+    capture, chunks, times, readings, idle = None, [], [], [], time.monotonic()
+
+    def read(pipe, chunks, times):
+        while len(data := pipe.read(CHUNK * 2)) == CHUNK * 2:
+            chunks.append(data)
+            times.append(time.time())
+
+    def finish(cut):
+        nonlocal capture, chunks, times, readings
+        if capture:
+            capture.terminate()
+            capture.wait()
+            count = min(len(chunks), len(times))
+            place(song, heard, chunks[:count], times[:count], readings, cut)
+        capture, chunks, times, readings = None, [], [], []
+
+    checked = time.monotonic()
+    try:
+        while True:
+            before = time.time()
+            try:
+                now = properties(player)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                break
+            stamp = (before + time.time()) / 2
+            if now["title"] != title:
+                break
+            if time.monotonic() - checked > 10:
+                checked = time.monotonic()
+                if blocked(CRITICAL):
+                    return None, []
+            jumped = readings and abs(stamp - now["position"] - (readings[-1][0] - readings[-1][1])) > 0.2
+            if not now["playing"] or now["rate"] != 1 or jumped or (capture and capture.poll() is not None):
+                finish(True)
+            if now["playing"] and now["rate"] == 1:
+                idle = time.monotonic()
+                if not capture and (index := stream_of(names)) is not None:
+                    capture = subprocess.Popen(["parec", f"--monitor-stream={index}", "--raw", "--format=s16le", f"--rate={RATE}",
+                                                "--channels=1", "--latency-msec=20"], stdout=subprocess.PIPE)
+                    threading.Thread(target=read, args=(capture.stdout, chunks, times), daemon=True).start()
+                elif capture:
+                    readings.append((stamp, now["position"]))
+            elif time.monotonic() - idle > 600:
+                break
+            time.sleep(0.4)
+    finally:
+        finish(True)
+    return song, heard
+
+
+# ── Recognition, in the venv's Python so that its memory is gone afterwards ──
+def recognise(first, speed):
+    import numpy
+    from faster_whisper import WhisperModel
+    sound = numpy.frombuffer(sys.stdin.buffer.read(), "<i2").astype(numpy.float32) / 32768
+    sound /= max(0.01, float(numpy.abs(sound).max()))
+    if speed != 1:    # back to the original speed and pitch
+        size = int(len(sound) / speed)
+        sound = numpy.interp(numpy.arange(size) * speed, numpy.arange(len(sound)), sound).astype(numpy.float32)
+    model = WhisperModel(str(MODEL), device="cpu", compute_type="int8", cpu_threads=max(1, (os.cpu_count() or 4) // 3))
+    start = int(max(0, first - 1) / speed * RATE)
+    language = model.detect_language(sound[start:start + 30 * RATE])[0]
+    segments, _ = model.transcribe(sound, language=language, word_timestamps=True, beam_size=3,
+                                   condition_on_previous_text=False)
+    json.dump([[w.word.strip(), round(float(w.start) * speed, 3), round(float(w.end) * speed, 3), round(float(w.probability), 3)]
+               for s in segments for w in s.words or []], sys.stdout)
+
+
+def words_of(song, first, speed=1):
+    def low():
+        os.nice(19)
+        Path("/proc/self/oom_score_adj").write_text("1000")
+    worker = subprocess.Popen([str(PYTHON), str(Path(__file__).resolve()), "recognise", str(first), str(speed)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=low)
+    result = []
+    reader = threading.Thread(target=lambda: result.append(worker.communicate(bytes(song))[0]), daemon=True)
+    reader.start()
+    while reader.is_alive():
+        reader.join(1)
+        reason = reader.is_alive() and blocked(CRITICAL)
+        if reason:
+            worker.kill()
+            reader.join()
+            print(f"sencium-align: stopped, {reason}", file=sys.stderr)
+            return None
+    return json.loads(result[0]) if worker.returncode == 0 and result and result[0] else None
+
+
+# ── Matching the sung words to the lyrics ────────────────────────────
+def plain(word):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKD", word).casefold())
+
+
+def common_shift(known, sung):
+    """Seconds by which all lines are off, if they belong to another cut."""
+    def hits(shift):
+        return sum(any(s[0] == k[0] and abs(s[1] - k[1] - shift) < 1 for s in sung) for k in known)
+    here = hits(0)
+    best = max(range(-20, 21), key=lambda shift: (hits(shift), -abs(shift)))
+    return best if abs(best) > 1 and hits(best) > max(10, 1.4 * here) else 0
+
+
+def match(known, sung):
+    """Pairs of known and sung words in the same order, close in text and time."""
+    alike = {}
+    def score(k, s):
+        gap = abs(s[1] - k[1])
+        if gap > 5:
+            return 0
+        pair = (k[0], s[0])
+        if pair not in alike:
+            alike[pair] = 1.0 if k[0] == s[0] else SequenceMatcher(None, *pair).ratio()
+        return max(0, 2 * alike[pair] - 0.9 - 0.12 * gap) if alike[pair] >= 0.6 else 0
+    rows, columns = len(known), len(sung)
+    best = [[0.0] * (columns + 1) for _ in range(rows + 1)]
+    for i in range(rows - 1, -1, -1):
+        for j in range(columns - 1, -1, -1):
+            value = score(known[i], sung[j])
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + value if value else 0)
+    pairs, i, j = {}, 0, 0
+    while i < rows and j < columns:
+        value = score(known[i], sung[j])
+        if value and abs(best[i][j] - best[i + 1][j + 1] - value) < 1e-9:
+            pairs[i] = j
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return pairs
+
+
+def align(lines, sung, heard=None):
+    """New lines with a time for every word, and the share of the heard words found."""
+    texts = [re.sub(r"<[^>]*>", "", str(text)).split() for _, text in lines]
+    starts = [start for start, _ in lines]
+    known, owner = [], []
+    for number, words in enumerate(texts):
+        following = starts[number + 1] if number + 1 < len(starts) else starts[number] + 5
+        pace = min(0.35, max(0.1, (following - starts[number]) / max(1, len(words))))
+        for place, word in enumerate(words):
+            if plain(word):
+                known.append((plain(word), starts[number] + place * pace))
+                owner.append((number, place))
+    sung = [(plain(w), s, e) for w, s, e, sure in sung if plain(w) and sure > 0.2]
+    if not known or not sung:
+        return lines, 0
+    shift = common_shift(known, sung)
+    known = [(word, at + shift) for word, at in known]
+    found = {owner[i]: sung[j] for i, j in match(known, sung).items()}
+
+    timed, moved = {}, {}
+    for number, words in enumerate(texts):
+        mine = {p: found[number, p] for p in range(len(words)) if (number, p) in found}
+        if len(mine) < max(1, 0.5 * len(words)):
+            continue
+        times = [None] * len(words)
+        for p, (_, s, e) in mine.items():
+            times[p] = s
+        # After a pause the recognition lets the first word begin too early
+        if times[0] is not None and len(words) > 1 and times[1] is not None:
+            times[0] = max(times[0], times[1] - 0.35 - 0.07 * len(words[0]))
+        spots = sorted(mine)
+        for p in range(len(words)):
+            if times[p] is None:
+                left = max((q for q in spots if q < p), default=None)
+                right = min((q for q in spots if q > p), default=None)
+                if left is None:
+                    times[p] = times[right] - 0.22 * (right - p)
+                elif right is None:
+                    times[p] = max(mine[left][2], times[left] + 0.1) + 0.22 * (p - left - 1)
+                else:
+                    times[p] = times[left] + (times[right] - times[left]) * (p - left) / (right - left)
+        last = max(spots)
+        end = mine[last][2] if last == len(words) - 1 else times[-1] + 0.4
+        timed[number] = (times, end)
+        moved[number] = times[0] - starts[number]
+
+    out = []
+    for number, words in enumerate(texts):
+        if number in timed:
+            out.append([timed[number][0][0], words, *timed[number]])
+            continue
+        # Not understood: move along if the lines around it moved alike
+        near = [next((moved[n] for n in order if n in moved), None)
+                for order in (range(number - 1, max(-1, number - 4), -1), range(number + 1, min(len(texts), number + 4)))]
+        near = [value for value in near if value is not None]
+        by = sum(near) / len(near) if near and max(near) - min(near) < 0.6 else shift
+        out.append([starts[number] + by, words, None, None])
+    result, previous = [], -1.0
+    for number, (start, words, times, end) in enumerate(out):
+        start = round(max(0, start, previous + 0.05), 2)
+        previous = start
+        following = next((o[0] for o in out[number + 1:] if o[0] > start), start + 30)
+        text = " ".join(words)
+        if times:
+            stamps = [start]
+            for t in times[1:]:
+                stamps.append(round(max(t, stamps[-1] + 0.04), 2))
+            end = round(min(max(end, stamps[-1] + 0.08), following), 2)
+            if end > stamps[-1]:
+                mark = lambda t: f"<{int(t // 60):02d}:{t % 60:05.2f}>"
+                text = " ".join(mark(t) + w for t, w in zip(stamps, words)) + mark(end)
+        result.append([start, text])
+    played = sum(heard is None or any(a <= at <= b for a, b in heard) for _, at in known)
+    return result, min(1, len(found) / max(1, played))
+
+
+def rebuild(lines, sung):
+    """Lines in the order they are sung, for a version that was cut or remixed.
+
+    Follows the sung words through the lyrics. Going on to the next word is
+    free, leaving some out costs a little, jumping to another line costs more.
+    """
+    texts = [re.sub(r"<[^>]*>", "", str(text)).split() for _, text in lines]
+    known = [(plain(w), number, place) for number, words in enumerate(texts) for place, w in enumerate(words) if plain(w)]
+    sung = [(plain(w), s, e) for w, s, e, sure in sung if plain(w) and sure > 0.2]
+    if not known or not sung:
+        return lines, 0
+    count, heads = len(known), [i for i, k in enumerate(known) if i == 0 or known[i - 1][1] != k[1]]
+    alike = {}
+    def like(a, b):
+        if (a, b) not in alike:
+            ratio = 1.0 if a == b else SequenceMatcher(None, a, b).ratio()
+            alike[a, b] = 2 * ratio - 1 if ratio >= 0.65 else -0.8
+        return alike[a, b]
+    JUMP, SKIP, EXTRA = 2.2, 0.35, 0.5
+    head = set(heads)
+    score, back = [0.0] * count, []
+    for index, (word, _, _) in enumerate(sung):
+        top = max(range(count), key=score.__getitem__)
+        fresh, came = [0.0] * count, [None] * count
+        for i in range(count):
+            best, origin = score[i] - EXTRA, (i, False)    # a word that is not in the lyrics
+            hit = like(known[i][0], word)
+            for left in range(1, 5):
+                if i >= left and (value := score[i - left] - SKIP * (left - 1) + hit) > best:
+                    best, origin = value, (i - left, True)
+            if i in head or index == 0:
+                if (value := score[top] - (JUMP if index else 0) + hit) > best:
+                    best, origin = value, (top if index else None, True)
+            fresh[i], came[i] = best, origin
+        score = fresh
+        back.append(came)
+    at, path = max(range(count), key=score.__getitem__), []
+    for index in range(len(sung) - 1, -1, -1):
+        origin, used = back[index][at]
+        if used and like(known[at][0], sung[index][0]) > 0:
+            path.append((at, index))
+        if origin is None:
+            break
+        at = origin
+    path.reverse()
+    # A line begins again whenever its words do not go on
+    visits = []
+    for at, index in path:
+        _, number, place = known[at]
+        if not visits or visits[-1][0] != number or place <= visits[-1][1][-1][0] or sung[index][1] - visits[-1][1][-1][2] > 8:
+            visits.append((number, []))
+        visits[-1][1].append((place, *sung[index][1:]))
+    draft, words, used, before, ended = [], [], 0, None, 0
+    for number, found in visits:
+        if len(found) < max(1, 0.5 * len(texts[number])):
+            continue
+        # Lines in between that were not understood, if there is time for them
+        between = [n for n in range(before + 1, number) if texts[n]] if before is not None else []
+        space = (found[0][1] - ended) / (len(between) + 1)
+        if 0 < len(between) <= 3 and 0.8 <= space <= 6:
+            draft += [[ended + space * i + 0.1, " ".join(texts[n])] for i, n in enumerate(between)]
+        before, ended = number, found[-1][2]
+        draft.append([found[0][1] - 0.22 * found[0][0], " ".join(texts[number])])
+        words += [[texts[number][place], start, end, 1] for place, start, end in found]
+        used += len(found)
+    if not draft:
+        return lines, 0
+    return align(draft, words)[0], used / len(sung)
+
+
+def choose(lyric, sung):
+    """The text that is really sung, if there are several for a version."""
+    texts = lyric.get("candidates") or []
+    if not texts:
+        return lyric
+    best = max(texts, key=lambda text: rebuild(text["lines"], sung)[1])
+    return dict(lyric, **best)
+
+
+def understand(lyric, sung, heard=None):
+    """Lines with word times, or None if the words do not fit the song."""
+    if lyric.get("synced"):
+        new, found = align(lyric["lines"], sung, heard)
+        if found >= 0.5:
+            return new, found
+        if not lyric.get("draft"):
+            return None, found
+    # Remixes repeat and invent words, so fewer of them are in the lyrics. A
+    # wrong text hardly ever matches: every line needs half of its words.
+    new, found = rebuild(lyric["lines"], sung)
+    return new if found >= (0.45 if lyric.get("candidates") else 0.35) else None, found
+
+
+def verdict(lyric, sung, heard=None):
+    """What to remember about the song, and the share of words found."""
+    if lyric.get("draft"):
+        # Music without singing still makes the recognition invent some words.
+        # Nobody has said that this version has lyrics, so do not show any.
+        matched = max(rebuild(text["lines"], sung)[1] for text in lyric.get("candidates") or [lyric])
+        if matched * sum(bool(plain(word)) and sure > 0.2 for word, _, _, sure in sung) < FEW:
+            clear = sum(bool(plain(word)) and sure > 0.5 for word, _, _, sure in sung)
+            if clear < FEW:
+                return {"ok": True, "instrumental": True, "synced": False, "analysed": True, "lines": []}, 0
+            return {"ok": False, "error": "lyrics do not fit", "analysed": True}, 0
+    lyric = choose(lyric, sung)
+    new, found = understand(lyric, sung, heard)
+    # Remember failures too, or the song would be analysed every time
+    result = dict(lyric, analysed=True)
+    result.pop("candidates", None)
+    if new:
+        result.update(synced=True, aligned=True, draft=False, lines=new, text=lyric["lines"])
+    return result, found
+
+
+def listen(args):
+    if reason := blocked(NEEDED + SPARE):
+        print(f"sencium-align: skipped, {reason}", file=sys.stderr)
+        return 0
+    path = Path(lyrics.aligned_path(args.artist, args.title, args.duration))
+    if path.exists() or not 30 < args.duration < 900:
+        return 0
+    lyric = json.loads(subprocess.run([str(Path(__file__).resolve().with_name("sencium-lyrics")), "--artist", args.artist, "--title", args.title,
+                                       "--album", args.album, "--duration", str(args.duration), "--experimental"], capture_output=True, text=True).stdout)
+    if not lyric.get("synced") and not lyric.get("draft"):
+        return 0
+    lines = lyric["lines"]
+    with open(RUNTIME / "sencium-align-listen.lock", "w") as lock:
+        for _ in range(20):    # the listener of the last song may just be finishing
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.25)
+        else:
+            return 0
+        song, heard = record(args.player, args.name, args.title, args.duration)
+    sung_lines = [start for start, text in lines if text.strip()]
+    share = sum(any(a <= s <= b for a, b in heard) for s in sung_lines) / max(1, len(sung_lines))
+    if lyric.get("draft"):    # nobody knows yet where the lines are
+        share = covered(heard) / args.duration
+    if not song or share < HEARD:
+        return 0
+    # One at a time, so that songs skipped quickly never add up in memory
+    with open(RUNTIME / "sencium-align-work.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if reason := blocked(NEEDED + SPARE):
+            print(f"sencium-align: skipped, {reason}", file=sys.stderr)
+            return 0
+        sung = words_of(song, sung_lines[0], lyric.get("speed", 1))
+    if sung is None:
+        return 1
+    result, found = verdict(lyric, sung, heard)
+    if result.get("aligned"):
+        # Goes along with the next commit, for machines without the recognition
+        shared = Path(lyrics.LEARNED) / f"{lyrics.song_key(args.artist, args.title, args.duration)}.json"
+        shared.parent.mkdir(exist_ok=True)
+        shared.write_text(json.dumps(lyrics.pack(result.get("id"), result.pop("text"), result["lines"]), separators=(",", ":")) + "\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, ensure_ascii=False))
+    temporary.replace(path)
+    print(f"sencium-align: {args.artist} - {args.title}: {found:.0%} of the words found")
+    return 0
+
+
+# ── Setup ────────────────────────────────────────────────────────────
+def install():
+    if READY.exists():
+        print("sencium-align: already installed")
+        return 0
+    DATA.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(DATA).free < 4e9:
+        sys.exit("sencium-align: needs 4 GB of free space")
+    if not PYTHON.exists():
+        subprocess.run([sys.executable, "-m", "venv", str(DATA / "venv")], check=True)
+    subprocess.run([str(PYTHON), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--only-binary", ":all:", PACKAGE], check=True)
+    subprocess.run([str(PYTHON), "-c", "import sys; from huggingface_hub import snapshot_download as get; "
+                    "get(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])", REPO, REVISION, str(MODEL)], check=True)
+    READY.touch()
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "music.json").write_text(json.dumps(dict(settings(), align="on"), indent=2) + "\n")
+    print("sencium-align: installed")
+    return 0
+
+
+def status():
+    songs = [json.loads(p.read_text()).get("aligned") for p in Path(lyrics.CACHE).glob("aligned-*.json")]
+    print("Installed:", "yes" if READY.exists() else "no")
+    print(f"Learned songs: {sum(map(bool, songs))}, not understood: {len(songs) - sum(map(bool, songs))}")
+    print(f"Memory: {available()} MB free, needs {NEEDED + SPARE} MB")
+    print("Now:", blocked(NEEDED + SPARE) or "ready")
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["recognise"]:
+        return recognise(float(sys.argv[2]), float(sys.argv[3]))
+    if sys.argv[1:2] == ["listen"]:
+        ap = argparse.ArgumentParser()
+        for name in ("--player", "--artist", "--title"):
+            ap.add_argument(name, required=True)
+        ap.add_argument("--name", action="append", default=[])
+        ap.add_argument("--album", default="")
+        ap.add_argument("--duration", type=float, required=True)
+        return listen(ap.parse_args(sys.argv[2:]))
+    if sys.argv[1:] == ["install"]:
+        return install()
+    if sys.argv[1:] == ["remove"]:
+        if DATA.exists():
+            shutil.rmtree(DATA)
+        print("sencium-align: removed")
+        return 0
+    if sys.argv[1:] == ["status"]:
+        return status()
+    print(__doc__.strip())
+    return 0 if sys.argv[1:] in ([], ["help"], ["-h"], ["--help"]) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,7 +5,7 @@
 .import "Variation.js" as Variation
 
 var defaults = { island: "on", lyrics: "on", layer: "desktop", area: "sides", contrast: "auto", size: "m",
-                 style: "mixed", motion: "float", artwork: "mixed", offset: 0 }
+                 style: "mixed", motion: "float", artwork: "mixed", offset: 0, align: "off", alignGames: "on" }
 
 function read(text) {
     let saved = {}

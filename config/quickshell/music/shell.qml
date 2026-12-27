@@ -169,7 +169,9 @@ ShellRoot {
         if (!cfg) return    // still starting, the binding reads the file
         const next = Options.read(cfgFile.text())
         if (next.contrast !== cfg.contrast) portalStopped = false
+        const refetch = next.align !== cfg.align
         cfg = next
+        if (refetch) commitTrack()
     }
     Process { running: true; command: ["mkdir", "-p", root.stateDir] }
     FileView { id: cfgFile; path: root.stateDir + "/music.json"; blockLoading: true; watchChanges: true; printErrors: false
@@ -335,6 +337,7 @@ ShellRoot {
     // ── Lyrics data ───────────────────────────────────────────────────
     property string lyricsFor: ""
     property string lyricsState: ""       // loading | ok | plain | none
+    property bool aligned: false          // bin/sencium-align learned the words
     property var timed: []                // [{start, next, sungEnd, text, words:[{w,s,e}]}]
     property int curIdx: -1
     readonly property bool lyricsVisible: lyricsOn && sourceEnabled && title !== "" && !!player
@@ -401,6 +404,7 @@ ShellRoot {
         lyricsState = "loading"
         lyricsProc.command = [backend, "--artist", artist, "--title", title,
                               "--album", album, "--duration", String(length)]
+                             .concat(cfg.align === "on" ? ["--experimental"] : [])
         lyricsProc.running = true
     }
 
@@ -412,6 +416,8 @@ ShellRoot {
                     return
                 let res = null
                 try { res = JSON.parse(text) } catch (e) {}
+                // Also for versions with the text of the original but no times
+                if (res?.ok && (res.synced || res.draft) && !res.analysed && root.cfg.align === "on") root.learn()
                 if (!res || !res.ok || !res.synced || !res.lines?.length) {
                     root.lyricsState = res && res.ok && res.lines && res.lines.length ? "plain" : "none"
                     return
@@ -419,12 +425,26 @@ ShellRoot {
                 root.timed = Timing.build(res.lines, root.length)
                 root.lyricPos = root.playbackPosition()
                 root.lyricsState = root.timed.some(line => line.text.length > 0) ? "ok" : "none"
+                root.aligned = !!res.aligned
                 if (root.renderLyrics) root.updateLine()
             }
         }
     }
 
-    readonly property real lead: 0.20 + Number(cfg.offset || 0)
+    // Listens along and quits by itself; it decides whether memory, games and
+    // the settings allow it. Detached, because it finishes after the song.
+    function learn() {
+        Quickshell.execDetached([Quickshell.shellDir + "/../../../bin/sencium-align", "listen", "--player", player.dbusName,
+            "--name=" + player.identity, "--name=" + player.desktopEntry, "--artist=" + artist, "--title=" + title,
+            "--album=" + album, "--duration", String(length)])
+    }
+
+    // A line comes in shortly before its time stamp (Timing.visibleLine). Words
+    // light up a little after theirs: measured against the singing, the stamps
+    // are early by 0.02 to 0.33 s.
+    readonly property real lead: Number(cfg.offset || 0)
+    // Learned times need no more than the delay of the recognition.
+    readonly property real wordLead: lead - (aligned ? 0.05 : 0.10)
     property var recentStyles: []
     ListModel { id: lyricSlots }
     property int sequence: 0
@@ -1016,7 +1036,8 @@ ShellRoot {
                                 seed: root.songSeed + phrase.number
                                 styleName: phrase.look
                                 gone: phrase.release
-                                now: root.lyricPos + root.lead
+                                now: root.lyricPos + root.wordLead
+                                shownNow: root.lyricPos + root.lead
                                 fontPx: stage.fontPx
                                 pulse: soundField.pulse
                                 bands: root.audioFrame.bands || []
@@ -1033,7 +1054,7 @@ ShellRoot {
                             visible: !phrase.kinetic
                             entry: visible ? phrase.entry : null
                             styleName: phrase.look
-                            now: root.lyricPos + root.lead
+                            now: root.lyricPos + root.wordLead
                             px: stage.fontPx
                             sans: root.sans
                             serif: root.fontSerif

@@ -15,7 +15,7 @@ FocusScope {
     property var shell
     implicitHeight: 540
 
-    readonly property var pages: [["look", "Look"], ["themes", "Themes"], ["music", "Music"], ["updates", "Updates"], ["system", "System"], ["shortcuts", "Shortcuts"]]
+    readonly property var pages: [["look", "Look"], ["themes", "Themes"], ["music", "Music"], ["updates", "Updates"], ["system", "System"], ["shortcuts", "Shortcuts"], ["experimental", "Experimental"]]
     readonly property int pageIndex: Math.max(0, pages.findIndex(p => p[0] === shell.page))
     property int row: 0
     function rows() { return page.item ? Array.from(page.item.children).filter(c => c.isRow && c.visible) : [] }
@@ -295,6 +295,28 @@ FocusScope {
         }
     }
     Component {
+        id: experimental
+        Column {
+            Component.onCompleted: Music.look()
+            Choice {
+                text: "Exact lyrics and remixes"
+                value: Music.cfg.align
+                options: [["on", "On"], ["off", "Off"]]
+                onPicked: v => Music.set("align", v)
+            }
+            Choice {
+                visible: Music.canLearn && Music.cfg.align === "on"
+                text: "Learn during games"
+                value: Music.cfg.alignGames
+                options: [["on", "On"], ["off", "Off"]]
+                onPicked: v => Music.set("alignGames", v)
+            }
+            Note { text: Music.canLearn
+                ? "Listens to a new song once and works out afterwards when each word is sung, on this computer. Waits while little memory is free."
+                : "Uses the songs learned on your other computers. To learn new ones here, run ./install.sh --lyrics-align (2 GB, for fast computers)." }
+        }
+    }
+    Component {
         id: updates
         Column {
             Open {
@@ -379,7 +401,7 @@ FocusScope {
         Loader {
             id: page
             width: flick.width
-            sourceComponent: ({ look, themes, music, updates, system, shortcuts })[panel.pages[panel.pageIndex][0]]
+            sourceComponent: ({ look, themes, music, updates, system, shortcuts, experimental })[panel.pages[panel.pageIndex][0]]
             onSourceComponentChanged: { panel.row = 0; flick.contentY = 0 }
         }
     }

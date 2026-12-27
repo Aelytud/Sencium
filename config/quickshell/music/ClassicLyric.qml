@@ -10,7 +10,8 @@ Item {
     required property var entry
     required property string styleName
     required property int seed
-    required property real now
+    required property real now         // when words light up
+    required property real shownNow    // when the line comes in, a little earlier
     required property real fontPx
     required property real gone
     property bool lightSurface: false
@@ -26,7 +27,7 @@ Item {
     required property bool leftSide
     required property bool playing
     // Seeking into a line must also advance its entrance animation.
-    readonly property real clock: entry ? Math.max(0, now - entry.start + 0.24) : 0
+    readonly property real clock: entry ? Math.max(0, shownNow - entry.start + 0.24) : 0
 
     function kinetic(kind, font, size, track, row, roll, stagger, dur) {
         return {kind, font, size, track, row, roll, stagger, dur, mode: "entry", kinetic: true,
