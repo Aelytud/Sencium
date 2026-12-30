@@ -63,9 +63,13 @@ Item {
         }
     }
 
-    // The full image or video is only loaded once the fan has (nearly) come to
-    // rest, so nothing is decoded mid-turn; until then the thumbnail is shown.
+    // The next image or video loads as soon as the last one has faded out
+    // (`detail` below), so a video already moves when its wedge opens. While
+    // the target keeps changing nothing is loaded.
     readonly property bool settled: controller.applying || Math.abs(target - pos) < 0.06
+                                    || (!spinning.running && Math.abs(pos - previewAt) >= 0.4)
+    Timer { id: spinning; interval: 80 }
+    property int previewAt: 0
     property var previewWall: null
     property real previewFade: 0
     NumberAnimation on previewFade {
@@ -73,7 +77,7 @@ Item {
         running: false
         from: 0
         to: 1
-        duration: 320
+        duration: 160
         easing.type: Easing.InOutSine
     }
     function syncPreview() {
@@ -81,11 +85,12 @@ Item {
         const wall = controller.applying && controller.appliedWall ? controller.appliedWall
                                                                    : (controller.shown[wrap(target)] || null)
         const changed = wall?.path !== previewWall?.path
+        previewAt = target
         previewWall = wall
         if (changed) fadeIn.restart()
     }
     onSettledChanged: Qt.callLater(syncPreview)
-    onTargetChanged: { Qt.callLater(syncPreview); restTimer.restart() }
+    onTargetChanged: { spinning.restart(); Qt.callLater(syncPreview); restTimer.restart() }
 
     // Follows the target once it pauses; full size stills load around it
     property int restAt: 0
@@ -161,7 +166,8 @@ Item {
         externalPlayer: view.controller.sharedPlayer
         wall: view.previewWall
         closing: view.controller.closing
-        debounceMs: view.controller.applying ? 0 : (view.controller.sound.preview ? 125 : 60)
+        debounceMs: view.controller.sound.preview && !view.controller.applying ? 125 : 0
+        mixMs: 160
         highResWidth: Math.max(1920, view.width)
         Component.onCompleted: view.controller.cardVideoSink = videoOutputItem
     }

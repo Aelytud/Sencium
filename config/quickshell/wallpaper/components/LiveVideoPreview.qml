@@ -14,6 +14,7 @@ Item {
     property bool active: true
     property bool closing: false
     property int debounceMs: 55
+    property int mixMs: 320      // fade from the still to the video
     property int radius: 0
     property color cornerColor: "transparent"
     property color placeholderColor: "#121212"
@@ -55,7 +56,7 @@ Item {
         target: root
         property: "videoMix"
         to: 1
-        duration: 320
+        duration: root.mixMs
         easing.type: Easing.InOutQuad
     }
     Connections {
