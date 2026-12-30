@@ -159,6 +159,7 @@ ShellRoot {
     // ── Reserved edge: maximised windows end at the bar ───────────────
     PanelWindow {
         screen: primary.screen
+        visible: primary.screen !== null
         anchors { bottom: true; left: true; right: true }
         implicitHeight: Theme.bar
         exclusiveZone: Theme.bar
@@ -172,6 +173,7 @@ ShellRoot {
     PanelWindow {
         id: win
         screen: primary.screen
+        visible: primary.screen !== null
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"

@@ -6,8 +6,11 @@ import Quickshell.Io
 QtObject {
     id: root
     property string name: ""
-    readonly property var screen: Quickshell.screens.find(s => s.name === name) || Quickshell.screens[0] || null
-    readonly property var layout: Quickshell.screens.map(s => s.name + s.x + s.y).join()
+    // While every monitor is gone (standby, hotplug) Qt offers a placeholder
+    // without a name. A window put on it stays invisible after they return.
+    readonly property var real: Quickshell.screens.filter(s => s && s.name)
+    readonly property var screen: real.find(s => s.name === name) || real[0] || null
+    readonly property var layout: real.map(s => s.name + s.x + s.y).join()
     onLayoutChanged: delay.restart()
     property Timer delay: Timer { interval: 400; onTriggered: root.query.running = true }
     property FileView config: FileView {

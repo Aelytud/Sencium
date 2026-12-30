@@ -126,7 +126,9 @@ ShellRoot {
     property string kscreenPrimaryName: ""
     readonly property string primaryScreenName: kscreenPrimaryName || kwinPrimaryName
     readonly property var targetScreen: {
-        const ss = Quickshell.screens
+        // Without monitors Qt offers a placeholder without a name. A window
+        // put on it stays invisible after they return.
+        const ss = Quickshell.screens.filter(s => s && s.name)
         if (!ss.length) return null
         if (primaryScreenName) {
             for (let i = 0; i < ss.length; i++) {
@@ -569,7 +571,7 @@ ShellRoot {
         implicitWidth: 600
         implicitHeight: 72
         color: "transparent"
-        visible: root.drop > 0.001
+        visible: root.targetScreen !== null && root.drop > 0.001
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "sencium-music"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -886,7 +888,7 @@ ShellRoot {
             anchors { top: true; bottom: true; left: true; right: true }
             exclusionMode: ExclusionMode.Ignore
             color: "transparent"
-            visible: stage.opacity > 0.001
+            visible: root.targetScreen !== null && stage.opacity > 0.001
             WlrLayershell.layer: modelData === "front" ? WlrLayer.Overlay : WlrLayer.Bottom
             WlrLayershell.namespace: "sencium-lyrics"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
