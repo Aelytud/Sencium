@@ -76,4 +76,5 @@ Column {
     Line { visible: panel.actions.length > 0 }
     Row1 { visible: !!panel.target.url; width: panel.width; height: 26; text: panel.target.pinned ? "Remove from bar" : "Keep in bar"; onClicked: { panel.shell.pin(panel.target.url, !panel.target.pinned); panel.shell.close() } }
     Row1 { visible: !!panel.target.task && panel.target.windows.length > 0; width: panel.width; height: 26; text: panel.target.windows?.length > 1 ? "Close all windows" : "Close window"; onClicked: { panel.shell.tasks.requestClose(panel.target.task); panel.shell.close() } }
+    Row1 { visible: !!panel.target.task && panel.shell.pidsOf(panel.target.windows).length > 0; width: panel.width; height: 26; text: "Force quit"; onClicked: { panel.shell.forceQuit(panel.target.windows); panel.shell.close() } }
 }

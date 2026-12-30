@@ -84,9 +84,15 @@ ShellRoot {
     }
     function windowsOf(row) {
         const R = TaskManager.AbstractTasksModel, parent = tasks.makeModelIndex(row), n = tasks.rowCount(parent)
-        const info = i => ({ index: i, title: tasks.data(i, Qt.DisplayRole) || "", active: !!tasks.data(i, R.IsActive), used: tasks.data(i, R.LastActivated) })
+        const info = i => ({ index: i, title: tasks.data(i, Qt.DisplayRole) || "", active: !!tasks.data(i, R.IsActive), used: tasks.data(i, R.LastActivated), pid: tasks.data(i, R.AppPid) || 0 })
         if (n > 0) return Array.from({ length: n }, (_, i) => info(tasks.makeModelIndex(row, i)))
         return tasks.data(parent, R.IsLauncher) ? [] : [info(parent)]
+    }
+    // For apps that no longer react: ends their processes at once, unsaved work is lost
+    function pidsOf(windows) { return [...new Set((windows || []).map(w => w.pid))].filter(pid => pid > 1 && pid !== Quickshell.processId) }
+    function forceQuit(windows) {
+        const pids = pidsOf(windows)
+        if (pids.length) Quickshell.execDetached(["kill", "-KILL", ...pids.map(String)])
     }
     // A click on a group goes round its windows
     function cycle(row) {
